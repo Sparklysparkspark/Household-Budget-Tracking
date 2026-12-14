@@ -54,6 +54,13 @@ final class ReceiptParserTests: XCTestCase {
         XCTAssertEqual(day(ReceiptParser.date(in: "Nov 3, 2026")), "2026-11-03")
         XCTAssertEqual(day(ReceiptParser.date(in: "03 NOV 2026")), "2026-11-03")
         XCTAssertNil(ReceiptParser.date(in: "TOTAL 42.03"))
+        // Superstore prints year/month/day: 26/08/30 is 30 Aug 2026, not 26 Aug 2030
+        ReceiptParser.today = { ReceiptParser.date(in: "2026-12-14")! }
+        defer { ReceiptParser.today = { Date() } }
+        XCTAssertEqual(day(ReceiptParser.date(in: "26/08/30")), "2026-08-30")
+        XCTAssertEqual(day(ReceiptParser.date(in: "26/09/12")), "2026-09-12")
+        XCTAssertEqual(day(ReceiptParser.date(in: "26/11/24")), "2026-11-24")
+        XCTAssertEqual(day(ReceiptParser.date(in: "25/10/26")), "2026-10-25")
     }
 
     /// Real on-device text recognition on a sample receipt image.

@@ -149,6 +149,9 @@ enum ReceiptParser {
         return nil
     }
 
+    /// "Now", replaceable in tests.
+    static var today: () -> Date = { Date() }
+
     static let monthNames = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
 
     static func date(in line: String) -> Date? {
@@ -166,8 +169,14 @@ enum ReceiptParser {
         }
         if let g = groups(#"\b(20\d{2})[-/.](\d{1,2})[-/.](\d{1,2})\b"#) { return make(Int(g[0])!, Int(g[1])!, Int(g[2])!) }
         if let g = groups(#"\b(\d{1,2})[-/.](\d{1,2})[-/.](\d{2,4})\b"#) {
-            let a = Int(g[0])!, b = Int(g[1])!, y = Int(g[2])!
-            return a > 12 ? make(y, b, a) : make(y, a, b) // month first unless the first number can't be a month
+            let a = Int(g[0])!, b = Int(g[1])!, c = Int(g[2])!
+            // 26/08/30 can be day/month/year (2030), month/day/year, or year/month/day as Superstore
+            // prints it (2026-08-30). A receipt can't be from the future, so take the most recent
+            // reading that isn't; month/day order wins a tie only when both are possible.
+            var readings = [make(c, b, a), make(c, a, b)]
+            if g[2].count == 2 { readings.append(make(a, b, c)) }
+            let latest = Calendar(identifier: .gregorian).date(byAdding: .day, value: 1, to: today())!
+            return readings.compactMap { $0 }.filter { $0 <= latest }.max()
         }
         if let g = groups(#"\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s*(\d{1,2})\b,?\s*(20\d{2}|\d{2})\b"#),
            let m = monthNames.firstIndex(of: g[0]) { return make(Int(g[2])!, m + 1, Int(g[1])!) }

@@ -212,7 +212,7 @@ export function recurring(all, curMonth) {
     const med = median(amts);
     if (!(med > 0) || Math.max(...amts) / Math.min(...amts) > 1.6) continue; // same-ish amount each time
     const perMonth = sum(amts) / 6;
-    out.push({ key: k, name: tx[0].description, category: tx[0].cat?.name || '', months: months.size, typical: med, monthly: perMonth, yearly: perMonth * 12, last: tx.map((t) => t.date).sort().at(-1) });
+    out.push({ key: k, ids: tx.map((t) => t.id), name: tx[0].description, category: tx[0].cat?.name || '', months: months.size, typical: med, monthly: perMonth, yearly: perMonth * 12, last: tx.map((t) => t.date).sort().at(-1) });
   }
   return out.sort((a, b) => b.yearly - a.yearly);
 }
@@ -232,22 +232,24 @@ function insights(M, all, data, last6, dismissed) {
   const owing = M.ledger.filter((p) => p.balance > 5 && p.name !== 'Unknown');
   if (owing.length) add({ id: `owed-${owing.map((p) => p.name).join(',')}-${Math.round(M.owedToYou)}`, kind: 'reimb', label: 'owed to you', title: `${money(M.owedToYou)} is still owed back to you`, detail: owing.slice(0, 6).map((p) => `${p.name} ${money(p.balance)}`).join(' · '), impact: M.owedToYou, link: '#reimbursements' });
 
+  // "see the spending": the category's transactions over the months the suggestion looked at
+  const seeCat = (c, label = `See ${c.name} spending`) => [{ label, cat: c.id, since: `${last6[0]}-01` }];
   if (have6 >= 3) {
     for (const c of M.categories) {
       if (c.allowance) continue; // paid for by an allowance, not a budget
       if (c.recentAvg < 15 && !c.budget) continue;
       const typical = c.recentTypical, avg = c.recentAvg;
       if (c.budget && typical > c.budget * 1.25 && typical - c.budget > 20) {
-        add({ id: `budget-low-${c.id}-${roundUp(typical)}`, kind: 'budget', label: 'over budget a year', title: `${c.name}: budget of ${money(c.budget)} is below a typical month (${money(typical)})`, detail: `Over the last 6 months you averaged ${money(avg)}/month (typical month ${money(typical)}). Either raise the budget to about ${money(roundUp(typical))} or decide where to cut back.`, impact: (typical - c.budget) * 12, action: { categoryId: c.id, budget: roundUp(typical) } });
+        add({ id: `budget-low-${c.id}-${roundUp(typical)}`, kind: 'budget', label: 'over budget a year', title: `${c.name}: budget of ${money(c.budget)} is below a typical month (${money(typical)})`, detail: `Over the last 6 months you averaged ${money(avg)}/month (typical month ${money(typical)}). Either raise the budget to about ${money(roundUp(typical))} or decide where to cut back.`, impact: (typical - c.budget) * 12, action: { categoryId: c.id, budget: roundUp(typical) }, see: seeCat(c) });
       } else if (c.budget && c.months12 >= 6 && c.avg12 < c.budget * 0.6 && c.budget - c.avg12 > 20) {
         const nb = roundUp(Math.max(c.avg12, typical));
-        add({ id: `budget-high-${c.id}-${nb}`, kind: 'budget', title: `${c.name}: you spend less than the ${money(c.budget)} budget`, detail: `The last ${c.months12} months averaged ${money(c.avg12)}/month. Lowering the budget to about ${money(nb)} frees ${money(c.budget - nb)} a month for savings or giving.`, impact: 0, label: '', action: { categoryId: c.id, budget: nb } });
+        add({ id: `budget-high-${c.id}-${nb}`, kind: 'budget', title: `${c.name}: you spend less than the ${money(c.budget)} budget`, detail: `The last ${c.months12} months averaged ${money(c.avg12)}/month. Lowering the budget to about ${money(nb)} frees ${money(c.budget - nb)} a month for savings or giving.`, impact: 0, label: '', action: { categoryId: c.id, budget: nb }, see: seeCat(c) });
       } else if (!c.budget && avg >= 25) {
-        add({ id: `budget-none-${c.id}`, kind: 'budget', title: `${c.name} has no budget`, detail: `You've averaged ${money(avg)}/month over the last 6 months.`, impact: 0, action: { categoryId: c.id, budget: roundUp(Math.max(avg, typical)) } });
+        add({ id: `budget-none-${c.id}`, kind: 'budget', title: `${c.name} has no budget`, detail: `You've averaged ${money(avg)}/month over the last 6 months.`, impact: 0, action: { categoryId: c.id, budget: roundUp(Math.max(avg, typical)) }, see: seeCat(c) });
       }
       if (!/travel|vacation|holiday|trip/i.test(c.name) && c.last3 > c.prev3 * 1.3 && c.last3 - c.prev3 >= 75) {
         const up = c.prev3 >= 50 ? `up ${Math.round((c.last3 / c.prev3 - 1) * 100)}%` : `up ${money(c.last3 - c.prev3)}/month`;
-        add({ id: `rising-${c.id}-${last6[5]}`, kind: 'trend', title: `${c.name} is ${up} lately`, detail: `${money(c.last3)}/month over the last 3 months vs ${money(c.prev3)}/month the 3 before (single purchases over $400 not counted).`, impact: (c.last3 - c.prev3) * 12, label: 'more a year' });
+        add({ id: `rising-${c.id}-${last6[5]}`, kind: 'trend', title: `${c.name} is ${up} lately`, detail: `${money(c.last3)}/month over the last 3 months vs ${money(c.prev3)}/month the 3 before (single purchases over $400 not counted).`, impact: (c.last3 - c.prev3) * 12, label: 'more a year', see: seeCat(c) });
       }
     }
   }
@@ -257,16 +259,16 @@ function insights(M, all, data, last6, dismissed) {
   if (yr.length) {
     const tot = sum(yr, (t) => t.amount);
     const interest = sum(yr.filter((t) => /interest/i.test(t.description)), (t) => t.amount);
-    add({ id: `fees-${M.year}-${Math.round(tot)}`, kind: 'fees', label: 'a year', title: `${money(tot)} in bank fees and interest this year`, detail: `${yr.length} charges${interest ? `, including ${money(interest)} credit card interest (pay the full balance each month to avoid it)` : ''}. A no-fee chequing account would save the monthly fees, about ${money((tot - interest) / Math.max(1, M.done.length) * 12)} a year.`, impact: tot / Math.max(1, M.done.length) * 12 });
+    add({ id: `fees-${M.year}-${Math.round(tot)}`, kind: 'fees', label: 'a year', title: `${money(tot)} in bank fees and interest this year`, detail: `${yr.length} charges${interest ? `, including ${money(interest)} credit card interest (pay the full balance each month to avoid it)` : ''}. A no-fee chequing account would save the monthly fees, about ${money((tot - interest) / Math.max(1, M.done.length) * 12)} a year.`, impact: tot / Math.max(1, M.done.length) * 12, see: [{ label: 'See the charges', ids: yr.map((t) => t.id) }] });
   }
 
   // Subscriptions
   const rec = recurring(all, M.curMonth).filter((r) => !ESSENTIAL.test(r.category) && r.monthly < 300);
-  if (rec.length) add({ id: `subs-${rec.length}-${Math.round(sum(rec, (r) => r.yearly))}`, kind: 'subs', label: 'a year', title: rec.length === 1 ? `${rec[0].name.slice(0, 40)} costs ${money(rec[0].yearly)} a year` : `${rec.length} repeating charges add up to ${money(sum(rec, (r) => r.yearly))} a year`, detail: rec.slice(0, 8).map((r) => `${r.name.slice(0, 32)} ~${money(r.typical)}`).join(' · ') + (rec.length === 1 ? '. Worth checking it\'s still used.' : '. Worth checking each one is still used.'), impact: sum(rec, (r) => r.yearly), link: '#insights' });
+  if (rec.length) add({ id: `subs-${rec.length}-${Math.round(sum(rec, (r) => r.yearly))}`, kind: 'subs', label: 'a year', title: rec.length === 1 ? `${rec[0].name.slice(0, 40)} costs ${money(rec[0].yearly)} a year` : `${rec.length} repeating charges add up to ${money(sum(rec, (r) => r.yearly))} a year`, detail: rec.slice(0, 8).map((r) => `${r.name.slice(0, 32)} ~${money(r.typical)}`).join(' · ') + (rec.length === 1 ? '. Worth checking it\'s still used.' : '. Worth checking each one is still used.'), impact: sum(rec, (r) => r.yearly), see: [{ label: 'See the charges', ids: rec.flatMap((r) => r.ids) }] });
 
   // Biggest flexible categories
   const flex = M.categories.filter((c) => !ESSENTIAL.test(c.name) && c.recentAvg > 50).sort((a, b) => b.recentAvg - a.recentAvg).slice(0, 3);
-  if (flex.length) add({ id: `trim-${flex.map((c) => c.id).join('-')}`, kind: 'trim', label: 'could save a year', title: `Your biggest flexible categories: ${flex.map((c) => c.name).join(', ')}`, detail: flex.map((c) => `${c.name} ${money(c.recentAvg)}/mo (15% less saves ${money(c.recentAvg * 0.15 * 12)}/yr)`).join(' · '), impact: sum(flex, (c) => c.recentAvg * 0.15 * 12) });
+  if (flex.length) add({ id: `trim-${flex.map((c) => c.id).join('-')}`, kind: 'trim', label: 'could save a year', title: `Your biggest flexible categories: ${flex.map((c) => c.name).join(', ')}`, detail: flex.map((c) => `${c.name} ${money(c.recentAvg)}/mo (15% less saves ${money(c.recentAvg * 0.15 * 12)}/yr)`).join(' · '), impact: sum(flex, (c) => c.recentAvg * 0.15 * 12), see: flex.flatMap((c) => seeCat(c, c.name)) });
 
   return out.sort((a, b) => (b.impact || 0) - (a.impact || 0));
 }

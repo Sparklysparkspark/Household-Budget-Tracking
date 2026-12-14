@@ -113,6 +113,7 @@ struct ReviewView: View {
         if !hasDate { p.date = nil }
         p.items = p.items.filter { !$0.name.trimmingCharacters(in: .whitespaces).isEmpty }
         do { result = try await api.upload(image: scan.image.uploadJPEG(), parsed: p, ocrText: scan.lines.joined(separator: "\n")) }
+        catch ApiError.queued { await onDone(); dismiss() } // kept on the phone; Receipts shows it under "Waiting to send"
         catch { self.error = error.localizedDescription }
     }
 }

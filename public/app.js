@@ -1,4 +1,4 @@
-import { formsFor, PROVINCES, businessReport, taxSummary, T2125_LINES, CCA_CLASSES, lineLabel, classLabel, splitGroceryBudget, buildModel, recurring, enrich, money, MONTHS, flowPart } from './finance.js?v=7';
+import { formsFor, PROVINCES, businessReport, taxSummary, T2125_LINES, CCA_CLASSES, lineLabel, classLabel, splitGroceryBudget, buildModel, recurring, enrich, money, MONTHS, flowPart } from './finance.js?v=8';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -11,7 +11,7 @@ const fmtDate = (d, o = { month: 'short', day: 'numeric', year: 'numeric' }) => 
 const state = {
   data: null, model: null, tab: 'overview', charts: [],
   year: +new URLSearchParams(location.search).get('year') || null,
-  tx: { q: '', month: '', cat: '', view: 'all', limit: 200 },
+  tx: { q: '', month: '', cat: '', view: 'all', limit: 200, since: '', ids: null, from: '' },
   csv: null,
 };
 
@@ -265,14 +265,14 @@ function renderOverview() {
     ] },
     options: chartOpts(),
   });
-  $$('tr[data-cat]', el).forEach((tr) => (tr.onclick = () => { state.tx = { ...state.tx, cat: tr.dataset.cat, view: 'all', month: '' }; location.hash = 'transactions'; }));
+  $$('tr[data-cat]', el).forEach((tr) => (tr.onclick = () => { state.tx = { ...state.tx, cat: tr.dataset.cat, view: 'all', month: '', since: '', ids: null }; location.hash = 'transactions'; }));
   bindInsightButtons(el);
   bindViewLinks(el);
 }
 const allowNames = () => state.data.categories.filter((c) => c.kind === 'income' && c.role === 'allowance').map((c) => c.name).join(', ');
 const allowCovers = () => state.data.categories.filter((c) => c.kind === 'income' && c.role === 'allowance' && c.covers).map((c) => state.cats.get(c.covers)?.name).filter(Boolean).join(', ') || 'what it pays for';
 const earnedNames = () => state.data.categories.filter((c) => c.kind === 'income' && c.role === 'earned' && !c.archived).map((c) => c.name).join(', ') || 'none set';
-function bindViewLinks(el) { $$('[data-view]', el).forEach((a) => (a.onclick = () => { state.tx = { ...state.tx, view: a.dataset.view, cat: '', month: '' }; })); }
+function bindViewLinks(el) { $$('[data-view]', el).forEach((a) => (a.onclick = () => { state.tx = { ...state.tx, view: a.dataset.view, cat: '', month: '', since: '', ids: null }; })); }
 
 // ---------- insights ----------
 const KIND_LABEL = { tithe: 'Tithe', reimb: 'Paid back', budget: 'Budget', trend: 'Trend', fees: 'Fees', subs: 'Subscriptions', trim: 'Save' };
@@ -280,10 +280,19 @@ function insightCard(x) {
   return `<div class="insight ${x.kind}">
     <div class="insight-head"><span class="tag">${KIND_LABEL[x.kind] || ''}</span>${x.impact ? `<span class="impact">${m0(x.impact)} <span class="muted">${esc(x.label ?? '/yr')}</span></span>` : ''}</div>
     <h3>${esc(x.title)}</h3><p>${esc(x.detail)}</p>
-    <div class="actions">${x.action ? `<button class="btn small primary" data-apply="${x.action.categoryId}" data-budget="${x.action.budget}">Set budget to ${m0(x.action.budget)}</button>` : ''}${x.link ? `<a class="btn small" href="${x.link}">Open</a>` : ''}<button class="btn small ghost" data-dismiss="${esc(x.id)}">Dismiss</button></div>
+    <div class="actions">${x.action ? `<button class="btn small primary" data-apply="${x.action.categoryId}" data-budget="${x.action.budget}">Set budget to ${m0(x.action.budget)}</button>` : ''}${(x.see || []).map((s, k) => `<button class="btn small" data-see="${esc(x.id)}" data-k="${k}">${esc(s.label)}</button>`).join('')}${(x.see || []).filter((s) => s.cat && hasReceipts(s.cat)).slice(0, 1).map((s) => `<button class="btn small ghost" data-receipts="${s.cat}">What it went on</button>`).join('')}${x.link ? `<a class="btn small" href="${x.link}">Open</a>` : ''}<button class="btn small ghost" data-dismiss="${esc(x.id)}">Dismiss</button></div>
   </div>`;
 }
+// a category whose expenses have scanned receipts (so the Receipts page can break it down)
+const hasReceipts = (catId) => state.data.receipts.some((r) => r.tx_id && state.data.transactions.find((t) => t.id === r.tx_id)?.category_id === catId);
 function bindInsightButtons(el) {
+  // take you to the transactions behind a suggestion
+  $$('[data-see]', el).forEach((b) => (b.onclick = () => {
+    const s = (state.model.insights.find((x) => x.id === b.dataset.see)?.see || [])[+b.dataset.k]; if (!s) return;
+    state.tx = { ...state.tx, q: '', month: '', view: 'all', cat: s.cat ? String(s.cat) : '', since: s.since || '', ids: s.ids || null, from: s.ids || s.since ? b.closest('.insight')?.querySelector('h3')?.textContent || '' : '', limit: 200 };
+    location.hash = 'transactions';
+  }));
+  $$('[data-receipts]', el).forEach((b) => (b.onclick = () => { state.receiptCat = +b.dataset.receipts; state.bk = { ...(state.bk || {}), year: 'all' }; state.subPick = null; location.hash = 'receipts'; }));
   $$('[data-apply]', el).forEach((b) => (b.onclick = () => act(async () => { await patch(`/api/categories/${b.dataset.apply}`, { budget: +b.dataset.budget }); await reload(); }, 'Budget updated')));
   $$('[data-dismiss]', el).forEach((b) => (b.onclick = () => act(async () => { const d = [...(state.data.settings.dismissed || []), b.dataset.dismiss]; await post('/api/settings', { dismissed: d }); state.data.settings.dismissed = d; rebuild(); }, 'Dismissed')));
 }
@@ -311,8 +320,10 @@ function catOptions(kind, selected, { blank = 'Needs category' } = {}) {
 }
 function txMatches(t) {
   const f = state.tx;
-  if (f.month && !t.date.startsWith(f.month)) return false;
-  if (!f.month && !t.date.startsWith(String(state.model.year))) return false;
+  if (f.ids) { if (!f.ids.includes(t.id)) return false; }
+  else if (f.since) { if (t.date < f.since) return false; }
+  else if (f.month && !t.date.startsWith(f.month)) return false;
+  else if (!f.month && !t.date.startsWith(String(state.model.year))) return false;
   if (f.cat && String(t.category_id) !== String(f.cat)) return false;
   if (f.view === 'uncat' && (t.kind === 'transfer' || t.category_id)) return false;
   if (f.view === 'expense' && t.kind !== 'expense') return false;
@@ -338,6 +349,7 @@ function renderTransactions() {
         <select id="txCat" aria-label="Category"><option value="">All categories</option>${state.data.categories.map((c) => `<option value="${c.id}" ${String(c.id) === String(f.cat) ? 'selected' : ''}>${esc(c.name)}${c.kind === 'income' ? ' (income)' : ''}</option>`).join('')}</select>
         <select id="txView" aria-label="Show">${[['all', 'Everything'], ['expense', 'Expenses'], ['income', 'Income'], ['uncat', 'Needs category'], ['flow', 'Paid back'], ['receipt', 'Has receipt'], ['transfer', 'Transfers (ignored)']].map(([v, l]) => `<option value="${v}" ${f.view === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
       </div>
+      ${f.ids || f.since ? `<p class="banner" style="margin-top:10px">${f.ids ? 'The charges behind the suggestion' : `Since ${fmtDate(f.since)}, the months the suggestion looked at`}${f.from ? `: ${esc(f.from)}` : ''}. <a href="#" id="txClearFrom">Show everything</a></p>` : ''}
       <p class="meta" style="margin:8px 0">${rows.length.toLocaleString()} transactions · out ${m0(totalOut)} (your share) · in ${m0(totalIn)}</p>
       <div class="bulk" id="bulk" hidden><span id="bulkCount"></span>
         <select id="bulkCat" aria-label="Set category for selected"><option value="">Set category…</option>${state.data.categories.filter((c) => !c.archived).map((c) => `<option value="${c.id}">${esc(c.name)}${c.kind === 'income' ? ' (income)' : ''}</option>`).join('')}</select>
@@ -351,7 +363,8 @@ function renderTransactions() {
     </div>`;
   const rerender = () => { f.limit = 200; renderTransactions(); };
   $('#txQ').oninput = (e) => { f.q = e.target.value; clearTimeout(state.qT); state.qT = setTimeout(() => { rerender(); const q = $('#txQ'); q.focus(); q.setSelectionRange(q.value.length, q.value.length); }, 250); };
-  $('#txMonth').onchange = (e) => { f.month = e.target.value; rerender(); };
+  $('#txMonth').onchange = (e) => { f.month = e.target.value; f.since = ''; f.ids = null; rerender(); };
+  if ($('#txClearFrom')) $('#txClearFrom').onclick = (e) => { e.preventDefault(); f.since = ''; f.ids = null; f.from = ''; f.cat = ''; rerender(); };
   $('#txCat').onchange = (e) => { f.cat = e.target.value; rerender(); };
   $('#txView').onchange = (e) => { f.view = e.target.value; rerender(); };
   if ($('#more')) $('#more').onclick = () => { f.limit += 300; renderTransactions(); };
@@ -514,20 +527,11 @@ function renderReceipts() {
   const d = state.data, M = state.model;
   const el = $('#tab-receipts');
   const txById = new Map(d.transactions.map((t) => [t.id, t]));
-  const unlinked = d.receipts.filter((r) => !r.tx_id);
+  // unmatched receipts only nag for the year you're looking at (picked at the top of the page)
+  const unlinkedAll = d.receipts.filter((r) => !r.tx_id);
+  const unlinked = unlinkedAll.filter((r) => (r.date || r.created_at || '').startsWith(String(M.year)));
+  const unlinkedOther = unlinkedAll.length - unlinked.length;
   // breakdown: receipts linked to expenses in a category this year
-  const catSel = state.receiptCat || (d.categories.find((c) => /grocer/i.test(c.name)) || {}).id;
-  const linked = d.receipts.filter((r) => r.tx_id && txById.get(r.tx_id)?.category_id === catSel && txById.get(r.tx_id).date.startsWith(String(M.year)));
-  const bySub = new Map();
-  const subItems = new Map(); // bar -> the receipt items in it
-  for (const r of linked) for (const i of r.items) {
-    const k = i.category_id != null ? state.cats.get(i.category_id)?.name || i.subcategory : i.subcategory;
-    bySub.set(k, (bySub.get(k) || 0) + i.amount);
-    if (!subItems.has(k)) subItems.set(k, []); subItems.get(k).push({ r, i });
-  }
-  const subs = [...bySub.entries()].sort((a, b) => b[1] - a[1]);
-  const catTotal = (M.categories.find((c) => c.id === catSel) || {}).ytd || 0;
-  const covered = linked.reduce((s, r) => s + (txById.get(r.tx_id)?.amount || 0), 0);
   // grocery buckets for one month, from every receipt (whatever bank category it was under)
   // the bank's date wins when the receipt is matched (the phone sometimes misreads a year as 2030 or 2012)
   const rcMonthDate = (r) => txById.get(r.tx_id)?.date || r.date || (r.created_at || '').slice(0, 10);
@@ -544,6 +548,20 @@ function renderReceipts() {
   const month = bk.year === 'all' ? 'all' : bk.year === 'range' ? `r:${lo}-${hi}` : bk.month && bk.month.startsWith(bk.year) ? bk.month : 'y:' + bk.year;
   const isMonth = !!month && !month.includes(':') && month !== 'all';
   const inPeriod = (m) => !!m && (month === 'all' || (month.startsWith('r:') ? m.slice(0, 4) >= lo && m.slice(0, 4) <= hi : month.startsWith('y:') ? m.startsWith(month.slice(2)) : m === month));
+  // "What the money went on" follows the same period as the grocery buckets
+  const catSel = state.receiptCat || (d.categories.find((c) => /grocer/i.test(c.name)) || {}).id;
+  const linked = d.receipts.filter((r) => r.tx_id && txById.get(r.tx_id)?.category_id === catSel && inPeriod(txById.get(r.tx_id).date.slice(0, 7)));
+  const bySub = new Map();
+  const subItems = new Map(); // bar -> the receipt items in it
+  for (const r of linked) for (const i of r.items) {
+    const k = i.category_id != null ? state.cats.get(i.category_id)?.name || i.subcategory : i.subcategory;
+    bySub.set(k, (bySub.get(k) || 0) + i.amount);
+    if (!subItems.has(k)) subItems.set(k, []); subItems.get(k).push({ r, i });
+  }
+  const subs = [...bySub.entries()].sort((a, b) => b[1] - a[1]);
+  // spent in this bank category over the same period, for the "receipts cover" line
+  const catTotal = d.transactions.filter((t) => t.kind === 'expense' && t.category_id === catSel && inPeriod(t.date.slice(0, 7))).reduce((a, t) => a + t.amount, 0);
+  const covered = linked.reduce((s, r) => s + (txById.get(r.tx_id)?.amount || 0), 0);
   const periodMonths = new Set(d.receipts.filter((r) => isGroceryReceipt(r) && inPeriod(rcMonth(r))).map(rcMonth)).size || 1;
   const spentBy = new Map();
   for (const r of d.receipts) if (inPeriod(rcMonth(r)) && isGroceryReceipt(r)) for (const i of r.items) if (!i.biz && i.category_id == null) spentBy.set(i.subcategory, (spentBy.get(i.subcategory) || 0) + i.amount);
@@ -572,14 +590,14 @@ function renderReceipts() {
         : '<p class="muted" style="margin-top:8px">No receipts yet. Scan one with the iPhone app.</p>'}
     </div>
     <div class="card">
-      <div class="section-title"><div><h2>What the money went on</h2><p>Buckets for receipts linked to expenses in this bank category, ${M.year}.</p></div>
+      <div class="section-title"><div><h2>What the money went on</h2><p>Buckets for receipts linked to expenses in this bank category, ${monthName(month)}. Change the period at the top of Grocery buckets.</p></div>
         <select id="rcCat" aria-label="Category">${d.categories.filter((c) => c.kind === 'expense').map((c) => `<option value="${c.id}" ${c.id === catSel ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></div>
       ${subs.length ? `<div class="chart-wrap short"><canvas id="subChart"></canvas></div>
         <p class="meta">Receipts cover ${m0(covered)} of ${m0(catTotal)} spent (${pct(catTotal ? covered / catTotal : 0)}). The more receipts you scan, the more complete this gets. Click a bar to see what's in it.</p>
         <div id="subList"></div>` : `<p class="muted" style="margin-top:8px">No receipts linked in this category yet. Scan receipts with the iPhone app, or add a photo below.</p>`}
     </div>
     ${unlinked.length ? `<div class="card"><h2>Receipts waiting for a match</h2><p>No single expense clearly matched these (the bank may not have posted it yet). Pick the right one.</p>
-      <div class="receipt-grid">${unlinked.map(receiptCard).join('')}</div></div>` : ''}
+      <div class="receipt-grid">${unlinked.map(receiptCard).join('')}</div>${unlinkedOther ? `<p class="meta" style="margin-top:8px">${unlinkedOther} more from other years. Pick that year at the top to see them.</p>` : ''}</div>` : ''}
     <div class="card"><div class="section-title"><div><h2>All receipts</h2><p>${d.receipts.length} receipt${d.receipts.length === 1 ? '' : 's'}.</p></div>
       <label class="btn primary file-btn">Add a photo<input type="file" accept="image/*" capture="environment" id="rcFile" hidden></label></div>
       <div class="receipt-grid">${d.receipts.filter((r) => r.tx_id).slice(0, 60).map(receiptCard).join('') || '<p class="muted">None yet.</p>'}</div>
@@ -613,11 +631,19 @@ function renderReceipts() {
     const rows = (subItems.get(name) || []).slice().sort((a, b) => b.i.amount - a.i.amount);
     const total = rows.reduce((a, x) => a + x.i.amount, 0);
     $('#subList').innerHTML = `<div class="sub-list"><div class="section-title"><h3>${esc(name)} · ${m2(total)} · ${rows.length} item${rows.length === 1 ? '' : 's'}</h3><button type="button" class="btn small ghost" id="subClose" aria-label="Close">×</button></div>
-      <div class="table-wrap"><table><thead><tr><th class="left">Date</th><th class="left">Store</th><th class="left">Item</th><th>Amount</th><th></th></tr></thead><tbody>
-      ${rows.map(({ r, i }) => `<tr><td class="left nowrap">${fmtDate(rcMonthDate(r))}</td><td class="left">${esc(r.store || txById.get(r.tx_id)?.description || 'Receipt')}</td><td class="left">${esc(i.name)}</td><td>${m2(i.amount)}</td><td><button type="button" class="btn small ghost" data-subrc="${r.id}">Open receipt</button></td></tr>`).join('')}
+      <div class="table-wrap"><table><thead><tr><th class="left">Date</th><th class="left">Store</th><th class="left">Item</th><th>Amount</th><th class="left">Bucket or category</th><th></th></tr></thead><tbody>
+      ${rows.map(({ r, i }) => `<tr><td class="left nowrap">${fmtDate(rcMonthDate(r))}</td><td class="left">${esc(r.store || txById.get(r.tx_id)?.description || 'Receipt')}</td><td class="left">${esc(i.name)}</td><td>${m2(i.amount)}</td><td class="left">${whereSelect(i, `data-subrc="${r.id}" data-k="${r.items.indexOf(i)}"`)}</td><td><button type="button" class="btn small ghost" data-open="${r.id}">Open receipt</button></td></tr>`).join('')}
       </tbody></table></div></div>`;
     $('#subClose').onclick = () => { state.subPick = null; $('#subList').innerHTML = ''; };
-    $$('[data-subrc]').forEach((b) => (b.onclick = () => openReceipt(+b.dataset.subrc)));
+    $$('#subList [data-open]').forEach((b) => (b.onclick = () => openReceipt(+b.dataset.open)));
+    // change one item's bucket or category right here; the app learns it for next time
+    $$('#subList select[data-subrc]').forEach((sel) => (sel.onchange = () => act(async () => {
+      const r = d.receipts.find((x) => x.id === +sel.dataset.subrc);
+      const items = r.items.map((x) => ({ name: x.name, code: x.code, amount: x.amount, subcategory: x.subcategory, category_id: x.category_id ?? null, biz: x.biz ?? null }));
+      Object.assign(items[+sel.dataset.k], itemWhere(sel.value));
+      await patch(`/api/receipts/${r.id}`, { items });
+      await reload();
+    }, 'Moved')));
   }
 }
 function receiptCard(r) {
@@ -682,6 +708,12 @@ async function openReceipt(id) {
   $('#receiptDialog').showModal();
 }
 // the item's dropdown holds both grocery buckets and spending categories
+// one item's bucket-or-category menu (grocery buckets, then spending categories)
+function whereSelect(i, attrs = '') {
+  const subs = state.data.buckets.map((b) => b.name);
+  return `<select ${attrs} aria-label="Bucket or category"><optgroup label="Grocery buckets">${[...new Set([...subs, i.subcategory].filter(Boolean))].map((s) => `<option ${i.category_id == null && s === i.subcategory ? 'selected' : ''}>${esc(s)}</option>`).join('')}</optgroup>
+    <optgroup label="Spending categories">${state.data.categories.filter((c) => c.kind === 'expense' && c.role === 'spending' && !c.archived).map((c) => `<option value="cat:${c.id}" ${i.category_id === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</optgroup></select>`;
+}
 const itemWhere = (v) => (v.startsWith('cat:') ? { subcategory: null, category_id: +v.slice(4) } : { subcategory: v, category_id: null });
 const itemRow = (i, subs) => `<tr data-code="${esc(i.code || '')}"><td class="left"><input name="iname" value="${esc(i.name)}" aria-label="Item" title="${i.code ? 'Store item number ' + esc(i.code) : ''}"></td><td><input name="iamount" type="number" step="0.01" value="${i.amount}" aria-label="Amount" class="amt"></td>
   <td class="left"><select name="isub" aria-label="Bucket or category"><optgroup label="Grocery buckets">${[...new Set([...subs, i.subcategory])].map((s) => `<option ${i.category_id == null && s === i.subcategory ? 'selected' : ''}>${esc(s)}</option>`).join('')}</optgroup>

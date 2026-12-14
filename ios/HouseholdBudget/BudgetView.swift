@@ -6,28 +6,67 @@ import WebKit
 struct BudgetView: View {
     @EnvironmentObject var api: Api
     @State private var reloadToken = 0
+    /// nil while checking; true = live from the NAS; false = the copy saved on this phone
+    @State private var live: Bool?
     var body: some View {
         NavigationStack {
             Group {
-                if let url = api.baseURL { WebPage(url: url, reloadToken: reloadToken).ignoresSafeArea(edges: .bottom) }
-                else { Text("No server address set.").foregroundStyle(.secondary) }
+                if let url = api.baseURL, let live {
+                    if live {
+                        WebPage(url: url, reloadToken: reloadToken) { Task { await api.saveBudgetForOffline() } }.id("live").ignoresSafeArea(edges: .bottom)
+                    } else if OfflineSite.available {
+                        WebPage(url: URL(string: "\(OfflineSite.scheme)://app/")!, reloadToken: reloadToken, savedAt: OfflineStore.siteSaved ?? Date()).id("saved").ignoresSafeArea(edges: .bottom)
+                    } else {
+                        ContentUnavailableView("Can't reach your budget", systemImage: "wifi.slash", description: Text("Nothing is saved on this phone yet. Open this tab once at home (or on Tailscale) and your numbers are kept for when you're away."))
+                    }
+                } else if api.baseURL == nil { Text("No server address set.").foregroundStyle(.secondary) }
+                else { ProgressView() }
             }
             .navigationTitle("Budget")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button { reloadToken += 1 } label: { Image(systemName: "arrow.clockwise") } } }
+            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button { Task { await check(); reloadToken += 1 } } label: { Image(systemName: "arrow.clockwise") } } }
+            .task { await check() }
         }
+    }
+
+    /// Live when the NAS answers; otherwise the saved copy.
+    func check() async {
+        await api.checkSession()
+        live = !api.offline
     }
 }
 
 struct WebPage: UIViewRepresentable {
     let url: URL
     var reloadToken: Int
+    /// Set for the copy saved on this phone: served from it, with a note saying how old it is.
+    var savedAt: Date? = nil
+    /// Called after the live page finishes loading.
+    var onLoaded: (() -> Void)? = nil
 
-    func makeCoordinator() -> Coordinator { Coordinator() }
-    final class Coordinator { var lastToken = 0 }
+    func makeCoordinator() -> Coordinator { Coordinator(onLoaded: onLoaded) }
+    final class Coordinator: NSObject, WKNavigationDelegate {
+        var lastToken = 0
+        let onLoaded: (() -> Void)?
+        init(onLoaded: (() -> Void)?) { self.onLoaded = onLoaded }
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { onLoaded?() }
+    }
 
     func makeUIView(context: Context) -> WKWebView {
-        let web = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
+        let config = WKWebViewConfiguration()
+        if let savedAt {
+            config.setURLSchemeHandler(SavedSiteHandler(), forURLScheme: OfflineSite.scheme)
+            let when = savedAt.formatted(date: .abbreviated, time: .shortened)
+            let js = """
+            (function(){var b=document.createElement('div');b.textContent='Offline: your numbers as of \(when). Changes need a connection to home.';
+            b.style.cssText='position:sticky;top:0;z-index:9999;padding:8px 12px;background:#5a4300;color:#fff;font:600 13px -apple-system,sans-serif;text-align:center';
+            document.body.prepend(b);})();
+            """
+            config.userContentController.addUserScript(WKUserScript(source: js, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
+        }
+        let web = WKWebView(frame: .zero, configuration: config)
+        web.navigationDelegate = context.coordinator
+        if savedAt != nil { web.load(URLRequest(url: url)); return web }
         web.allowsBackForwardNavigationGestures = true
         web.scrollView.refreshControl = nil
         // hand the app's sign-in cookie to the web view so it opens signed in

@@ -29,6 +29,27 @@ struct HomeView: View {
     var body: some View {
         NavigationStack {
             List {
+                if api.offline {
+                    Section {
+                        Label("Can't reach your budget right now", systemImage: "wifi.slash").font(.subheadline.weight(.medium))
+                    } footer: { Text("You can still scan: receipts are kept on this phone and sent when you're home or on Tailscale. The list below is from your last sync.") }
+                }
+                if !api.pending.isEmpty {
+                    Section {
+                        ForEach(api.pending) { p in
+                            HStack {
+                                VStack(alignment: .leading) {
+                                    Text(p.store.isEmpty ? "Receipt" : p.store).font(.body.weight(.medium))
+                                    Text(p.lastError ?? "Scanned \(p.savedAt.formatted(date: .abbreviated, time: .shortened))").font(.caption).foregroundStyle(p.lastError == nil ? Color.secondary : Color.red)
+                                }
+                                Spacer()
+                                if let t = p.total { Text(t, format: .currency(code: "CAD")).blur(radius: hideAmounts ? 6 : 0) }
+                            }
+                            .swipeActions { Button(role: .destructive) { p.remove(); api.pending = PendingScan.all() } label: { Label("Delete", systemImage: "trash") } }
+                        }
+                        Button { Task { await load() } } label: { Label("Send now", systemImage: "arrow.up.circle") }
+                    } header: { Text("Waiting to send (\(api.pending.count))") } footer: { Text("These go to your budget automatically once it can be reached.") }
+                }
                 Section {
                     Button { showScanner = true } label: { Label("Scan a receipt", systemImage: "doc.viewfinder").font(.headline) }
                         .disabled(!VNDocumentCameraViewController.isSupported)
@@ -97,7 +118,10 @@ struct HomeView: View {
     }
 
     func load() async {
-        do { receipts = try await api.receipts(); error = nil } catch { self.error = error.localizedDescription }
+        await api.sendPending()
+        do { receipts = try await api.receipts(); error = nil }
+        catch where Api.isUnreachable(error) { self.error = nil } // the offline note above says so; keep the last list
+        catch { self.error = error.localizedDescription }
     }
 
     /// Review the next receipt in the queue, if any.

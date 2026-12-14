@@ -22,9 +22,10 @@ struct UploadResult: Codable { let receipt: Receipt; let candidates: [Candidate]
 struct SessionInfo: Codable { struct User: Codable { let display_name: String }; let user: User? }
 
 enum ApiError: LocalizedError {
-    case server(String), notSignedIn, badURL
+    case server(String), notSignedIn, badURL, queued
     var errorDescription: String? {
         switch self {
+        case .queued: return "Saved on this phone. It'll be sent when you're connected to home."
         case .server(let m): return m
         case .notSignedIn: return "Please sign in again."
         case .badURL: return "The server address doesn't look right. Example: http://nas:30080"
@@ -38,6 +39,9 @@ enum ApiError: LocalizedError {
 final class Api: ObservableObject {
     @Published var serverURL: String = UserDefaults.standard.string(forKey: "serverURL") ?? ""
     @Published var userName: String? = nil
+    /// True when the last try couldn't reach the server (not home, no Tailscale, NAS off).
+    @Published var offline = false
+    @Published var pending: [PendingScan] = PendingScan.all()
 
     private var base: URL? {
         var s = serverURL.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -46,16 +50,28 @@ final class Api: ObservableObject {
         return URL(string: s)
     }
 
-    private func request(_ path: String, method: String = "GET", json: Any? = nil) async throws -> Data {
+    /// Can't reach the server at all (as opposed to the server saying no).
+    static func isUnreachable(_ error: Error) -> Bool {
+        guard let e = error as? URLError else { return false }
+        return e.code != .cancelled && e.code != .userCancelledAuthentication
+    }
+
+    private func request(_ path: String, method: String = "GET", json: Any? = nil, body: Data? = nil) async throws -> Data {
         guard let base, let url = URL(string: base.absoluteString + path) else { throw ApiError.badURL }
-        var req = URLRequest(url: url, timeoutInterval: 60)
+        // reads give up quickly when away from home; sending a photo gets longer
+        var req = URLRequest(url: url, timeoutInterval: method == "GET" ? 8 : 60)
         req.httpMethod = method
         req.setValue("hf", forHTTPHeaderField: "X-Requested-With")
         if let json {
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             req.httpBody = try JSONSerialization.data(withJSONObject: json)
+        } else if let body {
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.httpBody = body
         }
-        let (data, resp) = try await URLSession.shared.data(for: req)
+        let data: Data, resp: URLResponse
+        do { (data, resp) = try await URLSession.shared.data(for: req); offline = false }
+        catch { if Self.isUnreachable(error) { offline = true }; throw error }
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
         if code == 401 && path != "/api/login" { userName = nil; throw ApiError.notSignedIn }
         guard (200..<300).contains(code) else {
@@ -67,7 +83,14 @@ final class Api: ObservableObject {
 
     func checkSession() async {
         guard base != nil else { return }
-        if let d = try? await request("/api/session"), let s = try? JSONDecoder().decode(SessionInfo.self, from: d) { userName = s.user?.display_name }
+        do {
+            let s = try JSONDecoder().decode(SessionInfo.self, from: try await request("/api/session"))
+            userName = s.user?.display_name
+            UserDefaults.standard.set(userName, forKey: "userName")
+        } catch where Self.isUnreachable(error) {
+            // away from home: stay "signed in" with what was saved, so the saved numbers and scanning still work
+            userName = UserDefaults.standard.string(forKey: "userName")
+        } catch {}
     }
 
     func login(username: String, password: String) async throws {
@@ -79,10 +102,18 @@ final class Api: ObservableObject {
     func logout() async {
         _ = try? await request("/api/logout", method: "POST", json: [String: String]())
         userName = nil
+        UserDefaults.standard.removeObject(forKey: "userName")
+        OfflineStore.clearSite()
+    }
+
+    /// GET that keeps a copy on the phone, and falls back to it when the server can't be reached.
+    private func cachedGet(_ path: String, file: String) async throws -> Data {
+        do { let d = try await request(path); OfflineStore.save(d, file); return d }
+        catch { if Self.isUnreachable(error), let d = OfflineStore.load(file) { return d }; throw error }
     }
 
     func receipts() async throws -> [Receipt] {
-        try JSONDecoder().decode([Receipt].self, from: try await request("/api/receipts"))
+        try JSONDecoder().decode([Receipt].self, from: try await cachedGet("/api/receipts", file: "receipts.json"))
     }
 
     func upload(image: Data?, parsed: ParsedReceipt, ocrText: String) async throws -> UploadResult {
@@ -100,16 +131,42 @@ final class Api: ObservableObject {
         if let d = parsed.date { body["date"] = Self.day.string(from: d) }
         if let t = parsed.total { body["total"] = t }
         if let image { body["image"] = image.base64EncodedString() }
-        return try JSONDecoder().decode(UploadResult.self, from: try await request("/api/receipts", method: "POST", json: body))
+        let data = try JSONSerialization.data(withJSONObject: body)
+        do { return try JSONDecoder().decode(UploadResult.self, from: try await request("/api/receipts", method: "POST", body: data)) }
+        catch where Self.isUnreachable(error) {
+            // keep it on the phone and send it later
+            try PendingScan.add(body: data, store: parsed.store, total: parsed.total, date: body["date"] as? String)
+            pending = PendingScan.all()
+            throw ApiError.queued
+        }
+    }
+
+    private var sending = false
+    /// Send scans that were saved while offline. Safe to call often; stops at the first one that can't get through.
+    func sendPending() async {
+        guard !sending, base != nil, userName != nil else { return }
+        sending = true; defer { sending = false; pending = PendingScan.all() }
+        for p in PendingScan.all() {
+            guard let body = p.body else { p.remove(); continue }
+            do { _ = try await request("/api/receipts", method: "POST", body: body); p.remove() }
+            catch where Self.isUnreachable(error) { return }
+            catch { p.noting(error.localizedDescription) } // the server refused it: keep it and show why
+        }
+    }
+
+    /// Refresh the copy of the budget kept for offline viewing.
+    func saveBudgetForOffline() async {
+        guard let base, !offline else { return }
+        _ = await OfflineSite.refresh(base: base)
     }
 
     /// Your spending categories (Clothing, Household Supplies…), for items that aren't groceries.
     func categories() async throws -> [SpendCategory] {
-        try JSONDecoder().decode([SpendCategory].self, from: try await request("/api/categories"))
+        try JSONDecoder().decode([SpendCategory].self, from: try await cachedGet("/api/categories", file: "categories.json"))
     }
 
     func buckets() async throws -> [Bucket] {
-        try JSONDecoder().decode([Bucket].self, from: try await request("/api/buckets"))
+        try JSONDecoder().decode([Bucket].self, from: try await cachedGet("/api/buckets", file: "buckets.json"))
     }
 
     /// The server's address, for the Budget tab.

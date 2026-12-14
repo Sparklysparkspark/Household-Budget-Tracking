@@ -12,6 +12,7 @@ struct HouseholdBudgetApp: App {
 
 struct RootView: View {
     @EnvironmentObject var api: Api
+    @Environment(\.scenePhase) private var phase
     @State private var checked = false
     var body: some View {
         Group {
@@ -24,7 +25,9 @@ struct RootView: View {
                 }
             }
         }
-        .task { await api.checkSession(); checked = true }
+        .task { await api.checkSession(); checked = true; await api.sendPending() }
+        // coming back to the app: try to send anything that was scanned offline
+        .onChange(of: phase) { _, p in if p == .active { Task { await api.sendPending() } } }
     }
 }
 

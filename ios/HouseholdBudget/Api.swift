@@ -1,5 +1,6 @@
 import Foundation
 
+struct SpendCategory: Codable, Identifiable, Hashable { let id: Int; let name: String }
 struct ReceiptItem: Codable, Hashable { var name: String; var amount: Double; var subcategory: String?; var code: String? }
 struct Receipt: Codable, Identifiable, Hashable {
     let id: Int
@@ -91,6 +92,7 @@ final class Api: ObservableObject {
                 var d: [String: Any] = ["name": i.name, "amount": i.amount, "chosen": i.chosen]
                 if let c = i.code { d["code"] = c }
                 if let b = i.bucket { d["subcategory"] = b }
+                if i.chosen { d["category_id"] = i.categoryId.map { $0 as Any } ?? NSNull() }
                 return d
             },
             "ocr_text": ocrText,
@@ -99,6 +101,11 @@ final class Api: ObservableObject {
         if let t = parsed.total { body["total"] = t }
         if let image { body["image"] = image.base64EncodedString() }
         return try JSONDecoder().decode(UploadResult.self, from: try await request("/api/receipts", method: "POST", json: body))
+    }
+
+    /// Your spending categories (Clothing, Household Supplies…), for items that aren't groceries.
+    func categories() async throws -> [SpendCategory] {
+        try JSONDecoder().decode([SpendCategory].self, from: try await request("/api/categories"))
     }
 
     func buckets() async throws -> [Bucket] {

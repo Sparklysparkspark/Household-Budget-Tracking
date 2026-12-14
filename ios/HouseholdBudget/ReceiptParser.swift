@@ -18,6 +18,9 @@ struct ParsedItem: Equatable, Identifiable {
     var bucket: String? = nil
     /// True when you picked the bucket yourself (it's then remembered).
     var chosen = false
+    /// A normal spending category (e.g. Clothing) instead of a grocery bucket.
+    var categoryId: Int? = nil
+    var categoryName: String? = nil
 
     static func == (a: ParsedItem, b: ParsedItem) -> Bool { a.name == b.name && a.code == b.code && abs(a.amount - b.amount) < 0.001 }
 }
@@ -77,8 +80,12 @@ enum ReceiptParser {
             if name.filter(\.isLetter).count < 2 { continue }
             r.items.append(ParsedItem(name: name, amount: amount, code: code))
         }
+        // a return: the items are refunds, so the total is money back (negative)
+        let isReturn = lines.contains { let l = $0.lowercased(); return l.contains("refund") || l.contains("return") }
+            || (!r.items.isEmpty && r.items.allSatisfy { $0.amount < 0 })
+        if isReturn, let t = r.total, t > 0, r.items.reduce(0, { $0 + $1.amount }) < 0 { r.total = -t }
         // drop anything bigger than the total (usually a misread)
-        if let t = r.total { r.items.removeAll { $0.amount > t + 0.01 } }
+        if let t = r.total, t > 0 { r.items.removeAll { $0.amount > t + 0.01 } }
         return r
     }
 
@@ -131,13 +138,13 @@ enum ReceiptParser {
             let low = line.lowercased()
             guard low.contains("total") || low.contains("balance due") || low.contains("amount due") else { continue }
             if low.contains("sub") || low.contains("saving") || low.contains("items") || low.contains("tax") { continue }
-            if let (v, _) = price(in: line), v > 0 { found = v }
+            if let (v, _) = price(in: line), v != 0 { found = v }   // negative on a return
         }
         if found != nil { return found }
         // otherwise: the amount charged to the card
         for line in lines.reversed() {
             let low = line.lowercased()
-            if ["visa", "mastercard", "debit", "amount", "interac"].contains(where: { low.contains($0) }), let (v, _) = price(in: line), v > 0 { return v }
+            if ["visa", "mastercard", "debit", "amount", "interac"].contains(where: { low.contains($0) }), let (v, _) = price(in: line), v != 0 { return abs(v) }
         }
         return nil
     }

@@ -195,3 +195,28 @@ test('an allowance is tithed only on what is left after what it pays for', async
   assert.equal(meals.budget, 300);                     // this month's allowance is its budget
   assert.ok(!M.insights.some((i) => String(i.id).includes('budget') && String(i.id).endsWith('-3')));
 });
+
+test('receipt items in another category split the purchase', async () => {
+  const { buildModel } = await import('../public/finance.js');
+  const categories = [{ id: 1, name: 'Groceries', kind: 'expense', role: 'spending' }, { id: 2, name: 'Clothing', kind: 'expense', role: 'spending' }];
+  const transactions = [{ id: 1, date: '2026-10-19', description: 'COSTCO', amount: 110, kind: 'expense', category_id: 1 }];
+  // $100 of items before tax, $110 charged: the gloves are 20% of the items, so $22 of the purchase
+  const receipts = [{ id: 1, tx_id: 1, items: [{ name: 'GLOVES', amount: 20, category_id: 2 }, { name: 'FOOD', amount: 80, category_id: null }] }];
+  const M = buildModel({ categories, transactions, receipts, settings: {} }, { year: 2026, today: '2026-12-01' });
+  const by = Object.fromEntries(M.categories.map((c) => [c.name, Math.round(c.ytd * 100) / 100]));
+  assert.deepEqual(by, { Groceries: 88, Clothing: 22 });
+  assert.equal(M.ytd.spending, 110);   // the total doesn't change
+});
+
+test('a returned item comes off the category it was in', async () => {
+  const { buildModel } = await import('../public/finance.js');
+  const categories = [{ id: 1, name: 'Groceries', kind: 'expense', role: 'spending' }, { id: 2, name: 'Clothing', kind: 'expense', role: 'spending' }];
+  const transactions = [
+    { id: 1, date: '2026-10-19', description: 'COSTCO', amount: 50, kind: 'expense', category_id: 2 },
+    { id: 2, date: '2026-11-20', description: 'COSTCO', amount: -19.94, kind: 'expense', category_id: 1 },   // refund, imported under Groceries
+  ];
+  const receipts = [{ id: 1, tx_id: 2, total: -19.94, items: [{ name: 'WOMENS GLOV', amount: -18.99, category_id: 2 }] }];
+  const M = buildModel({ categories, transactions, receipts, settings: {} }, { year: 2026, today: '2026-12-01' });
+  const by = Object.fromEntries(M.categories.map((c) => [c.name, Math.round(c.ytd * 100) / 100]));
+  assert.deepEqual(by, { Groceries: 0, Clothing: 30.06 });
+});

@@ -21,6 +21,17 @@ final class ReceiptParserTests: XCTestCase {
 
     /// From a real Costco receipt: the total line was misread, and the card's
     /// "AMOUNT" line must not become an item.
+    func testReturnReceiptIsMoneyBack() {
+        // Costco style: refunded items and the total have a trailing minus
+        let r = ReceiptParser.parse(lines: ["COSTCO WHOLESALE", "RETURN", "11/20/2026", "1555555 WOMENS GLOV 18.99-", "SUBTOTAL 18.99-", "GST 0.95-", "TOTAL 19.94-", "VISA REFUND 19.94"])
+        XCTAssertEqual(r.items.map(\.amount), [-18.99])
+        XCTAssertEqual(r.items.first?.code, "1555555")
+        XCTAssertEqual(r.total!, -19.94, accuracy: 0.001)
+        // no minus on the total, but the card line says refund
+        let r2 = ReceiptParser.parse(lines: ["SPORT SHOP", "REFUND", "2026-11-20", "RUNNING SHOES -120.00", "VISA 126.00"])
+        XCTAssertEqual(r2.total!, -126.00, accuracy: 0.001)
+    }
+
     func testStopsAtTotalAndKeepsItemNumbers() {
         let r = ReceiptParser.parse(lines: [
             "COSTCO", "EWHOLESALE", "Springfield #158",

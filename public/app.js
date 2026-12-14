@@ -1,4 +1,4 @@
-import { formsFor, PROVINCES, businessReport, taxSummary, T2125_LINES, CCA_CLASSES, lineLabel, classLabel, splitGroceryBudget, buildModel, recurring, enrich, money, MONTHS, flowPart } from './finance.js?v=6';
+import { formsFor, PROVINCES, businessReport, taxSummary, T2125_LINES, CCA_CLASSES, lineLabel, classLabel, splitGroceryBudget, buildModel, recurring, enrich, money, MONTHS, flowPart } from './finance.js?v=7';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -512,7 +512,7 @@ function renderReceipts() {
   const catSel = state.receiptCat || (d.categories.find((c) => /grocer/i.test(c.name)) || {}).id;
   const linked = d.receipts.filter((r) => r.tx_id && txById.get(r.tx_id)?.category_id === catSel && txById.get(r.tx_id).date.startsWith(String(M.year)));
   const bySub = new Map();
-  for (const r of linked) for (const i of r.items) bySub.set(i.subcategory, (bySub.get(i.subcategory) || 0) + i.amount);
+  for (const r of linked) for (const i of r.items) { const k = i.category_id != null ? state.cats.get(i.category_id)?.name || i.subcategory : i.subcategory; bySub.set(k, (bySub.get(k) || 0) + i.amount); }
   const subs = [...bySub.entries()].sort((a, b) => b[1] - a[1]);
   const catTotal = (M.categories.find((c) => c.id === catSel) || {}).ytd || 0;
   const covered = linked.reduce((s, r) => s + (txById.get(r.tx_id)?.amount || 0), 0);
@@ -521,7 +521,7 @@ function renderReceipts() {
   const months = [...new Set(d.receipts.map(rcMonth).filter(Boolean))].sort().reverse();
   const month = months.includes(state.bucketMonth) ? state.bucketMonth : months[0];
   const spentBy = new Map();
-  for (const r of d.receipts) if (rcMonth(r) === month) for (const i of r.items) if (!i.biz) spentBy.set(i.subcategory, (spentBy.get(i.subcategory) || 0) + i.amount);
+  for (const r of d.receipts) if (rcMonth(r) === month) for (const i of r.items) if (!i.biz && i.category_id == null) spentBy.set(i.subcategory, (spentBy.get(i.subcategory) || 0) + i.amount);
   const bRows = d.buckets.filter((b) => b.budget || spentBy.get(b.name));
   const bSpent = [...spentBy.values()].reduce((a, v) => a + v, 0);
   const bBudget = d.buckets.reduce((a, b) => a + (b.budget || 0), 0);
@@ -621,13 +621,16 @@ async function openReceipt(id) {
   $('#rcForm').onsubmit = (e) => {
     e.preventDefault();
     const f = new FormData(e.target);
-    const items = $$('#rcItems tr').map((tr) => ({ name: $('[name=iname]', tr).value, code: tr.dataset.code || null, amount: +$('[name=iamount]', tr).value, subcategory: $('[name=isub]', tr).value, biz: $('[name=ibiz]', tr).value || null })).filter((i) => i.name);
+    const items = $$('#rcItems tr').map((tr) => ({ name: $('[name=iname]', tr).value, code: tr.dataset.code || null, amount: +$('[name=iamount]', tr).value, ...itemWhere($('[name=isub]', tr).value), biz: $('[name=ibiz]', tr).value || null })).filter((i) => i.name);
     act(async () => { await patch(`/api/receipts/${id}`, { store: f.get('store'), date: f.get('date'), total: f.get('total'), tx_id: f.get('tx_id') ? +f.get('tx_id') : null, items, ...(f.has('biz_entity') ? { biz_entity: f.get('biz_entity') ? +f.get('biz_entity') : null } : {}) }); $('#receiptDialog').close(); await reload(); }, 'Receipt saved');
   };
   $('#receiptDialog').showModal();
 }
+// the item's dropdown holds both grocery buckets and spending categories
+const itemWhere = (v) => (v.startsWith('cat:') ? { subcategory: null, category_id: +v.slice(4) } : { subcategory: v, category_id: null });
 const itemRow = (i, subs) => `<tr data-code="${esc(i.code || '')}"><td class="left"><input name="iname" value="${esc(i.name)}" aria-label="Item" title="${i.code ? 'Store item number ' + esc(i.code) : ''}"></td><td><input name="iamount" type="number" step="0.01" value="${i.amount}" aria-label="Amount" class="amt"></td>
-  <td class="left"><select name="isub" aria-label="Bucket">${[...new Set([...subs, i.subcategory])].map((s) => `<option ${s === i.subcategory ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select></td>
+  <td class="left"><select name="isub" aria-label="Bucket or category"><optgroup label="Grocery buckets">${[...new Set([...subs, i.subcategory])].map((s) => `<option ${i.category_id == null && s === i.subcategory ? 'selected' : ''}>${esc(s)}</option>`).join('')}</optgroup>
+    <optgroup label="Spending categories">${state.data.categories.filter((c) => c.kind === 'expense' && c.role === 'spending' && !c.archived).map((c) => `<option value="cat:${c.id}" ${i.category_id === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</optgroup></select></td>
   <td class="left"><select name="ibiz" aria-label="Business" class="ibiz">${ITEM_BIZ.map(([v, l]) => `<option value="${v}" ${(i.biz || '') === v ? 'selected' : ''}>${l}</option>`).join('')}</select></td><td><button type="button" class="btn small ghost" data-rm aria-label="Remove">×</button></td></tr>`;
 
 // ---------- import ----------

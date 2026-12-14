@@ -189,3 +189,28 @@ test('a kept receipt is matched when its transaction arrives, or marked as cash'
   assert.deepEqual([ct.amount, ct.account, ct.date, ct.description], [12.5, 'Cash', '2026-09-05', 'FARMERS MARKET']);
   assert.equal((await req(`/api/receipts/${c.body.receipt.id}/cash`, { method: 'POST', body: {} })).status, 409);
 });
+
+test('receipt items can go to a normal spending category, and it is remembered', async () => {
+  const clothing = await req('/api/categories', { method: 'POST', body: { kind: 'expense', name: 'Clothing' } });
+  const r = await req('/api/receipts', { method: 'POST', body: { store: 'COSTCO', items: [{ name: "WOMEN'S GLOV", code: '1555555', amount: 18.99, category_id: clothing.body.id, chosen: true }, { name: 'MILK 2%', amount: 5.81 }] } });
+  assert.deepEqual(r.body.receipt.items.map((i) => i.category_id), [clothing.body.id, null]);
+  // next time the same item (by store item number) goes to Clothing on its own
+  const r2 = await req('/api/receipts', { method: 'POST', body: { store: 'COSTCO', items: [{ name: 'WOMENS GLOVES', code: '1555555', amount: 18.99 }] } });
+  assert.equal(r2.body.receipt.items[0].category_id, clothing.body.id);
+  // moving it back to a grocery bucket on the website clears the category
+  const e = await req(`/api/receipts/${r2.body.receipt.id}`, { method: 'PATCH', body: { items: [{ name: 'WOMENS GLOVES', code: '1555555', amount: 18.99, subcategory: 'Other', category_id: null }] } });
+  assert.equal(e.body.items[0].category_id, null);
+  // not an expense category: ignored
+  const inc = await req('/api/categories', { method: 'POST', body: { kind: 'income', name: 'Bonus' } });
+  const r3 = await req('/api/receipts', { method: 'POST', body: { items: [{ name: 'THING', amount: 1, category_id: inc.body.id, chosen: true }] } });
+  assert.equal(r3.body.receipt.items[0].category_id, null);
+  const cats = (await req('/api/categories')).body;
+  assert.ok(cats.some((c) => c.name === 'Clothing') && !cats.some((c) => c.name === 'Bonus'));
+});
+
+test('a return receipt matches the refund', async () => {
+  const t = await req('/api/transactions', { method: 'POST', body: { date: '2026-11-21', description: 'COSTCO WHOLESALE W158', amount: -19.94, kind: 'expense' } });
+  const r = await req('/api/receipts', { method: 'POST', body: { store: 'COSTCO WHOLESALE', date: '2026-11-20', total: -19.94, items: [{ name: 'WOMENS GLOV', amount: -18.99 }] } });
+  assert.equal(r.body.receipt.total, -19.94);
+  assert.equal(r.body.receipt.tx_id, t.body.id);
+});

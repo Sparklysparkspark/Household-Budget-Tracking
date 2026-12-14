@@ -29,6 +29,18 @@ export const flowPart = (t) => (t.kind === 'expense' && t.reimb_from ? (t.reimb_
 export function enrich(data) {
   const cats = new Map(data.categories.map((c) => [c.id, c]));
   const covered = new Set(data.categories.filter((c) => c.kind === 'income' && c.role === 'allowance' && c.covers).map((c) => c.covers));
+  // receipt items put in another spending category split their purchase between categories
+  const parts = new Map();
+  for (const r of data.receipts || []) {
+    if (!r.tx_id) continue;
+    // shares of the receipt's items; on a return every amount is negative, so shares still add up to 1
+    const items = r.items || [];
+    const total = items.reduce((a, i) => a + i.amount, 0);
+    if (Math.abs(total) < 0.005) continue;
+    const by = new Map();
+    for (const i of items) if (i.category_id != null) by.set(i.category_id, (by.get(i.category_id) || 0) + i.amount / total);
+    if (by.size) parts.set(r.tx_id, by);
+  }
   return data.transactions.map((t) => {
     const c = cats.get(t.category_id) || null;
     const role = t.kind === 'transfer' ? 'transfer' : c ? c.role : t.kind === 'expense' ? 'spending' : 'other';
@@ -44,6 +56,7 @@ export function enrich(data) {
       allowOut: t.kind === 'expense' && covered.has(t.category_id) ? t.amount - flow : 0,
       reimbIn: t.kind === 'income' && role === 'reimbursement' ? t.amount : 0,
       gross: t.kind === 'expense' && role === 'spending' ? t.amount : 0, // what a plain spreadsheet would count (giving shown separately)
+      split: t.kind === 'expense' && role === 'spending' ? parts.get(t.id) || null : null,
     };
   });
 }
@@ -119,8 +132,14 @@ export function buildModel(data, opts = {}) {
   const last12 = Array.from({ length: 12 }, (_, i) => addMonths(curMonth, -12 + i)).filter((k) => k >= firstMonth);
   const spendCats = data.categories.filter((c) => c.kind === 'expense' && c.role === 'spending');
   const allowFor = new Map(data.categories.filter((c) => c.kind === 'income' && c.role === 'allowance' && c.covers).map((c) => [c.covers, c]));
+  // how much of a purchase counts in a category (receipt items can move part of it elsewhere)
+  const shareIn = (t, cid) => {
+    if (!t.split) return t.category_id === cid ? 1 : 0;
+    let moved = 0; for (const [k, v] of t.split) if (k !== t.category_id) moved += v;
+    return (t.category_id === cid ? 1 - moved : 0) + (t.category_id !== cid ? t.split.get(cid) || 0 : 0);
+  };
   const categories = spendCats.map((c) => {
-    const tx = all.filter((t) => t.category_id === c.id);
+    const tx = all.filter((t) => t.category_id === c.id || (t.split && t.split.has(c.id))).map((t) => (t.split ? { ...t, own: t.own * shareIn(t, c.id), gross: t.gross * shareIn(t, c.id) } : t));
     const byMonth = (k) => sum(tx.filter((t) => t.month === k), (t) => t.own);
     const monthly = months.map((m) => byMonth(m.key));
     const doneVals = done.map(byMonth);
@@ -273,7 +292,7 @@ export function splitGroceryBudget({ total, treatPct = 0.1, buckets, receipts = 
   for (const r of receipts) {
     const d = r.date || (r.created_at || '').slice(0, 10);
     if (!d || d < since) continue;
-    for (const i of r.items || []) if (i.amount > 0 && !i.biz) spent.set(i.subcategory, (spent.get(i.subcategory) || 0) + i.amount);
+    for (const i of r.items || []) if (i.amount > 0 && !i.biz && i.category_id == null) spent.set(i.subcategory, (spent.get(i.subcategory) || 0) + i.amount);
   }
   const H = [...spent.values()].reduce((a, v) => a + v, 0);
   const w = Math.min(1, H / (2 * total)); // two months of receipts at budget level = trust them fully

@@ -13,6 +13,7 @@ struct ReviewView: View {
     @State private var error: String?
     @State private var result: UploadResult?
     @State private var buckets: [Bucket] = []
+    @State private var categories: [SpendCategory] = []
     @State private var sorting = false
 
     init(scan: Scan, onDone: @escaping () async -> Void) {
@@ -46,11 +47,20 @@ struct ReviewView: View {
                             }
                             if !buckets.isEmpty {
                                 Menu {
-                                    ForEach(buckets) { b in
-                                        Button(b.name) { item.bucket = b.name; item.chosen = true }
+                                    Section("Grocery buckets") {
+                                        ForEach(buckets) { b in
+                                            Button(b.name) { item.bucket = b.name; item.categoryId = nil; item.categoryName = nil; item.chosen = true }
+                                        }
+                                    }
+                                    if !categories.isEmpty {
+                                        Section("Spending categories") {
+                                            ForEach(categories) { c in
+                                                Button(c.name) { item.categoryId = c.id; item.categoryName = c.name; item.chosen = true }
+                                            }
+                                        }
                                     }
                                 } label: {
-                                    Label(item.bucket ?? (sorting ? "Sorting…" : "Choose a bucket"), systemImage: item.chosen ? "checkmark.circle.fill" : "tag")
+                                    Label(item.categoryName ?? item.bucket ?? (sorting ? "Sorting…" : "Choose a bucket or category"), systemImage: item.chosen ? "checkmark.circle.fill" : "tag")
                                         .font(.caption)
                                 }
                             }
@@ -84,6 +94,7 @@ struct ReviewView: View {
     /// Fill in a bucket for each item with the on-phone model. Your past
     /// corrections still win on the server, and anything you pick here is kept.
     func sortItems() async {
+        categories = (try? await api.categories()) ?? []
         guard let list = try? await api.buckets(), !list.isEmpty else { return }
         buckets = list
         guard Categorizer.isAvailable else { return }

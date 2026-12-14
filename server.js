@@ -294,6 +294,7 @@ async function api(req, res, p, user) {
   if (p === '/api/import/csv/commit' && m === 'POST') return send(res, 200, csvCommit(await json(req, 20e6), user));
 
   if (p === '/api/buckets' && m === 'GET') return send(res, 200, R.buckets(db));
+  if (p === '/api/categories' && m === 'GET') return send(res, 200, db.prepare("SELECT id, name FROM categories WHERE kind = 'expense' AND role = 'spending' AND archived = 0 ORDER BY sort, name").all());
   if (p === '/api/buckets' && m === 'POST') return send(res, 200, { id: R.addBucket(db, await json(req), user.id) });
   mm = p.match(/^\/api\/buckets\/(\d+)$/);
   if (mm && m === 'PATCH') { R.updateBucket(db, +mm[1], await json(req), user.id); return send(res, 200, { ok: true }); }

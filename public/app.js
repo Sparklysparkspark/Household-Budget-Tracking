@@ -1,4 +1,4 @@
-import { buildModel, recurring, enrich, money, MONTHS, flowPart } from './finance.js?v=2';
+import { splitGroceryBudget, buildModel, recurring, enrich, money, MONTHS, flowPart } from './finance.js?v=3';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -26,6 +26,44 @@ async function api(path, opts = {}) {
 }
 const post = (p, b) => api(p, { method: 'POST', body: JSON.stringify(b) });
 const patch = (p, b) => api(p, { method: 'PATCH', body: JSON.stringify(b) });
+
+// ---------- hide amounts ----------
+// Wraps every dollar amount on the page in <span class="amt">, so "hide amounts"
+// can blur them (and the charts) when someone else can see the screen.
+const MONEY_RE = /-?(?:CA)?\$\s?[\d,]+(?:\.\d+)?[kKM]?/g;
+function markMoney(root = document.body) {
+  const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  const hits = [];
+  while (walk.nextNode()) {
+    const n = walk.currentNode;
+    if (MONEY_RE.test(n.nodeValue) && !n.parentElement.closest('.amt, script, style, option, textarea, select')) hits.push(n);
+    MONEY_RE.lastIndex = 0;
+  }
+  for (const n of hits) {
+    const frag = document.createDocumentFragment();
+    let last = 0;
+    n.nodeValue.replace(MONEY_RE, (m, off) => {
+      frag.append(n.nodeValue.slice(last, off));
+      const s = document.createElement('span'); s.className = 'amt'; s.textContent = m; frag.append(s);
+      last = off + m.length;
+    });
+    frag.append(n.nodeValue.slice(last));
+    n.replaceWith(frag);
+  }
+}
+const setPrivate = (on) => {
+  document.body.classList.toggle('private', on);
+  localStorage.setItem('hf-private', on ? '1' : '');
+  const b = document.getElementById('privacyBtn');
+  if (b) { b.setAttribute('aria-pressed', on); b.title = on ? 'Show amounts' : 'Hide amounts'; b.textContent = on ? '🙈' : '👁'; }
+};
+// only look at what was just added, so big tables and chart tooltips stay fast
+new MutationObserver((muts) => {
+  for (const m of muts) for (const n of m.addedNodes) {
+    if (n.nodeType === 1 && !n.classList.contains('amt')) markMoney(n);
+    else if (n.nodeType === 3 && n.parentElement && !n.parentElement.classList.contains('amt')) markMoney(n.parentElement);
+  }
+}).observe(document.documentElement, { childList: true, subtree: true });
 
 function toast(msg, ms = 2600) {
   const t = $('#toast'); t.textContent = msg; t.hidden = false;
@@ -61,6 +99,8 @@ $('#authForm').addEventListener('submit', async (e) => {
     e.target.reset(); boot();
   } catch (x) { err.textContent = x.message; err.hidden = false; }
 });
+setPrivate(!!localStorage.getItem('hf-private'));
+$('#privacyBtn').onclick = () => setPrivate(!document.body.classList.contains('private'));
 $('#logoutBtn').onclick = async () => { await post('/api/logout', {}); location.hash = ''; showAuth(); };
 
 // ---------- load & render ----------
@@ -461,6 +501,7 @@ function renderReceipts() {
         ${months.length ? `<select id="bkMonth" aria-label="Month">${months.map((m) => `<option value="${m}" ${m === month ? 'selected' : ''}>${monthName(m)}</option>`).join('')}</select>` : ''}</div>
       ${bRows.length && months.length ? `<div class="table-wrap"><table class="buckets"><thead><tr><th class="left">Bucket</th><th>Spent</th><th>Budget</th><th class="barcell">vs budget</th></tr></thead><tbody>
         ${bRows.map((b) => { const sp = spentBy.get(b.name) || 0; return `<tr><td class="left">${esc(b.name)}</td><td>${m2(sp)}</td><td>${b.budget ? m0(b.budget) : '<span class="muted">none</span>'}</td><td class="barcell">${bucketBar(sp, b.budget)}</td></tr>`; }).join('')}
+        ${['essential', 'treat'].map((pri) => { const bs = d.buckets.filter((b) => b.priority === pri); const sp = bs.reduce((a, b) => a + (spentBy.get(b.name) || 0), 0), bu = bs.reduce((a, b) => a + (b.budget || 0), 0); return sp || bu ? `<tr class="subtotal"><td class="left">${pri === 'essential' ? 'Essentials' : 'Treats'}</td><td>${m2(sp)}</td><td>${bu ? m0(bu) : ''}</td><td class="barcell">${bucketBar(sp, bu)}</td></tr>` : ''; }).join('')}
         <tr class="total"><td class="left">Total</td><td>${m2(bSpent)}</td><td>${bBudget ? m0(bBudget) : ''}</td><td class="barcell">${bucketBar(bSpent, bBudget)}</td></tr>
         </tbody></table></div><p class="meta">Item prices before tax, from receipts dated in ${monthName(month)}. Only receipts you've scanned are counted.</p>`
         : '<p class="muted" style="margin-top:8px">No receipts yet. Scan one with the iPhone app.</p>'}
@@ -632,6 +673,16 @@ function drawCsvPreview() {
 }
 
 // ---------- settings ----------
+// The grocery budget to split: one you've set here, else your Groceries
+// category budget, else what you typically spend on groceries.
+function groceryDefault() {
+  const S = state.data.settings;
+  if (S.groceryBudget) return { value: S.groceryBudget, hint: 'Saved.' };
+  const cat = state.model.categories.find((c) => /grocer/i.test(c.name));
+  if (cat && cat.budget) return { value: cat.budget, hint: `Your ${cat.name} category budget.` };
+  if (cat && cat.recentAvg) return { value: Math.round(cat.recentAvg / 10) * 10, hint: `What you've averaged on ${cat.name} lately.` };
+  return { value: '', hint: '' };
+}
 function renderSettings() {
   const d = state.data, S = d.settings;
   const roleOpts = (c) => (c.kind === 'expense' ? [['spending', 'Spending'], ['giving', 'Giving (counts as tithe given)']] : [['earned', 'Earned (tithe applies)'], ['reimbursement', 'Paid back to you (not income)'], ['other', 'Other money in (no tithe)']]).map(([v, l]) => `<option value="${v}" ${c.role === v ? 'selected' : ''}>${l}</option>`).join('');
@@ -656,8 +707,19 @@ function renderSettings() {
     </div>
     <div class="card"><h2>Expense categories</h2><p>Set a monthly budget to get "over budget" warnings and suggestions.</p>${catTable('expense')}</div>
     <div class="card"><h2>Grocery buckets</h2><p>Receipt items are sorted into these, like a grocery list: Produce, Household supplies and so on. The description tells the iPhone app what belongs in each one. A monthly budget shows up on the Receipts page. Changing an item's bucket on a receipt teaches the app for next time.</p>
-      <div class="table-wrap"><table class="cats"><thead><tr><th class="left">Bucket</th><th class="left">What goes in it</th><th>Monthly budget</th><th></th></tr></thead><tbody>
+      <div class="split-box">
+        <h3>Split my grocery budget</h3>
+        <p class="meta">Essentials are funded first. Treats get at most the share you set, and Other at most 5%. The split starts from a typical household and leans on your own receipts as you scan more.</p>
+        <div class="form-grid split-form">
+          <label class="field">Grocery budget / month<input type="number" step="10" min="0" id="grocTotal" value="${groceryDefault().value}"><small>${esc(groceryDefault().hint)}</small></label>
+          <label class="field">Treats up to<span class="with-unit"><input type="number" step="1" min="0" max="100" id="treatPct" value="${Math.round((S.treatPct ?? 0.1) * 100)}">%</span></label>
+          <p><button type="button" class="btn primary" id="splitBtn">Split it for me</button></p>
+        </div>
+        <div id="splitPreview"></div>
+      </div>
+      <div class="table-wrap"><table class="cats"><thead><tr><th class="left">Bucket</th><th class="left">Priority</th><th class="left">What goes in it</th><th>Monthly budget</th><th></th></tr></thead><tbody>
       ${d.buckets.map((b, i) => `<tr data-bkid="${b.id}"><td class="left"><input value="${esc(b.name)}" data-bf="name" aria-label="Bucket name" ${b.builtin === 'other' ? 'disabled' : ''}></td>
+        <td class="left"><select data-bf="priority" aria-label="Priority">${[['essential', 'Essential'], ['treat', 'Treat'], ['other', 'Other']].map(([v, l]) => `<option value="${v}" ${b.priority === v ? 'selected' : ''}>${l}</option>`).join('')}</select></td>
         <td class="left"><input value="${esc(b.description)}" data-bf="description" aria-label="What goes in it" class="wide"></td>
         <td><input type="number" step="5" min="0" value="${b.budget ?? ''}" data-bf="budget" placeholder="none" aria-label="Budget" class="amt"></td>
         <td class="nowrap">${b.builtin === 'other' ? '' : `<button class="btn small ghost" data-bmove="-1" aria-label="Move up" ${i === 0 ? 'disabled' : ''}>↑</button><button class="btn small ghost" data-bmove="1" aria-label="Move down">↓</button><button class="btn small ghost" data-bdel aria-label="Remove">×</button>`}</td></tr>`).join('')}
@@ -682,6 +744,24 @@ function renderSettings() {
     const name = $('[data-bf=name]', b.closest('tr')).value;
     if (confirm(`Remove the "${name}" bucket? Items in it move to Other.`)) act(async () => { await api(`/api/buckets/${b.closest('tr').dataset.bkid}`, { method: 'DELETE' }); await reload(); }, 'Removed');
   }));
+  const saveSplitInputs = () => post('/api/settings', { groceryBudget: $('#grocTotal').value === '' ? null : +$('#grocTotal').value, treatPct: (+$('#treatPct').value || 0) / 100 });
+  $('#splitBtn').onclick = () => {
+    const total = +$('#grocTotal').value, treatPct = (+$('#treatPct').value || 0) / 100;
+    if (!(total > 0)) return toast('Enter a monthly grocery budget first');
+    const plan = splitGroceryBudget({ total, treatPct, buckets: d.buckets, receipts: d.receipts });
+    const label = { essential: 'Essential', treat: 'Treat', other: 'Other' };
+    $('#splitPreview').innerHTML = `<div class="table-wrap"><table><thead><tr><th class="left">Bucket</th><th class="left">Priority</th><th>Now</th><th>Proposed</th><th class="left">Based on</th></tr></thead><tbody>
+      ${plan.map((o) => { const now = d.buckets.find((b) => b.id === o.id).budget; return `<tr><td class="left">${esc(o.name)}</td><td class="left">${label[o.priority]}</td><td>${now ? m0(now) : '<span class="muted">none</span>'}</td><td><b>${o.budget ? m0(o.budget) : '<span class="muted">$0</span>'}</b></td><td class="left meta">${o.budget ? o.basis : ''}</td></tr>`; }).join('')}
+      <tr class="total"><td class="left">Total</td><td></td><td></td><td>${m0(plan.reduce((a, o) => a + o.budget, 0))}</td><td></td></tr></tbody></table></div>
+      <p style="margin-top:8px"><button type="button" class="btn primary" id="applySplit">Use these budgets</button> <button type="button" class="btn ghost" id="cancelSplit">Cancel</button></p>`;
+    $('#cancelSplit').onclick = () => { $('#splitPreview').innerHTML = ''; };
+    $('#applySplit').onclick = () => act(async () => {
+      await saveSplitInputs();
+      for (const o of plan) await patch(`/api/buckets/${o.id}`, { budget: o.budget || null });
+      await reload();
+    }, 'Budgets set');
+  };
+  $('#grocTotal').onchange = $('#treatPct').onchange = () => saveSplitInputs();
   $('#addBucket').onclick = () => { const name = $('#newBucket').value.trim(); if (name) act(async () => { await post('/api/buckets', { name }); await reload(); }, 'Added'); };
   $('#addUser').onsubmit = (e) => { e.preventDefault(); act(async () => { await post('/api/users', Object.fromEntries(new FormData(e.target))); await reload(); }, 'Person added'); };
   $('#chPw').onsubmit = (e) => { e.preventDefault(); act(async () => { await post('/api/password', Object.fromEntries(new FormData(e.target))); e.target.reset(); }, 'Password changed'); };

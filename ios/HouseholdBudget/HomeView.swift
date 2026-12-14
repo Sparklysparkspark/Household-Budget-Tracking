@@ -19,6 +19,7 @@ struct HomeView: View {
     @State private var reading = false
     @State private var error: String?
     @State private var matching: Receipt?
+    @AppStorage("hideAmounts") private var hideAmounts = false
 
     var body: some View {
         NavigationStack {
@@ -35,12 +36,16 @@ struct HomeView: View {
                 Section("Recent receipts") {
                     if receipts.isEmpty { Text("None yet.").foregroundStyle(.secondary) }
                     ForEach(receipts) { r in
-                        Button { if r.tx_id == nil { matching = r } } label: { ReceiptRow(r: r) }.tint(.primary)
+                        Button { if r.tx_id == nil { matching = r } } label: { ReceiptRow(r: r, hide: hideAmounts) }.tint(.primary)
                     }
                 }
             }
             .navigationTitle("Receipts")
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button { hideAmounts.toggle() } label: { Image(systemName: hideAmounts ? "eye.slash" : "eye") }
+                        .accessibilityLabel(hideAmounts ? "Show amounts" : "Hide amounts")
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu { Text("Signed in as \(api.userName ?? "")"); Button("Sign out", role: .destructive) { Task { await api.logout() } } }
                     label: { Image(systemName: "person.crop.circle") }
@@ -82,6 +87,7 @@ struct HomeView: View {
 
 struct ReceiptRow: View {
     let r: Receipt
+    var hide = false
     var body: some View {
         HStack {
             VStack(alignment: .leading) {
@@ -90,7 +96,7 @@ struct ReceiptRow: View {
             }
             Spacer()
             VStack(alignment: .trailing) {
-                if let t = r.total { Text(t, format: .currency(code: "CAD")) }
+                if let t = r.total { Text(t, format: .currency(code: "CAD")).blur(radius: hide ? 6 : 0) }
                 Text(r.tx_id == nil ? "Needs a match" : "Matched").font(.caption).foregroundStyle(r.tx_id == nil ? .orange : .green)
             }
         }

@@ -64,3 +64,23 @@ test('repeating charges are found', () => {
   assert.equal(r.length, 1);
   assert.equal(Math.round(r[0].yearly), Math.round(13.32 * 12));
 });
+
+test('a grocery budget is split with essentials first and treats capped', async () => {
+  const { splitGroceryBudget } = await import('../public/finance.js');
+  const B = (id, name, builtin, priority) => ({ id, name, builtin, priority });
+  const buckets = [B(1, 'Produce', 'produce', 'essential'), B(2, 'Meat & seafood', 'meat', 'essential'), B(3, 'Pantry', 'pantry', 'essential'),
+    B(4, 'Snacks & sweets', 'snacks', 'treat'), B(5, 'Alcohol', 'alcohol', 'treat'), B(6, 'Pet', 'pet', 'essential'), B(7, 'Other', 'other', 'other')];
+  // one snack-heavy Costco run
+  const receipts = [{ date: '2026-10-18', items: [{ subcategory: 'Snacks & sweets', amount: 600 }, { subcategory: 'Meat & seafood', amount: 33 }, { subcategory: 'Pantry', amount: 37 }] }];
+  const out = splitGroceryBudget({ total: 800, treatPct: 0.1, buckets, receipts, today: '2026-12-14' });
+  const by = Object.fromEntries(out.map((o) => [o.name, o.budget]));
+  assert.equal(out.reduce((a, o) => a + o.budget, 0), 800);          // adds up exactly
+  assert.ok(by['Snacks & sweets'] + by.Alcohol <= 80);                 // treats held to 10%
+  assert.ok(by.Other <= 40);                                           // Other at most 5%
+  assert.equal(by.Pet, 0);                                             // never bought pet food
+  assert.ok(by['Meat & seafood'] > by['Snacks & sweets']);
+  assert.ok(out.every((o) => o.budget % 5 === 0 || o.name === 'Meat & seafood'));
+  // no receipts at all: a typical split
+  const plain = splitGroceryBudget({ total: 1000, buckets, today: '2026-12-14' });
+  assert.equal(plain.reduce((a, o) => a + o.budget, 0), 1000);
+});

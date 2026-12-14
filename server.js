@@ -257,6 +257,8 @@ async function api(req, res, p, user) {
   if (p === '/api/settings' && m === 'POST') {
     const b = await json(req);
     if ('tithePct' in b) { const v = Number(b.tithePct); if (!(v >= 0 && v <= 1)) throw bad('Tithe must be between 0 and 100%'); D.setSetting(db, 'tithePct', v); }
+    if ('groceryBudget' in b) { const v = b.groceryBudget === null || b.groceryBudget === '' ? null : Number(b.groceryBudget); if (v !== null && !(v >= 0 && v < 1e6)) throw bad('Grocery budget must be a positive number'); D.setSetting(db, 'groceryBudget', v); }
+    if ('treatPct' in b) { const v = Number(b.treatPct); if (!(v >= 0 && v <= 1)) throw bad('Treats must be between 0 and 100%'); D.setSetting(db, 'treatPct', v); }
     if ('dismissed' in b && Array.isArray(b.dismissed)) D.setSetting(db, 'dismissed', b.dismissed.map(String).slice(0, 2000));
     D.audit(db, user.id, 'settings', Object.keys(b));
     return send(res, 200, { ok: true });

@@ -11,7 +11,7 @@
   <link rel="icon" href="/icon.png">
   <title>Household Budget</title>
   <link rel="stylesheet" href="/styles.css?v=1">
-  <link rel="stylesheet" href="/budget.css?v=4">
+  <link rel="stylesheet" href="/budget.css?v=8">
 </head>
 <body>
   <div id="auth" class="auth" hidden>
@@ -39,6 +39,7 @@
       <div class="controls">
         <label class="field-inline">Year <select id="yearSelect" aria-label="Year"></select></label>
         <button type="button" class="btn" id="addBtn">+ Add</button>
+        <button type="button" class="btn ghost icon-btn" id="privacyBtn" title="Hide amounts" aria-label="Hide amounts" aria-pressed="false">👁</button>
         <button type="button" class="btn ghost" id="logoutBtn" title="Sign out">Sign out</button>
       </div>
     </header>
@@ -68,6 +69,6 @@
   <div id="tooltip" class="tooltip" role="tooltip" hidden></div>
 
   <script src="/vendor/chart.js"></script>
-  <script type="module" src="/app.js?v=4"></script>
+  <script type="module" src="/app.js?v=5"></script>
 </body>
 </html>

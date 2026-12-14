@@ -78,3 +78,15 @@ table.items td:first-child input { min-width: 200px; }
 .nowrap { white-space: nowrap; }
 table.buckets td:first-child { white-space: nowrap; }
 .cats input.amt { width: 90px; }
+.split-box { background: var(--surface-2); border-radius: var(--radius); padding: 12px 14px; margin: 10px 0 14px; }
+.split-box h3 { margin: 0 0 4px; }
+.split-form { align-items: end; }
+.with-unit { display: flex; align-items: center; gap: 6px; }
+.with-unit input { width: 80px; }
+/* hide amounts */
+/* transparent text with a soft shadow looks blurred and is cheap to draw */
+body.private .amt, body.private input[type=number]:not(:focus), body.private .wide-select { color: transparent !important; text-shadow: 0 0 max(.5em, 8px) var(--text-primary); }
+body.private canvas, body.private #tooltip { filter: blur(6px); }
+body.private .bar > i { opacity: .25; }
+.icon-btn { font-size: 18px; padding-left: 10px; padding-right: 10px; }
+tr.subtotal td { color: var(--text-secondary); font-style: italic; }

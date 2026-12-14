@@ -236,3 +236,47 @@ function insights(M, all, data, last6, dismissed) {
 }
 
 export const money = (n, d = 0) => (n == null || isNaN(n) ? '—' : (n < 0 ? '-$' : '$') + Math.abs(n).toLocaleString('en-CA', { minimumFractionDigits: d, maximumFractionDigits: d }));
+
+// ---------- splitting a grocery budget across buckets ----------
+// A typical household's grocery split (percent), used until your own receipts
+// say otherwise. Baby & kids and Pet only get money once you've bought some.
+const TYPICAL_SHARE = { produce: 18, meat: 20, dairy: 12, bakery: 7, frozen: 7, pantry: 13, drinks: 5, household: 8, personal: 5, snacks: 7, alcohol: 3, other: 3, baby: 0, pet: 0 };
+
+/**
+ * Divide `total` (a month's grocery budget) across buckets. Essentials are
+ * funded first; treats get at most `treatPct` of the total and Other at most 5%.
+ * Shares blend a typical split with what your receipts from the last 6 months
+ * show, trusting your receipts more the more of them there are.
+ * Returns [{ id, name, priority, budget, share, basis }].
+ */
+export function splitGroceryBudget({ total, treatPct = 0.1, buckets, receipts = [], today = new Date().toISOString().slice(0, 10) }) {
+  if (!(total > 0) || !buckets.length) return [];
+  const since = new Date(new Date(today + 'T12:00Z').getTime() - 182 * 864e5).toISOString().slice(0, 10);
+  const spent = new Map();
+  for (const r of receipts) {
+    const d = r.date || (r.created_at || '').slice(0, 10);
+    if (!d || d < since) continue;
+    for (const i of r.items || []) if (i.amount > 0) spent.set(i.subcategory, (spent.get(i.subcategory) || 0) + i.amount);
+  }
+  const H = [...spent.values()].reduce((a, v) => a + v, 0);
+  const w = Math.min(1, H / (2 * total)); // two months of receipts at budget level = trust them fully
+  const typ = buckets.map((b) => (b.builtin in TYPICAL_SHARE ? TYPICAL_SHARE[b.builtin] : 3));
+  const typSum = typ.reduce((a, v) => a + v, 0) || 1;
+  let share = buckets.map((b, i) => (1 - w) * typ[i] / typSum + (H ? w * (spent.get(b.name) || 0) / H : 0));
+  const sumOf = (pri) => buckets.reduce((a, b, i) => a + (b.priority === pri ? share[i] : 0), 0);
+  // cap treats and Other, then give essentials the rest
+  const caps = { treat: Math.max(0, Math.min(1, treatPct)), other: 0.05 };
+  for (const pri of ['treat', 'other']) {
+    const s = sumOf(pri);
+    if (s > caps[pri]) share = share.map((v, i) => (buckets[i].priority === pri ? v * caps[pri] / s : v));
+  }
+  const ess = sumOf('essential');
+  const room = 1 - sumOf('treat') - sumOf('other');
+  if (ess > 0) share = share.map((v, i) => (buckets[i].priority === 'essential' ? v * room / ess : v));
+  // whole $5 amounts that still add up to the total
+  const out = buckets.map((b, i) => ({ id: b.id, name: b.name, priority: b.priority, share: share[i], budget: Math.round(total * share[i] / 5) * 5, basis: spent.get(b.name) ? 'your receipts + typical' : 'typical' }));
+  const diff = Math.round(total) - out.reduce((a, o) => a + o.budget, 0);
+  const biggest = out.filter((o) => o.priority === 'essential').sort((a, b) => b.budget - a.budget)[0];
+  if (biggest) biggest.budget += diff;
+  return out;
+}

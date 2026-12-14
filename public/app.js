@@ -128,8 +128,8 @@ function render() {
   state.tab = $(`[data-page="${tab}"]`) ? tab : 'overview';
   $$('#tabs a').forEach((a) => a.setAttribute('aria-selected', String(a.dataset.tab === state.tab)));
   $$('[data-page]').forEach((s) => (s.hidden = s.dataset.page !== state.tab));
-  if (!state.data.transactions.length && !['import', 'settings', 'business'].includes(state.tab)) return renderEmpty();
-  ({ overview: renderOverview, transactions: renderTransactions, reimbursements: renderReimb, receipts: renderReceipts, business: renderBusiness, insights: renderInsights, import: renderImport, settings: renderSettings })[state.tab]();
+  if (!state.data.transactions.length && !['import', 'settings', 'business', 'documents'].includes(state.tab)) return renderEmpty();
+  ({ overview: renderOverview, transactions: renderTransactions, reimbursements: renderReimb, receipts: renderReceipts, business: renderBusiness, documents: renderDocuments, insights: renderInsights, import: renderImport, settings: renderSettings })[state.tab]();
 }
 function renderEmpty() {
   $(`#tab-${state.tab}`).innerHTML = `<div class="card empty-state"><h2>No transactions yet</h2><p>Start by importing your budget spreadsheet (for history) or a CSV from your bank.</p><p><a class="btn primary" href="#import">Go to Import</a></p></div>`;
@@ -367,7 +367,7 @@ function txRow(t) {
   return `<tr data-tx="${t.id}" class="${t.kind}">
     <td class="check"><input type="checkbox" data-sel="${t.id}" aria-label="Select"></td>
     <td class="open nowrap">${fmtDate(t.date, { month: 'short', day: 'numeric' })}</td>
-    <td class="left open wrap">${esc(t.description)}${t.account ? ` <span class="muted">· ${esc(t.account)}</span>` : ''} ${flow}${rc ? ' <span class="tag" title="Receipt attached">🧾</span>' : ''}${t.biz ? ` <span class="tag biz" title="${t.biz === 'capital' ? 'Capital purchase' : 'Business expense'}">${t.biz === 'capital' ? 'Capital' : 'Business'}</span>` : ''}</td>
+    <td class="left open wrap">${esc(t.description)}${t.account ? ` <span class="muted">· ${esc(t.account)}</span>` : ''} ${flow}${rc ? ' <span class="tag" title="Receipt attached">🧾</span>' : ''}${docsFor(t.id).length ? ` <span class="tag" title="${docsFor(t.id).length} document(s) attached">📎</span>` : ''}${t.biz ? ` <span class="tag biz" title="${t.biz === 'capital' ? 'Capital purchase' : 'Business expense'}">${t.biz === 'capital' ? 'Capital' : 'Business'}</span>` : ''}</td>
     <td class="open ${t.kind === 'income' ? 'pos' : ''}">${t.kind === 'income' ? '+' : t.kind === 'transfer' ? '' : ''}${m2(t.amount)}</td>
     <td class="left">${t.kind === 'transfer' ? '<span class="muted">Transfer</span>' : `<select data-catfor="${t.id}" aria-label="Category" class="${c ? '' : 'needs'}">${catOptions(t.kind, t.category_id)}</select>`}</td>
     <td class="left open wrap muted">${esc(t.note)}</td>
@@ -419,6 +419,7 @@ function openTx(id) {
         <label class="field biz-only">GST/HST paid<input type="number" step="0.01" name="biz_tax" value="${t.biz_tax ?? ''}" placeholder="Optional"><small>For input tax credits, if you're registered</small></label>
       </div>
     </fieldset>
+    ${id ? `<div class="receipt-mini">${docsFor(id).map((d) => `<a class="btn small" href="/api/documents/${d.id}/file" target="_blank" rel="noopener">${DOC_ICON[d.kind]} ${esc(d.title)}</a>`).join('')}<button type="button" class="btn small ghost" id="txAttach">📎 Attach a document</button></div>` : ''}
     ${rc.length ? `<div class="receipt-mini">${rc.map((r) => `<button type="button" class="btn small" data-receipt="${r.id}">🧾 Receipt: ${esc(r.store || 'receipt')} ${r.total != null ? m2(r.total) : ''} · ${r.items.length} items</button>`).join('')}</div>` : ''}
     <p class="meta">${by}</p>
     <div class="dialog-actions">
@@ -433,6 +434,7 @@ function openTx(id) {
   const showBiz = () => { $$('.biz-only', f).forEach((el) => (el.hidden = !bizSel.value)); $('[name=biz_class]', f).innerHTML = bizClassOptions(bizSel.value, $('[name=biz_class]', f).value); };
   bizSel.onchange = showBiz; showBiz();
   $('#txCancel').onclick = () => $('#txDialog').close();
+  if ($('#txAttach')) $('#txAttach').onclick = () => { $('#txDialog').close(); openDoc(null, { tx_id: id, date: t.date, amount: t.amount, vendor: t.description, kind: t.category_id && state.cats.get(t.category_id)?.role === 'giving' ? 'donation' : t.biz ? 'invoice' : 'receipt' }); };
   $$('[data-receipt]', f).forEach((b) => (b.onclick = () => { $('#txDialog').close(); openReceipt(+b.dataset.receipt); }));
   if ($('#txDelete')) $('#txDelete').onclick = () => confirm('Delete this transaction?') && act(async () => { await api(`/api/transactions/${id}`, { method: 'DELETE' }); $('#txDialog').close(); await reload(); }, 'Deleted');
   f.onsubmit = (e) => {
@@ -690,6 +692,124 @@ function drawCsvPreview() {
 }
 
 // ---------- settings ----------
+// ---------- documents ----------
+const DOC_KINDS = [['donation', 'Donation tax receipt'], ['warranty', 'Warranty / proof of purchase'], ['invoice', 'Invoice or bill'], ['tax', 'Tax slip (T4, T5, RRSP…)'], ['receipt', 'Receipt'], ['other', 'Other']];
+const DOC_ICON = { donation: '💝', warranty: '🛡️', invoice: '📄', tax: '🏛️', receipt: '🧾', other: '📁' };
+const docKind = (k) => (DOC_KINDS.find((x) => x[0] === k) || DOC_KINDS[5])[1];
+const docsFor = (txId) => (state.data.documents || []).filter((d) => d.tx_id === txId);
+const daysUntil = (iso) => Math.round((new Date(iso + 'T00:00:00') - new Date(new Date().toISOString().slice(0, 10) + 'T00:00:00')) / 864e5);
+function warrantyTag(d) {
+  if (!d.expires) return '';
+  const n = daysUntil(d.expires);
+  return n < 0 ? `<span class="tag" title="Ended ${fmtDate(d.expires)}">Warranty ended</span>` : `<span class="tag ${n <= 60 ? 'warn' : 'ok'}" title="Until ${fmtDate(d.expires)}">Warranty ${n <= 60 ? `ends in ${n} days` : `until ${fmtDate(d.expires)}`}</span>`;
+}
+function renderDocuments() {
+  const d = state.data, el = $('#tab-documents');
+  const all = d.documents || [];
+  const F = state.docF || (state.docF = { kind: '', year: '', q: '' });
+  const years = [...new Set(all.map((x) => (x.date || x.created_at).slice(0, 4)))].sort().reverse();
+  const q = F.q.trim().toLowerCase();
+  const shown = all.filter((x) => (!F.kind || x.kind === F.kind) && (!F.year || (x.date || x.created_at).startsWith(F.year))
+    && (!q || `${x.title} ${x.vendor} ${x.note} ${x.original_name || ''}`.toLowerCase().includes(q)));
+  const soon = all.filter((x) => x.expires && daysUntil(x.expires) >= 0 && daysUntil(x.expires) <= 60);
+  const txOf = (id) => d.transactions.find((t) => t.id === id);
+  el.innerHTML = `
+    <div class="card drop-zone" id="docDrop">
+      <div class="section-title"><div><h2>Documents</h2><p>Donation tax receipts, warranties, invoices and tax slips in one place. Print an email to PDF, or snap a photo, and drop it here. Link it to the purchase so it's there when you need proof.</p></div>
+        <div><input type="file" id="docFile" accept="application/pdf,image/*" multiple hidden><button type="button" class="btn primary" id="docAdd">+ Add documents</button></div></div>
+      ${soon.length ? `<p class="notice">🛡️ ${soon.length} warrant${soon.length === 1 ? 'y ends' : 'ies end'} in the next 60 days: ${soon.map((x) => esc(x.title)).join(', ')}.</p>` : ''}
+      <div class="form-grid doc-filters">
+        <label class="field">Type<select id="dfKind"><option value="">All types</option>${DOC_KINDS.map(([k, l]) => `<option value="${k}" ${F.kind === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+        <label class="field">Year<select id="dfYear"><option value="">All years</option>${years.map((y) => `<option ${F.year === y ? 'selected' : ''}>${y}</option>`).join('')}</select></label>
+        <label class="field wide">Search<input type="search" id="dfQ" value="${esc(F.q)}" placeholder="Title, store, charity, note"></label>
+      </div>
+      ${shown.length ? `<div class="table-wrap"><table><thead><tr><th class="left">Date</th><th class="left">Document</th><th class="left">From</th><th>Amount</th><th class="left">Purchase</th><th></th></tr></thead><tbody>
+        ${shown.map((x) => { const t = x.tx_id && txOf(x.tx_id); return `<tr>
+          <td class="left nowrap">${x.date ? fmtDate(x.date) : '<span class="muted">no date</span>'}</td>
+          <td class="left wrap">${DOC_ICON[x.kind] || ''} ${x.has_file ? `<a href="/api/documents/${x.id}/file" target="_blank" rel="noopener">${esc(x.title)}</a>` : esc(x.title)} <span class="muted">· ${docKind(x.kind)}</span> ${warrantyTag(x)}${x.note ? `<br><span class="muted">${esc(x.note)}</span>` : ''}</td>
+          <td class="left">${esc(x.vendor)}</td>
+          <td>${x.amount != null ? m2(x.amount) : ''}</td>
+          <td class="left">${t ? `<button class="btn small ghost" data-tx="${t.id}">${fmtDate(t.date, { month: 'short', day: 'numeric' })} · ${esc(t.description.slice(0, 24))}</button>` : '<span class="muted">not linked</span>'}</td>
+          <td class="nowrap">${x.has_file ? `<a class="btn small ghost" href="/api/documents/${x.id}/file?download=1" aria-label="Download">⬇</a>` : ''} <button class="btn small ghost" data-doc="${x.id}">Edit</button></td></tr>`; }).join('')}
+        </tbody></table></div>` : `<p class="muted">${all.length ? 'Nothing matches.' : 'No documents yet. Drag PDFs or photos onto this box, or use "+ Add documents".'}</p>`}
+    </div>`;
+  const rerender = (k, v) => { F[k] = v; renderDocuments(); };
+  $('#dfKind').onchange = (e) => rerender('kind', e.target.value);
+  $('#dfYear').onchange = (e) => rerender('year', e.target.value);
+  $('#dfQ').oninput = debounce((e) => { F.q = e.target.value; renderDocuments(); const i = $('#dfQ'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }, 250);
+  $('#docAdd').onclick = () => $('#docFile').click();
+  $('#docFile').onchange = (e) => queueDocs([...e.target.files]);
+  $$('[data-doc]', el).forEach((b) => (b.onclick = () => openDoc(+b.dataset.doc)));
+  $$('[data-tx]', el).forEach((b) => (b.onclick = () => openTx(+b.dataset.tx)));
+  const zone = $('#docDrop');
+  zone.ondragover = (e) => { e.preventDefault(); zone.classList.add('dragging'); };
+  zone.ondragleave = () => zone.classList.remove('dragging');
+  zone.ondrop = (e) => { e.preventDefault(); zone.classList.remove('dragging'); queueDocs([...e.dataTransfer.files]); };
+}
+function debounce(fn, ms) { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; }
+// several files: ask for each one's details in turn
+function queueDocs(files) {
+  const ok = files.filter((f) => /pdf|image/.test(f.type) || /\.(pdf|jpe?g|png|heic)$/i.test(f.name));
+  if (ok.length < files.length) toast('Only PDFs and photos can be added.');
+  const next = () => { const f = ok.shift(); if (f) openDoc(null, { file: f, kind: state.docF?.kind || '' }, next); };
+  next();
+}
+// purchases that might match a document (same amount, or close in date)
+function txCandidates(amount, date, cur) {
+  const exp = state.data.transactions.filter((t) => t.kind === 'expense');
+  const near = (t) => (date ? Math.abs(new Date(t.date) - new Date(date)) / 864e5 : 0);
+  let c = amount ? exp.filter((t) => Math.abs(t.amount - amount) < 0.015) : [];
+  if (date) c = c.length ? c.sort((a, b) => near(a) - near(b)) : exp.filter((t) => near(t) <= 7).sort((a, b) => near(a) - near(b));
+  if (!amount && !date) c = exp.slice(0, 40);
+  const list = c.slice(0, 25);
+  if (cur && !list.some((t) => t.id === cur)) { const t = state.data.transactions.find((x) => x.id === cur); if (t) list.unshift(t); }
+  return list;
+}
+function openDoc(id, preset = {}, after) {
+  const x = id ? state.data.documents.find((d) => d.id === id) : { kind: preset.kind || '', title: preset.file ? preset.file.name.replace(/\.[a-z0-9]+$/i, '') : '', vendor: preset.vendor || '', date: preset.date || '', amount: preset.amount ?? '', expires: '', note: '', tx_id: preset.tx_id ?? null };
+  const f = $('#docForm');
+  const txOpts = (amount, date, cur) => `<option value="">Not linked</option>${txCandidates(amount, date, cur).map((t) => `<option value="${t.id}" ${t.id === cur ? 'selected' : ''}>${fmtDate(t.date)} · ${esc(t.description.slice(0, 40))} · ${m2(t.amount)}</option>`).join('')}`;
+  f.innerHTML = `
+    <h2>${id ? 'Edit document' : 'Add document'}</h2>
+    ${preset.file ? `<p class="meta">📎 ${esc(preset.file.name)} · ${(preset.file.size / 1024 / 1024).toFixed(1)} MB</p>` : !id ? `<label class="field">File<input type="file" name="file" accept="application/pdf,image/*" required></label>` : ''}
+    <div class="form-grid">
+      <label class="field">Type<select name="kind" required>${!x.kind ? '<option value="">Choose…</option>' : ''}${DOC_KINDS.map(([k, l]) => `<option value="${k}" ${x.kind === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+      <label class="field wide">Title<input type="text" name="title" value="${esc(x.title)}" placeholder="e.g. Dell monitor, 2026 church receipt"></label>
+      <label class="field">From<input type="text" name="vendor" value="${esc(x.vendor)}" placeholder="Store, charity or employer"></label>
+      <label class="field">Date<input type="date" name="date" value="${x.date || ''}"></label>
+      <label class="field">Amount<input type="number" step="0.01" name="amount" value="${x.amount ?? ''}" placeholder="Optional"><small class="donation-only">The eligible amount on the official receipt</small></label>
+      <label class="field warranty-only">Warranty until<input type="date" name="expires" value="${x.expires || ''}"></label>
+      <label class="field wide">Purchase it's for<select name="tx_id">${txOpts(x.amount, x.date, x.tx_id)}</select><small>Matches by amount first, then by date</small></label>
+      <label class="field wide">Note<input type="text" name="note" value="${esc(x.note)}" placeholder="Serial number, order number, what it covers"></label>
+    </div>
+    <div class="dialog-actions">
+      ${id ? '<button type="button" class="btn danger" id="docDelete">Delete</button>' : ''}
+      <span style="flex:1"></span>
+      <button type="button" class="btn" id="docCancel">${after ? 'Skip' : 'Cancel'}</button>
+      <button type="submit" class="btn primary">${id ? 'Save' : 'Upload'}</button>
+    </div>`;
+  const kind = $('[name=kind]', f);
+  const showKind = () => { $$('.warranty-only', f).forEach((e) => (e.hidden = kind.value !== 'warranty')); $$('.donation-only', f).forEach((e) => (e.hidden = kind.value !== 'donation')); };
+  kind.onchange = showKind; showKind();
+  const refreshTx = () => { const s = $('[name=tx_id]', f); const cur = +s.value || null; s.innerHTML = txOpts(+$('[name=amount]', f).value || null, $('[name=date]', f).value, cur); };
+  $('[name=amount]', f).onchange = refreshTx; $('[name=date]', f).onchange = refreshTx;
+  const close = () => { $('#docDialog').close(); if (after) after(); };
+  $('#docCancel').onclick = close;
+  if ($('#docDelete')) $('#docDelete').onclick = () => confirm('Delete this document and its file?') && act(async () => { await api(`/api/documents/${id}`, { method: 'DELETE' }); $('#docDialog').close(); await reload(); }, 'Deleted');
+  f.onsubmit = (e) => {
+    e.preventDefault();
+    const v = Object.fromEntries(new FormData(f));
+    const meta = { kind: v.kind, title: v.title, vendor: v.vendor, date: v.date, amount: v.amount, expires: v.kind === 'warranty' ? v.expires : '', note: v.note, tx_id: v.tx_id || null };
+    const file = preset.file || (v.file && v.file.size ? v.file : null);
+    act(async () => {
+      if (id) await patch(`/api/documents/${id}`, meta);
+      else await api('/api/documents', { method: 'POST', body: file, headers: { 'X-Meta': encodeURIComponent(JSON.stringify({ ...meta, original_name: file?.name })) } });
+      $('#docDialog').close(); await reload(); if (after) after();
+    }, id ? 'Saved' : 'Uploaded');
+  };
+  $('#docDialog').showModal();
+}
+
 // ---------- business ----------
 const ITEM_BIZ = [['', '—'], ['expense:8811', 'Business: supplies'], ['expense:8810', 'Business: office'], ['expense:9270', 'Business: other'],
   ['capital:50', 'Capital: computer gear'], ['capital:8', 'Capital: furniture/equipment'], ['capital:12', 'Capital: small tools/software']];
@@ -726,7 +846,8 @@ function renderBusiness() {
         ${rows.map((r) => `<tr><td class="left nowrap">${fmtDate(r.date)}</td><td class="left">${esc(r.vendor)}</td><td class="left">${esc(r.what)}</td><td class="left">${typeLabel(r)}</td><td class="left">${esc(r.project)}</td><td>${m2(r.amount)}</td><td>${r.pct}%</td><td>${m2(r.deductible)}</td><td>${r.tax != null ? m2(r.tax) : ''}</td><td class="left">${r.receiptId ? `<button class="btn small ghost" data-rc="${r.receiptId}">🧾 #${r.receiptId}</button>` : '<span class="muted">none</span>'}</td></tr>`).join('')}
         <tr class="total"><td class="left" colspan="5">Total</td><td>${m2(tot('amount'))}</td><td></td><td>${m2(tot('deductible'))}</td><td>${tot('tax') ? m2(tot('tax')) : ''}</td><td></td></tr>
         </tbody></table></div>` : '<p class="muted">Nothing marked in this period yet. Open a transaction and choose "For your business?", or mark an item on a receipt.</p>'}
-      ${B.photos ? `<div class="print-only receipt-photos">${[...new Set(rows.map((r) => r.receiptId).filter(Boolean))].map((id) => `<figure><img src="/api/receipts/${id}/image" alt=""><figcaption>Receipt #${id}</figcaption></figure>`).join('')}</div>` : ''}
+      ${rows.some((r) => r.txId && docsFor(r.txId).length) ? `<p class="meta">Documents on file: ${rows.filter((r) => r.txId).flatMap((r) => docsFor(r.txId).map((d) => `<a href="/api/documents/${d.id}/file" target="_blank" rel="noopener">${esc(d.title)}</a> (${esc(r.vendor)})`)).join(' · ')}</p>` : ''}
+      ${B.photos ? `<div class="print-only receipt-photos">${[...new Set(rows.map((r) => r.receiptId).filter(Boolean))].map((id) => `<figure><img src="/api/receipts/${id}/image" alt=""><figcaption>Receipt #${id}</figcaption></figure>`).join('')}${rows.flatMap((r) => (r.txId ? docsFor(r.txId) : [])).filter((d) => d.mime && d.mime.startsWith('image/')).map((d) => `<figure><img src="/api/documents/${d.id}/file" alt=""><figcaption>${esc(d.title)}</figcaption></figure>`).join('')}</div>` : ''}
     </div>
     <div class="card no-print-controls">
       <div class="section-title"><div><h2>Tax year ${S.year}: numbers to fill in</h2><p>For the T2125 (self-employed income) and your return. This organises your numbers; it isn't tax advice, so check the line numbers against the current form or with your accountant.</p></div></div>
@@ -747,7 +868,10 @@ function renderBusiness() {
           <h3 style="margin-top:14px">GST/HST paid on business purchases</h3>
           <p>${S.tax ? `<b>${m2(S.tax)}</b> (input tax credits, if you're registered for GST/HST)` : '<span class="meta">None entered.</span>'}</p>
           <h3 style="margin-top:14px">Charitable donations</h3>
-          <p>${S.donations ? `<b>${m2(S.donations)}</b> given in ${S.year} (your "Giving" categories). Claim it with the official donation receipts.` : '<span class="meta">No giving recorded for this year.</span>'}</p>
+          <p>${S.donations ? `<b>${m2(S.donations)}</b> given in ${S.year} (your "Giving" categories).` : '<span class="meta">No giving recorded for this year.</span>'}</p>
+          ${(() => { const dr = (d.documents || []).filter((x) => x.kind === 'donation' && (x.date || '').startsWith(String(S.year))); const sum = dr.reduce((a, x) => a + (x.amount || 0), 0);
+            return dr.length ? `<p>Official receipts on file: <b>${m2(sum)}</b> from ${dr.length} receipt${dr.length === 1 ? '' : 's'}. That's the number to claim (line 34900, via Schedule 9).</p><ul class="doc-list">${dr.map((x) => `<li><a href="/api/documents/${x.id}/file" target="_blank" rel="noopener">${esc(x.vendor || x.title)}</a> ${x.amount != null ? m2(x.amount) : ''}</li>`).join('')}</ul>`
+              : `<p class="meta">No official donation receipts uploaded for ${S.year} yet. Add them on the <a href="#documents">Documents</a> page; only receipted gifts can be claimed.</p>`; })()}
         </div>
       </div>
     </div>`;

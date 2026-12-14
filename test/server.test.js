@@ -124,3 +124,32 @@ test('transactions can be marked as business purchases', async () => {
   const r = await req('/api/receipts', { method: 'POST', body: { items: [{ name: 'MONITOR', amount: 199.99, biz: 'capital:50' }, { name: 'MILK', amount: 5, biz: 'bogus' }] } });
   assert.deepEqual(r.body.receipt.items.map((i) => i.biz), ['capital:50', null]);
 });
+
+test('documents: upload, link, download, refuse other files, delete', async () => {
+  const tx = await req('/api/transactions', { method: 'POST', body: { date: '2026-07-01', description: 'Local food bank', amount: 250, kind: 'expense' } });
+  const pdf = Buffer.from('%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n');
+  const meta = encodeURIComponent(JSON.stringify({ kind: 'donation', vendor: 'Food Bank', date: '2026-12-31', amount: 250, tx_id: tx.body.id, original_name: 'receipt 2026.pdf' }));
+  const up = await req('/api/documents', { method: 'POST', raw: pdf, headers: { 'X-Meta': meta } });
+  assert.equal(up.status, 200);
+  assert.equal(up.body.title, 'receipt 2026');           // title from the file name
+  assert.equal(up.body.mime, 'application/pdf');
+  assert.equal(up.body.tx_id, tx.body.id);
+  const data = (await req('/api/data')).body;
+  assert.equal(data.documents.length, 1);
+  const res = await fetch(`${base}/api/documents/${up.body.id}/file?download=1`, { headers: { Cookie: cookie } });
+  assert.equal(res.headers.get('content-type'), 'application/pdf');
+  assert.match(res.headers.get('content-disposition'), /^attachment; filename\*=UTF-8''receipt%202026\.pdf/);
+  assert.deepEqual(Buffer.from(await res.arrayBuffer()), pdf);
+  // not a PDF or photo
+  assert.equal((await req('/api/documents', { method: 'POST', raw: Buffer.from('<html><script>alert(1)</script>'), headers: { 'X-Meta': '%7B%7D' } })).status, 400);
+  // the file needs this app's own page and a session
+  assert.equal((await fetch(`${base}/api/documents/${up.body.id}/file`)).status, 401);
+  // warranty details, edits
+  const w = await req(`/api/documents/${up.body.id}`, { method: 'PATCH', body: { kind: 'warranty', expires: '2028-07-01', title: 'Monitor' } });
+  assert.deepEqual([w.body.kind, w.body.expires, w.body.title], ['warranty', '2028-07-01', 'Monitor']);
+  // deleting the transaction keeps the document, unlinked
+  await req(`/api/transactions/${tx.body.id}`, { method: 'DELETE' });
+  assert.equal((await req('/api/data')).body.documents[0].tx_id, null);
+  assert.equal((await req(`/api/documents/${up.body.id}`, { method: 'DELETE' })).status, 200);
+  assert.equal((await fetch(`${base}/api/documents/${up.body.id}/file`, { headers: { Cookie: cookie } })).status, 404);
+});

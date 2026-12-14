@@ -10,6 +10,7 @@ const crypto = require('crypto');
 const D = require('./lib/db');
 const I = require('./lib/importers');
 const R = require('./lib/receipts');
+const DOC = require('./lib/documents');
 
 const PORT = +process.env.PORT || 8080;
 const HOST = process.env.HOST || '0.0.0.0';
@@ -19,6 +20,7 @@ const db = D.open(DATA_DIR);
 // e.g. "1.1.0 · 2026-12-14 · 0927e89" (build date and code version are filled in by the GitHub build)
 const VERSION = [require('./package.json').version, (process.env.BUILD_DATE || '').slice(0, 10), (process.env.BUILD_SHA || '').slice(0, 7)].filter(Boolean).join(' · ');
 const RECEIPT_DIR = R.init(db, DATA_DIR);
+const DOC_DIR = DOC.init(db, DATA_DIR);
 
 // First-run code: needed to create the first account, shown in the app's logs.
 let setupCode = null;
@@ -78,6 +80,7 @@ function loadAll(user) {
     categories: db.prepare('SELECT * FROM categories ORDER BY kind, sort, name').all(),
     transactions: db.prepare('SELECT id, date, description, amount, kind, category_id, note, account, reimb_from, reimb_amount, reimb_suggested, biz, biz_pct, biz_project, biz_tax, biz_class, source, version, created_by, updated_by, updated_at FROM transactions ORDER BY date DESC, id DESC').all(),
     receipts: R.list(db),
+    documents: DOC.list(db),
     buckets: R.buckets(db),
     imports: db.prepare('SELECT i.*, u.display_name by_name FROM imports i LEFT JOIN users u ON u.id = i.by_user ORDER BY i.id DESC LIMIT 50').all(),
   };
@@ -284,6 +287,22 @@ async function api(req, res, p, user) {
   mm = p.match(/^\/api\/buckets\/(\d+)$/);
   if (mm && m === 'PATCH') { R.updateBucket(db, +mm[1], await json(req), user.id); return send(res, 200, { ok: true }); }
   if (mm && m === 'DELETE') { R.deleteBucket(db, +mm[1], user.id); return send(res, 200, { ok: true }); }
+  // documents: the file is the raw request body, its details go in the X-Meta header (JSON, URI-encoded)
+  if (p === '/api/documents' && m === 'POST') {
+    let meta;
+    try { meta = JSON.parse(decodeURIComponent(req.headers['x-meta'] || '%7B%7D')); } catch { throw bad('Bad details'); }
+    return send(res, 200, DOC.create(db, DOC_DIR, await readBody(req, 30e6), meta, user.id));
+  }
+  mm = p.match(/^\/api\/documents\/(\d+)(\/file)?$/);
+  if (mm && m === 'GET' && mm[2]) {
+    const f = DOC.file(db, DOC_DIR, +mm[1]);
+    if (!f) return send(res, 404, { error: 'No file' });
+    const dl = new URL(req.url, 'http://x').searchParams.get('download') ? 'attachment' : 'inline';
+    return send(res, 200, await fsp.readFile(f.path), f.mime, { 'Cache-Control': 'private, max-age=86400', 'Content-Disposition': `${dl}; filename*=UTF-8''${encodeURIComponent(f.name)}`, 'Content-Security-Policy': "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; plugin-types application/pdf; frame-ancestors 'self'" });
+  }
+  if (mm && !mm[2] && m === 'PATCH') return send(res, 200, DOC.update(db, +mm[1], await json(req), user.id));
+  if (mm && !mm[2] && m === 'DELETE') { DOC.remove(db, DOC_DIR, +mm[1], user.id); return send(res, 200, { ok: true }); }
+
   if (p === '/api/receipts' && m === 'GET') return send(res, 200, R.list(db).slice(0, 100));
   if (p === '/api/receipts' && m === 'POST') return send(res, 200, R.create(db, RECEIPT_DIR, await json(req, 25e6), user.id));
   mm = p.match(/^\/api\/receipts\/(\d+)(\/image|\/candidates)?$/);

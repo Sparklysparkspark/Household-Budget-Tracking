@@ -109,3 +109,8 @@ select.ibiz { max-width: 150px; }
   .receipt-photos img { max-width: 100%; max-height: 95vh; }
   body.private .amt { color: #000 !important; text-shadow: none; }
 }
+/* documents */
+.drop-zone.dragging { outline: 2px dashed var(--series-1); outline-offset: -6px; }
+.doc-filters { align-items: end; margin: 6px 0 12px; }
+.doc-list { margin: 4px 0 0; padding-left: 18px; }
+.notice { margin: 8px 0; }

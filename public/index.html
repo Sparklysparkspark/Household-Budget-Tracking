@@ -11,7 +11,7 @@
   <link rel="icon" href="/icon.png">
   <title>Household Budget</title>
   <link rel="stylesheet" href="/styles.css?v=1">
-  <link rel="stylesheet" href="/budget.css?v=9">
+  <link rel="stylesheet" href="/budget.css?v=10">
 </head>
 <body>
   <div id="auth" class="auth" hidden>
@@ -49,6 +49,7 @@
       <a href="#reimbursements" data-tab="reimbursements">Paid back</a>
       <a href="#receipts" data-tab="receipts">Receipts</a>
       <a href="#insights" data-tab="insights">Suggestions</a>
+      <a href="#documents" data-tab="documents">Documents</a>
       <a href="#business" data-tab="business">Business</a>
       <a href="#import" data-tab="import">Import</a>
       <a href="#settings" data-tab="settings">Settings</a>
@@ -56,6 +57,7 @@
     <main>
       <section id="tab-overview" data-page="overview"></section>
       <section id="tab-business" data-page="business" hidden></section>
+      <section id="tab-documents" data-page="documents" hidden></section>
       <section id="tab-transactions" data-page="transactions" hidden></section>
       <section id="tab-reimbursements" data-page="reimbursements" hidden></section>
       <section id="tab-receipts" data-page="receipts" hidden></section>
@@ -65,12 +67,13 @@
     </main>
   </div>
 
+  <dialog id="docDialog" class="sheet"><form method="dialog" id="docForm"></form></dialog>
   <dialog id="txDialog" class="sheet"><form method="dialog" id="txForm"></form></dialog>
   <dialog id="receiptDialog" class="sheet"><div id="receiptBody"></div></dialog>
   <div id="toast" class="toast" role="status" hidden></div>
   <div id="tooltip" class="tooltip" role="tooltip" hidden></div>
 
   <script src="/vendor/chart.js"></script>
-  <script type="module" src="/app.js?v=6"></script>
+  <script type="module" src="/app.js?v=7"></script>
 </body>
 </html>

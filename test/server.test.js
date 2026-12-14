@@ -283,3 +283,15 @@ test('store tax codes are ignored and staples land in the right bucket', async (
   const r = await req('/api/receipts', { method: 'POST', body: { store: 'SUPERSTORE', items: items.map(([name]) => ({ name, amount: 3 })) } });
   assert.deepEqual(r.body.receipt.items.map((i) => [i.name, i.subcategory]), items);
 });
+
+test('cheese-and-crackers items go to Charcuterie; everyday cheese stays in Dairy', async () => {
+  const names = (await req('/api/buckets')).body.map((b) => b.name);
+  assert.ok(names.includes('Charcuterie'));
+  const items = [
+    ['PRSDNT BRIE', 'Charcuterie'], ['SMKD GOUDA', 'Charcuterie'], ['Wt Sig Herb Goat Chs', 'Charcuterie'], ['PC CRANBERRY CHS MRJ', 'Charcuterie'],
+    ['CHR TRIS SMOGOUD MRJ', 'Charcuterie'], ['ALTIUS CRACKERS', 'Charcuterie'], ['SALAMI STICK', 'Charcuterie'], ['SD PRCUTTO MRJ', 'Charcuterie'],
+    ['OLD CHEDDAR', 'Dairy & eggs'], ['KS MOZZA 1.1', 'Dairy & eggs'], ['PARMESAN', 'Dairy & eggs'], ['FETA 1.1KG', 'Dairy & eggs'], ['OLIVE OIL', 'Pantry'],
+  ];
+  const r = await req('/api/receipts', { method: 'POST', body: { store: 'COSTCO', items: items.map(([name]) => ({ name, amount: 9 })) } });
+  assert.deepEqual(r.body.receipt.items.map((i) => [i.name, i.subcategory]), items);
+});

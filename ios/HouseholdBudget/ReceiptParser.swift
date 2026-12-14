@@ -42,7 +42,7 @@ enum ReceiptParser {
                            "cash", "visa", "mastercard", "master card", "debit", "credit", "amex", "balance", "tender", "payment",
                            "approved", "auth", "card", "points", "rounding", "member", "account", "terminal", "invoice", "receipt",
                            "thank you", "items sold", "number of items", "you saved", "total savings", "refund", "trans", "ref #",
-                           "aid:", "tvr", "pin verified", "customer copy", "merchant"]
+                           "aid:", "tvr", "pin verified", "customer copy", "merchant", "amount", "pump", "litre", "price/l"]
 
     static let priceAtEnd = try! NSRegularExpression(pattern: #"(-?)\$?\s?(\d{1,5}[.,]\d{2})\s*(-)?\s*(?:[A-Z*]{1,3})?\s*$"#)
     static let weighLine = try! NSRegularExpression(pattern: #"(@|/\s?kg|/\s?lb|\bkg\b|\blb\b|^\s*\d+\s*[xX]\s)"#)

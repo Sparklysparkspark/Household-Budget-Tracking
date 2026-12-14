@@ -503,7 +503,13 @@ function personDetail(p) {
 }
 
 // ---------- receipts ----------
-const otherCount = () => { const o = state.data.buckets.find((b) => b.builtin === 'other')?.name || 'Other'; return state.data.receipts.reduce((n, r) => n + r.items.filter((i) => i.subcategory === o && i.category_id == null && !/\b(enviro|deposit|eco fee|fee)\b/i.test(i.name)).length, 0); };
+// Receipts matched to a purchase outside groceries (hardware, car parts) stay out of the grocery buckets.
+const isGroceryReceipt = (r) => {
+  const t = r.tx_id && state.data.transactions.find((x) => x.id === r.tx_id);
+  if (!t || t.category_id == null) return true;
+  return /grocer/i.test(state.cats.get(t.category_id)?.name || '');
+};
+const otherCount = () => { const o = state.data.buckets.find((b) => b.builtin === 'other')?.name || 'Other'; return state.data.receipts.reduce((n, r) => n + r.items.filter((i) => i.subcategory === o && i.category_id == null).length, 0); };
 function renderReceipts() {
   const d = state.data, M = state.model;
   const el = $('#tab-receipts');
@@ -522,7 +528,7 @@ function renderReceipts() {
   const months = [...new Set(d.receipts.map(rcMonth).filter(Boolean))].sort().reverse();
   const month = months.includes(state.bucketMonth) ? state.bucketMonth : months[0];
   const spentBy = new Map();
-  for (const r of d.receipts) if (rcMonth(r) === month) for (const i of r.items) if (!i.biz && i.category_id == null) spentBy.set(i.subcategory, (spentBy.get(i.subcategory) || 0) + i.amount);
+  for (const r of d.receipts) if (rcMonth(r) === month && isGroceryReceipt(r)) for (const i of r.items) if (!i.biz && i.category_id == null) spentBy.set(i.subcategory, (spentBy.get(i.subcategory) || 0) + i.amount);
   const bRows = d.buckets.filter((b) => b.budget || spentBy.get(b.name));
   const bSpent = [...spentBy.values()].reduce((a, v) => a + v, 0);
   const bBudget = d.buckets.reduce((a, b) => a + (b.budget || 0), 0);
@@ -1057,7 +1063,7 @@ function renderSettings() {
   $('#splitBtn').onclick = () => {
     const total = +$('#grocTotal').value, treatPct = (+$('#treatPct').value || 0) / 100;
     if (!(total > 0)) return toast('Enter a monthly grocery budget first');
-    const plan = splitGroceryBudget({ total, treatPct, buckets: d.buckets, receipts: d.receipts });
+    const plan = splitGroceryBudget({ total, treatPct, buckets: d.buckets, receipts: d.receipts.filter(isGroceryReceipt) });
     const label = { essential: 'Essential', treat: 'Treat', other: 'Other' };
     $('#splitPreview').innerHTML = `<div class="table-wrap"><table><thead><tr><th class="left">Bucket</th><th class="left">Priority</th><th>Now</th><th>Proposed</th><th class="left">Based on</th></tr></thead><tbody>
       ${plan.map((o) => { const now = d.buckets.find((b) => b.id === o.id).budget; return `<tr><td class="left">${esc(o.name)}</td><td class="left">${label[o.priority]}</td><td>${now ? m0(now) : '<span class="muted">none</span>'}</td><td><b>${o.budget ? m0(o.budget) : '<span class="muted">$0</span>'}</b></td><td class="left meta">${o.budget ? o.basis : ''}</td></tr>`; }).join('')}

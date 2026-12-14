@@ -18,6 +18,7 @@ struct HomeView: View {
     @State private var askPages = false
     @State private var queue: [UIImage] = []           // separate receipts still to review
     @State private var deleting: Receipt?
+    @State private var addingExpense = false
     @State private var picked: PhotosPickerItem?
     @State private var scan: Scan?
     @State private var reading = false
@@ -54,6 +55,9 @@ struct HomeView: View {
                         .accessibilityLabel(hideAmounts ? "Show amounts" : "Hide amounts")
                 }
                 ToolbarItem(placement: .topBarTrailing) {
+                    Button { addingExpense = true } label: { Image(systemName: "plus") }.accessibilityLabel("Add an expense")
+                }
+                ToolbarItem(placement: .topBarTrailing) {
                     Menu { Text("Signed in as \(api.userName ?? "")"); Button("Sign out", role: .destructive) { Task { await api.logout() } } }
                     label: { Image(systemName: "person.crop.circle") }
                 }
@@ -87,6 +91,7 @@ struct HomeView: View {
                 Button("One long receipt") { let pages = scannedPages; scannedPages = []; if let img = UIImage.stacked(pages) { Task { await read(img) } } }
                 Button("Cancel", role: .cancel) { scannedPages = [] }
             } message: { Text("Separate receipts are reviewed one after another.") }
+            .sheet(isPresented: $addingExpense) { ExpenseForm { await load() } }
             .sheet(item: $matching) { r in MatchView(receipt: r) { await load() } }
         }
     }

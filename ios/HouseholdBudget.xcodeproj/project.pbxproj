@@ -9,6 +9,7 @@
 /* Begin PBXBuildFile section */
 		07109E450264BE0F189F2FF0 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = ACBBE034A16CE78A2950B877 /* Assets.xcassets */; };
 		1EB722681657429CE9CEE2E7 /* ReviewView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B537C87E1390FADC98E8D64C /* ReviewView.swift */; };
+		24B325F6A9AD1A344748D41D /* ExpenseForm.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB58DD7026ED8F1BBCEF69B2 /* ExpenseForm.swift */; };
 		2CB103FFAC496E738FDFD416 /* BudgetView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A4D351D1A5CC70176082D5EB /* BudgetView.swift */; };
 		364E249FF63FFFADD4AC7EE5 /* sample-receipt.png in Resources */ = {isa = PBXBuildFile; fileRef = 0C562936DBBB8A32DB50FFD3 /* sample-receipt.png */; };
 		3D82D478731D776E7ED7F306 /* HomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 43CCC956254A51637414ADC4 /* HomeView.swift */; };
@@ -48,6 +49,7 @@
 		B6E16ED0726EB068DB2B2742 /* App.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App.swift; sourceTree = "<group>"; };
 		BC6A480CC3E650D7DF7F179D /* Signing.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Signing.xcconfig; sourceTree = "<group>"; };
 		F8584A7E806406F1C8A6FDA3 /* ReceiptParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReceiptParser.swift; sourceTree = "<group>"; };
+		FB58DD7026ED8F1BBCEF69B2 /* ExpenseForm.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExpenseForm.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXGroup section */
@@ -87,6 +89,7 @@
 				ACBBE034A16CE78A2950B877 /* Assets.xcassets */,
 				A4D351D1A5CC70176082D5EB /* BudgetView.swift */,
 				745B1E1639E7C01C170FFC58 /* Categorizer.swift */,
+				FB58DD7026ED8F1BBCEF69B2 /* ExpenseForm.swift */,
 				43CCC956254A51637414ADC4 /* HomeView.swift */,
 				6F26549DE134848597FAC17C /* Info.plist */,
 				0220C570DBFDC3DFDEAB6A2E /* OCR.swift */,
@@ -212,6 +215,7 @@
 				95466DCE093545396A261E23 /* App.swift in Sources */,
 				2CB103FFAC496E738FDFD416 /* BudgetView.swift in Sources */,
 				D5832D24BFBB3DD3F3451F96 /* Categorizer.swift in Sources */,
+				24B325F6A9AD1A344748D41D /* ExpenseForm.swift in Sources */,
 				3D82D478731D776E7ED7F306 /* HomeView.swift in Sources */,
 				64E07BB2ED30F37F6FC946D1 /* OCR.swift in Sources */,
 				52B9AACA0D37B1544BE7C57B /* ReceiptParser.swift in Sources */,

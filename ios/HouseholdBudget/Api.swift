@@ -124,6 +124,22 @@ final class Api: ObservableObject {
         _ = try await request("/api/receipts/\(id)/cash", method: "POST", json: [String: Any]())
     }
 
+    /// A regular expense transaction (not from a bank import).
+    func addTransaction(date: String, description: String, amount: Double, categoryId: Int?, account: String, note: String) async throws {
+        _ = try await request("/api/transactions", method: "POST", json: [
+            "date": date, "description": description, "amount": amount, "kind": "expense",
+            "category_id": categoryId.map { $0 as Any } ?? NSNull(), "account": account, "note": note,
+        ])
+    }
+
+    /// Make the transaction from a receipt (its total), with these details, and link them.
+    func addTransaction(fromReceipt id: Int, date: String, description: String, categoryId: Int?, account: String, note: String) async throws {
+        _ = try await request("/api/receipts/\(id)/cash", method: "POST", json: [
+            "date": date, "description": description, "account": account, "note": note,
+            "category_id": categoryId.map { $0 as Any } ?? NSNull(),
+        ])
+    }
+
     /// Deletes a receipt and its photo (the transaction it was matched to stays).
     func deleteReceipt(_ id: Int) async throws {
         _ = try await request("/api/receipts/\(id)", method: "DELETE")

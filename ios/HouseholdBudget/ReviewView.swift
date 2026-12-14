@@ -130,6 +130,7 @@ struct MatchView: View {
     @State private var cands: [Candidate] = []
     @State private var linked: Int?
     @State private var paidCash = false
+    @State private var addingTx = false
     @State private var error: String?
 
     var body: some View {
@@ -146,9 +147,10 @@ struct MatchView: View {
                         Button { Task {
                             do { try await api.markCash(receipt: receipt.id); paidCash = true } catch { self.error = error.localizedDescription }
                         } } label: { Label("Paid cash: add the expense", systemImage: "banknote") }
-                    } footer: { Text("For cash, or anything that won't show up in a bank import.") }
+                        Button { addingTx = true } label: { Label("Add as a transaction…", systemImage: "plus.circle") }
+                    } footer: { Text("For cash, or anything that won't show up in a bank import. \"Add as a transaction\" lets you set the date, category, account and a label.") }
                 } else if paidCash {
-                    Section { Label("Added as a cash expense", systemImage: "checkmark.circle.fill").foregroundStyle(.green) }
+                    Section { Label("Added as an expense", systemImage: "checkmark.circle.fill").foregroundStyle(.green) }
                 }
                 Section("Expenses around that date") {
                     ForEach(cands) { c in
@@ -168,6 +170,7 @@ struct MatchView: View {
                 }
                 if let error { Section { Text(error).foregroundStyle(.red) } }
             }
+            .sheet(isPresented: $addingTx) { ExpenseForm(receipt: receipt) { paidCash = true } }
             .navigationTitle(receipt.store.isEmpty ? "Receipt" : receipt.store)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { Task { await onDone(); dismiss() } } } }

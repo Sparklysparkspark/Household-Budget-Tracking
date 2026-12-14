@@ -247,3 +247,26 @@ test('sorting learns from similar items you sorted before', async () => {
   assert.equal(items[2].subcategory, 'Frozen');
   assert.equal(items[3].subcategory, 'Other');
 });
+
+test('deposits and eco fees go with the item above them', async () => {
+  const r = await req('/api/receipts', { method: 'POST', body: { store: 'COSTCO', items: [
+    { name: 'MILK 2%', amount: 5.81 }, { name: 'ENVIRO FEE C', amount: 0.07 }, { name: 'DEPOSIT CL', amount: 0.1 },
+    { name: 'XYZZY THING', amount: 3 }, { name: 'DEPOSIT', amount: 0.1 },
+  ] } });
+  assert.deepEqual(r.body.receipt.items.map((i) => i.subcategory), ['Dairy & eggs', 'Dairy & eggs', 'Dairy & eggs', 'Other', 'Other']);
+  // older receipts: the re-sort fixes fees left in Other
+  const id = r.body.receipt.id;
+  await req(`/api/receipts/${id}`, { method: 'PATCH', body: { items: [{ name: 'BUTTER 454G', amount: 5.79, subcategory: 'Other' }, { name: 'DEPOSIT CL', amount: 0.1, subcategory: 'Other' }] } });
+  await req('/api/receipts/resort', { method: 'POST', body: {} });
+  assert.deepEqual((await req(`/api/receipts/${id}`)).body.items.map((i) => i.subcategory), ['Dairy & eggs', 'Dairy & eggs']);
+});
+
+test('a receipt can become a labelled transaction (not just cash)', async () => {
+  const groceries = await req('/api/categories', { method: 'POST', body: { kind: 'expense', name: 'Groceries' } });
+  const r = await req('/api/receipts', { method: 'POST', body: { store: 'SAVE ON FOODS', date: '2026-12-01', total: 64.2, items: [{ name: 'BREAD', amount: 64.2 }] } });
+  const t = await req(`/api/receipts/${r.body.receipt.id}/cash`, { method: 'POST', body: { account: 'Visa', category_id: groceries.body.id, date: '2026-11-30', description: 'Save-On weekly shop', note: 'for the party' } });
+  assert.equal(t.status, 200);
+  const tx = (await req('/api/data')).body.transactions.find((x) => x.id === t.body.txId);
+  assert.deepEqual([tx.account, tx.category_id, tx.date, tx.description, tx.note, tx.amount], ['Visa', groceries.body.id, '2026-11-30', 'Save-On weekly shop', 'for the party', 64.2]);
+  assert.equal(t.body.receipt.tx_id, tx.id);
+});

@@ -76,7 +76,7 @@ function loadAll(user) {
     users: db.prepare('SELECT id, username, display_name FROM users ORDER BY id').all(),
     settings: D.getSettings(db),
     categories: db.prepare('SELECT * FROM categories ORDER BY kind, sort, name').all(),
-    transactions: db.prepare('SELECT id, date, description, amount, kind, category_id, note, account, reimb_from, reimb_amount, reimb_suggested, source, version, created_by, updated_by, updated_at FROM transactions ORDER BY date DESC, id DESC').all(),
+    transactions: db.prepare('SELECT id, date, description, amount, kind, category_id, note, account, reimb_from, reimb_amount, reimb_suggested, biz, biz_pct, biz_project, biz_tax, biz_class, source, version, created_by, updated_by, updated_at FROM transactions ORDER BY date DESC, id DESC').all(),
     receipts: R.list(db),
     buckets: R.buckets(db),
     imports: db.prepare('SELECT i.*, u.display_name by_name FROM imports i LEFT JOIN users u ON u.id = i.by_user ORDER BY i.id DESC LIMIT 50').all(),
@@ -95,6 +95,12 @@ function cleanTx(b, partial) {
   if ('reimb_from' in b) t.reimb_from = b.reimb_from ? String(b.reimb_from).trim().slice(0, 60) : null;
   if ('reimb_amount' in b) t.reimb_amount = b.reimb_amount == null || b.reimb_amount === '' ? null : Math.round(Number(b.reimb_amount) * 100) / 100;
   if ('reimb_suggested' in b) t.reimb_suggested = b.reimb_suggested ? String(b.reimb_suggested).slice(0, 60) : null;
+  // business purchase: 'expense' (deductible cost) or 'capital' (equipment, depreciated by CCA class)
+  if ('biz' in b) { if (b.biz && !['expense', 'capital'].includes(b.biz)) throw bad('Business type must be expense or capital'); t.biz = b.biz || null; }
+  if ('biz_pct' in b) { const v = b.biz_pct === '' || b.biz_pct == null ? null : Number(b.biz_pct); if (v != null && !(v > 0 && v <= 100)) throw bad('Business use must be between 1 and 100%'); t.biz_pct = v; }
+  if ('biz_project' in b) t.biz_project = b.biz_project ? String(b.biz_project).trim().slice(0, 80) : null;
+  if ('biz_tax' in b) { const v = b.biz_tax === '' || b.biz_tax == null ? null : Math.round(Number(b.biz_tax) * 100) / 100; if (v != null && !Number.isFinite(v)) throw bad('GST/HST must be a number'); t.biz_tax = v; }
+  if ('biz_class' in b) t.biz_class = b.biz_class ? String(b.biz_class).slice(0, 10) : null;
   return t;
 }
 
@@ -248,8 +254,9 @@ async function api(req, res, p, user) {
       role: 'role' in b && roles.includes(b.role) ? b.role : c.role,
       budget: 'budget' in b ? (b.budget === '' || b.budget == null ? null : Math.max(0, Number(b.budget) || 0)) : c.budget,
       archived: 'archived' in b ? (b.archived ? 1 : 0) : c.archived,
+      business: 'business' in b ? (b.business ? 1 : 0) : c.business,
     };
-    db.prepare('UPDATE categories SET name = ?, role = ?, budget = ?, archived = ? WHERE id = ?').run(next.name, next.role, next.budget, next.archived, c.id);
+    db.prepare('UPDATE categories SET name = ?, role = ?, budget = ?, archived = ?, business = ? WHERE id = ?').run(next.name, next.role, next.budget, next.archived, next.business, c.id);
     D.audit(db, user.id, 'category', { id: c.id, ...next });
     return send(res, 200, { ok: true });
   }

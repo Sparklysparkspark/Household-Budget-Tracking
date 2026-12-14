@@ -90,3 +90,22 @@ body.private canvas, body.private #tooltip { filter: blur(6px); }
 body.private .bar > i { opacity: .25; }
 .icon-btn { font-size: 18px; padding-left: 10px; padding-right: 10px; }
 tr.subtotal td { color: var(--text-secondary); font-style: italic; }
+/* business */
+.tag.biz { background: color-mix(in srgb, var(--series-2) 25%, transparent); color: var(--text-primary); }
+.bizset { margin-top: 10px; }
+.biz-filters { align-items: end; }
+.biz-table td { vertical-align: top; }
+select.ibiz { max-width: 150px; }
+.print-only { display: none; }
+.receipt-photos { display: none; }
+@media print {
+  body { background: #fff; color: #000; }
+  .topbar, .tabs, .no-print-controls, #toast, .btn, dialog { display: none !important; }
+  .print-only { display: block !important; }
+  .card { border: none; box-shadow: none; background: #fff; color: #000; padding: 0; }
+  .biz-table th, .biz-table td { color: #000; border-color: #bbb; font-size: 11px; }
+  .receipt-photos { display: block !important; }
+  .receipt-photos figure { break-before: page; margin: 0; }
+  .receipt-photos img { max-width: 100%; max-height: 95vh; }
+  body.private .amt { color: #000 !important; text-shadow: none; }
+}

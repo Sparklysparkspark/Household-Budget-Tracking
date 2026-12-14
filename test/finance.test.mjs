@@ -84,3 +84,32 @@ test('a grocery budget is split with essentials first and treats capped', async 
   const plain = splitGroceryBudget({ total: 1000, buckets, today: '2026-12-14' });
   assert.equal(plain.reduce((a, o) => a + o.budget, 0), 1000);
 });
+
+test('business purchases and the tax summary', async () => {
+  const { businessReport, taxSummary } = await import('../public/finance.js');
+  const categories = [
+    { id: 1, name: 'Contract work', kind: 'income', role: 'earned', business: 1 }, { id: 2, name: 'Pay', kind: 'income', role: 'earned', business: 0 },
+    { id: 3, name: 'Shopping', kind: 'expense', role: 'spending' }, { id: 4, name: 'Tithe', kind: 'expense', role: 'giving' },
+  ];
+  let n = 0; const T = (date, amount, kind, category_id, extra = {}) => ({ id: ++n, date, description: extra.description || 'X', amount, kind, category_id, note: '', ...extra });
+  const transactions = [
+    T('2026-02-01', 5000, 'income', 1), T('2026-02-15', 3000, 'income', 2),
+    T('2026-03-01', 400, 'expense', 3, { description: 'Best Buy', biz: 'capital', biz_class: '50', biz_tax: 20 }),
+    T('2026-03-05', 80, 'expense', 3, { description: 'Lunch with client', biz: 'expense', biz_class: '8523', biz_project: 'ACME' }),
+    T('2026-03-07', 100, 'expense', 3, { description: 'Phone bill', biz: 'expense', biz_class: '9220', biz_pct: 50 }),
+    T('2026-04-01', 500, 'expense', 4), T('2025-12-30', 999, 'expense', 3, { biz: 'expense', biz_class: '8810' }),
+    T('2026-05-01', 250, 'expense', 3, { description: 'Costco' }),
+  ];
+  const receipts = [{ id: 9, tx_id: n, store: 'Costco', date: '2026-05-01', items: [{ name: 'MONITOR', amount: 199.99, biz: 'capital:50' }, { name: 'MILK', amount: 5 }] }];
+  const S = taxSummary({ transactions, receipts, categories, year: 2026 });
+  assert.equal(S.income, 5000);                                  // only business income
+  assert.deepEqual(S.expenseLines.map((l) => [l.line, l.amount]), [['8523', 40], ['9220', 50]]); // meals 50%, phone 50% use
+  assert.equal(S.expenses, 90);
+  assert.equal(S.netBeforeCCA, 4910);
+  assert.deepEqual(S.capital.map((c) => [c.cls, c.amount]), [['50', 599.99]]); // laptop + monitor from a receipt
+  assert.equal(S.tax, 20);
+  assert.equal(S.donations, 500);
+  // expense report for one client
+  const acme = businessReport({ transactions, receipts, from: '2026-01-01', to: '2026-12-31', project: 'ACME' });
+  assert.deepEqual(acme.map((r) => r.vendor), ['Lunch with client']);
+});

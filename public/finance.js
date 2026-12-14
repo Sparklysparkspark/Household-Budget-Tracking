@@ -256,7 +256,7 @@ export function splitGroceryBudget({ total, treatPct = 0.1, buckets, receipts = 
   for (const r of receipts) {
     const d = r.date || (r.created_at || '').slice(0, 10);
     if (!d || d < since) continue;
-    for (const i of r.items || []) if (i.amount > 0) spent.set(i.subcategory, (spent.get(i.subcategory) || 0) + i.amount);
+    for (const i of r.items || []) if (i.amount > 0 && !i.biz) spent.set(i.subcategory, (spent.get(i.subcategory) || 0) + i.amount);
   }
   const H = [...spent.values()].reduce((a, v) => a + v, 0);
   const w = Math.min(1, H / (2 * total)); // two months of receipts at budget level = trust them fully
@@ -279,4 +279,82 @@ export function splitGroceryBudget({ total, treatPct = 0.1, buckets, receipts = 
   const biggest = out.filter((o) => o.priority === 'essential').sort((a, b) => b.budget - a.budget)[0];
   if (biggest) biggest.budget += diff;
   return out;
+}
+
+// ---------- business purchases and taxes (Canada, self-employed) ----------
+// Expense lines from the CRA's T2125 (Statement of Business or Professional
+// Activities). Check them against the current year's form.
+export const T2125_LINES = [
+  ['8521', 'Advertising'], ['8523', 'Meals and entertainment (50% deductible)'], ['8690', 'Insurance'],
+  ['8710', 'Interest and bank charges'], ['8760', 'Business taxes, licences and memberships'], ['8810', 'Office expenses'],
+  ['8811', 'Office stationery and supplies'], ['8860', 'Professional fees (legal, accounting)'], ['8910', 'Rent'],
+  ['8960', 'Repairs and maintenance'], ['9200', 'Travel (not meals)'], ['9220', 'Telephone and utilities'],
+  ['9224', 'Fuel (not for vehicles)'], ['9275', 'Delivery and freight'], ['9281', 'Motor vehicle expenses'], ['9270', 'Other expenses'],
+];
+// Capital cost allowance classes for common equipment (rate in brackets).
+export const CCA_CLASSES = [
+  ['50', 'Computers and related equipment (55%)'], ['8', 'Furniture, tools and equipment $500 or more (20%)'],
+  ['12', 'Small tools under $500, software (100%)'], ['10', 'Vehicles (30%)'], ['46', 'Network equipment (30%)'],
+];
+export const lineLabel = (l) => (T2125_LINES.find((x) => x[0] === l) || [l, 'Other expenses'])[1];
+export const classLabel = (c) => (CCA_CLASSES.find((x) => x[0] === c) || [c, c ? `Class ${c}` : 'Class not set'])[1];
+
+/**
+ * Every business purchase between `from` and `to` (inclusive): transactions
+ * marked as business, plus single items marked on receipts (when the whole
+ * transaction isn't marked). Optional `project` filter (client / project).
+ */
+export function businessReport({ transactions, receipts = [], from, to, project = '' }) {
+  const inRange = (d) => d && d >= from && d <= to;
+  const proj = project.trim().toLowerCase();
+  const rows = [];
+  const txById = new Map(transactions.map((t) => [t.id, t]));
+  const rcByTx = new Map(); for (const r of receipts) if (r.tx_id) rcByTx.set(r.tx_id, r);
+  for (const t of transactions) {
+    if (!t.biz || t.kind !== 'expense' || !inRange(t.date)) continue;
+    if (proj && (t.biz_project || '').toLowerCase() !== proj) continue;
+    const pct = t.biz_pct ?? 100;
+    const line = t.biz === 'expense' ? t.biz_class || '9270' : null;
+    const share = (pct / 100) * (line === '8523' ? 0.5 : 1);
+    rows.push({ date: t.date, vendor: t.description, what: t.note || '', type: t.biz, line, cls: t.biz === 'capital' ? t.biz_class || '' : null,
+      project: t.biz_project || '', amount: t.amount, pct, deductible: Math.round(t.amount * share * 100) / 100, tax: t.biz_tax ?? null, txId: t.id, receiptId: rcByTx.get(t.id)?.id ?? null });
+  }
+  if (!proj) for (const r of receipts) {
+    const t = r.tx_id ? txById.get(r.tx_id) : null;
+    if (t && t.biz) continue; // whole purchase already counted
+    const date = r.date || t?.date;
+    if (!inRange(date)) continue;
+    for (const i of r.items || []) {
+      if (!i.biz) continue;
+      const [type, code] = i.biz.split(':');
+      const line = type === 'expense' ? code || '9270' : null;
+      rows.push({ date, vendor: r.store || t?.description || 'Receipt', what: i.name, type, line, cls: type === 'capital' ? code || '' : null,
+        project: '', amount: i.amount, pct: 100, deductible: Math.round(i.amount * (line === '8523' ? 0.5 : 1) * 100) / 100, tax: null, txId: t?.id ?? null, receiptId: r.id });
+    }
+  }
+  return rows.sort((a, b) => a.date.localeCompare(b.date));
+}
+
+/** The numbers to fill in for a tax year. */
+export function taxSummary({ transactions, receipts = [], categories, year }) {
+  const from = `${year}-01-01`, to = `${year}-12-31`;
+  const rows = businessReport({ transactions, receipts, from, to });
+  const cat = new Map(categories.map((c) => [c.id, c]));
+  const inYear = (t) => t.date >= from && t.date <= to;
+  const bizIncomeCats = categories.filter((c) => c.kind === 'income' && c.business);
+  const income = transactions.filter((t) => t.kind === 'income' && inYear(t) && cat.get(t.category_id)?.business).reduce((a, t) => a + t.amount, 0);
+  const lines = new Map();
+  for (const r of rows.filter((r) => r.type === 'expense')) lines.set(r.line, (lines.get(r.line) || 0) + r.deductible);
+  const classes = new Map();
+  for (const r of rows.filter((r) => r.type === 'capital')) classes.set(r.cls, (classes.get(r.cls) || 0) + r.deductible);
+  const expenses = [...lines.values()].reduce((a, v) => a + v, 0);
+  const donations = transactions.filter((t) => t.kind === 'expense' && inYear(t) && cat.get(t.category_id)?.role === 'giving').reduce((a, t) => a + t.amount, 0);
+  const r2 = (n) => Math.round(n * 100) / 100;
+  return {
+    year, income: r2(income), incomeCategories: bizIncomeCats.map((c) => c.name),
+    expenseLines: T2125_LINES.filter(([l]) => lines.has(l)).map(([l, label]) => ({ line: l, label, amount: r2(lines.get(l)) })),
+    expenses: r2(expenses), netBeforeCCA: r2(income - expenses),
+    capital: [...classes.entries()].map(([cls, amount]) => ({ cls, label: classLabel(cls), amount: r2(amount) })).sort((a, b) => b.amount - a.amount),
+    tax: r2(rows.reduce((a, r) => a + (r.tax || 0), 0)), donations: r2(donations), rows,
+  };
 }

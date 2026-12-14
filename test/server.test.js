@@ -105,3 +105,22 @@ test('grocery buckets can be added, renamed, budgeted, reordered and removed', a
   const other = b.find((x) => x.name === 'Other');
   assert.equal((await req(`/api/buckets/${other.id}`, { method: 'DELETE' })).status, 400);
 });
+
+test('transactions can be marked as business purchases', async () => {
+  const cat = await req('/api/categories', { method: 'POST', body: { kind: 'expense', name: 'Electronics' } });
+  const add = await req('/api/transactions', { method: 'POST', body: { date: '2026-06-01', description: 'MONITOR', amount: 300, kind: 'expense', category_id: cat.body.id, biz: 'capital', biz_class: '50', biz_pct: 100, biz_project: 'ACME', biz_tax: 15 } });
+  assert.equal(add.status, 200);
+  let t = (await req('/api/data')).body.transactions.find((x) => x.id === add.body.id);
+  assert.deepEqual([t.biz, t.biz_class, t.biz_pct, t.biz_project, t.biz_tax], ['capital', '50', 100, 'ACME', 15]);
+  assert.equal((await req(`/api/transactions/${t.id}`, { method: 'PATCH', body: { patch: { biz: 'nonsense' } } })).status, 400);
+  assert.equal((await req(`/api/transactions/${t.id}`, { method: 'PATCH', body: { patch: { biz: null } } })).status, 200);
+  t = (await req('/api/data')).body.transactions.find((x) => x.id === add.body.id);
+  assert.equal(t.biz, null);
+  // income categories can be marked as business income
+  const inc = await req('/api/categories', { method: 'POST', body: { kind: 'income', name: 'Contract' } });
+  await req(`/api/categories/${inc.body.id}`, { method: 'PATCH', body: { business: true } });
+  assert.equal((await req('/api/data')).body.categories.find((c) => c.id === inc.body.id).business, 1);
+  // receipt items can be marked too
+  const r = await req('/api/receipts', { method: 'POST', body: { items: [{ name: 'MONITOR', amount: 199.99, biz: 'capital:50' }, { name: 'MILK', amount: 5, biz: 'bogus' }] } });
+  assert.deepEqual(r.body.receipt.items.map((i) => i.biz), ['capital:50', null]);
+});

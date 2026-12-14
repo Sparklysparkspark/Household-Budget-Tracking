@@ -14,6 +14,9 @@ struct HomeView: View {
     @EnvironmentObject var api: Api
     @State private var receipts: [Receipt] = []
     @State private var showScanner = false
+    @State private var scannedPages: [UIImage] = []   // several pages: ask how to treat them
+    @State private var askPages = false
+    @State private var queue: [UIImage] = []           // separate receipts still to review
     @State private var picked: PhotosPickerItem?
     @State private var scan: Scan?
     @State private var reading = false
@@ -29,6 +32,7 @@ struct HomeView: View {
                         .disabled(!VNDocumentCameraViewController.isSupported)
                     PhotosPicker(selection: $picked, matching: .images) { Label("Choose a photo or screenshot", systemImage: "photo") }
                     if reading { HStack { ProgressView(); Text("Reading the receipt…") } }
+                    if !queue.isEmpty { Text("\(queue.count) more receipt\(queue.count == 1 ? "" : "s") to review after this one").font(.caption).foregroundStyle(.secondary) }
                     if let error { Text(error).foregroundStyle(.red) }
                 } footer: {
                     Text("Works with a screenshot of an emailed receipt too. It is read on this phone, sent to your budget, and matched to its expense, now or once the bank transaction is imported.")
@@ -56,7 +60,8 @@ struct HomeView: View {
             .fullScreenCover(isPresented: $showScanner) {
                 DocumentScanner { pages in
                     showScanner = false
-                    if let img = UIImage.stacked(pages) { Task { await read(img) } }
+                    if pages.count > 1 { scannedPages = pages; askPages = true }
+                    else if let img = pages.first { Task { await read(img) } }
                 } onCancel: { showScanner = false }
                 .ignoresSafeArea()
             }
@@ -67,13 +72,24 @@ struct HomeView: View {
                     picked = nil
                 }
             }
-            .sheet(item: $scan) { s in ReviewView(scan: s) { await load() } }
+            .sheet(item: $scan, onDismiss: { Task { await next() } }) { s in ReviewView(scan: s) { await load() } }
+            .confirmationDialog("You scanned \(scannedPages.count) pages", isPresented: $askPages, titleVisibility: .visible) {
+                Button("\(scannedPages.count) separate receipts") { queue = scannedPages; scannedPages = []; Task { await next() } }
+                Button("One long receipt") { let pages = scannedPages; scannedPages = []; if let img = UIImage.stacked(pages) { Task { await read(img) } } }
+                Button("Cancel", role: .cancel) { scannedPages = [] }
+            } message: { Text("Separate receipts are reviewed one after another.") }
             .sheet(item: $matching) { r in MatchView(receipt: r) { await load() } }
         }
     }
 
     func load() async {
         do { receipts = try await api.receipts(); error = nil } catch { self.error = error.localizedDescription }
+    }
+
+    /// Review the next receipt in the queue, if any.
+    func next() async {
+        guard scan == nil, !queue.isEmpty else { return }
+        await read(queue.removeFirst())
     }
 
     func read(_ img: UIImage) async {

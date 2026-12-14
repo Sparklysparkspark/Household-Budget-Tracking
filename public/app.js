@@ -532,23 +532,33 @@ function renderReceipts() {
   const rcMonthDate = (r) => r.date || txById.get(r.tx_id)?.date || (r.created_at || '').slice(0, 10);
   const rcMonth = (r) => (r.date || txById.get(r.tx_id)?.date || r.created_at || '').slice(0, 7);
   const months = [...new Set(d.receipts.map(rcMonth).filter(Boolean))].sort().reverse();
-  const month = months.includes(state.bucketMonth) ? state.bucketMonth : months[0];
+  const years = [...new Set(months.map((m) => m.slice(0, 4)))];
+  // a month ("2026-10"), a whole year ("y:2026") or everything ("all")
+  const periods = [...months, ...years.map((y) => 'y:' + y), 'all'];
+  const month = periods.includes(state.bucketMonth) ? state.bucketMonth : months[0];
+  const isMonth = !!month && !month.includes(':') && month !== 'all';
+  const inPeriod = (m) => !!m && (month === 'all' || (month.startsWith('y:') ? m.startsWith(month.slice(2)) : m === month));
+  const periodMonths = new Set(d.receipts.filter((r) => isGroceryReceipt(r) && inPeriod(rcMonth(r))).map(rcMonth)).size || 1;
   const spentBy = new Map();
-  for (const r of d.receipts) if (rcMonth(r) === month && isGroceryReceipt(r)) for (const i of r.items) if (!i.biz && i.category_id == null) spentBy.set(i.subcategory, (spentBy.get(i.subcategory) || 0) + i.amount);
+  for (const r of d.receipts) if (inPeriod(rcMonth(r)) && isGroceryReceipt(r)) for (const i of r.items) if (!i.biz && i.category_id == null) spentBy.set(i.subcategory, (spentBy.get(i.subcategory) || 0) + i.amount);
   const bRows = d.buckets.filter((b) => b.budget || spentBy.get(b.name));
   const bSpent = [...spentBy.values()].reduce((a, v) => a + v, 0);
   const bBudget = d.buckets.reduce((a, b) => a + (b.budget || 0), 0);
   const bucketBar = (spent, budget) => { if (!budget) return ''; const r = spent / budget; return `<div class="bar small" title="${pct(r)} of budget"><i style="width:${Math.min(100, r * 100)}%;background:${r > 1.05 ? 'var(--critical)' : r > 0.85 ? 'var(--warning)' : 'var(--good)'}"></i></div>`; };
-  const monthName = (m) => new Date(m + '-15T12:00').toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+  const monthName = (m) => m === 'all' ? 'All time' : m.startsWith('y:') ? `All of ${m.slice(2)}` : new Date(m + '-15T12:00').toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+  const periodText = (m) => m === 'all' ? 'all your receipts' : m.startsWith('y:') ? `receipts dated in ${m.slice(2)}` : `receipts dated in ${monthName(m)}`;
+  // whole-year / all-time views compare against a budget for the months that have receipts
+  const budgetFor = (b) => (b || 0) * (isMonth ? 1 : periodMonths);
   el.innerHTML = `
     <div class="card">
       <div class="section-title"><div><h2>Grocery buckets</h2><p>What your scanned receipts went on, by bucket. Set budgets and edit buckets in Settings.</p></div>
-        ${months.length ? `<select id="bkMonth" aria-label="Month">${months.map((m) => `<option value="${m}" ${m === month ? 'selected' : ''}>${monthName(m)}</option>`).join('')}</select>` : ''}</div>
-      ${bRows.length && months.length ? `<div class="table-wrap"><table class="buckets"><thead><tr><th class="left">Bucket</th><th>Spent</th><th>Budget</th><th class="barcell">vs budget</th></tr></thead><tbody>
-        ${bRows.map((b) => { const sp = spentBy.get(b.name) || 0; return `<tr><td class="left">${esc(b.name)}</td><td>${m2(sp)}</td><td>${b.budget ? m0(b.budget) : '<span class="muted">none</span>'}</td><td class="barcell">${bucketBar(sp, b.budget)}</td></tr>`; }).join('')}
-        ${['essential', 'treat'].map((pri) => { const bs = d.buckets.filter((b) => b.priority === pri); const sp = bs.reduce((a, b) => a + (spentBy.get(b.name) || 0), 0), bu = bs.reduce((a, b) => a + (b.budget || 0), 0); return sp || bu ? `<tr class="subtotal"><td class="left">${pri === 'essential' ? 'Essentials' : 'Treats'}</td><td>${m2(sp)}</td><td>${bu ? m0(bu) : ''}</td><td class="barcell">${bucketBar(sp, bu)}</td></tr>` : ''; }).join('')}
-        <tr class="total"><td class="left">Total</td><td>${m2(bSpent)}</td><td>${bBudget ? m0(bBudget) : ''}</td><td class="barcell">${bucketBar(bSpent, bBudget)}</td></tr>
-        </tbody></table></div><p class="meta">Item prices before tax, from receipts dated in ${monthName(month)}. Only receipts you've scanned are counted.</p>
+        ${months.length ? `<select id="bkMonth" aria-label="Month"><optgroup label="Month">${months.map((m) => `<option value="${m}" ${m === month ? 'selected' : ''}>${monthName(m)}</option>`).join('')}</optgroup>
+          <optgroup label="Longer">${[...years.map((y) => 'y:' + y), 'all'].map((m) => `<option value="${m}" ${m === month ? 'selected' : ''}>${monthName(m)}</option>`).join('')}</optgroup></select>` : ''}</div>
+      ${bRows.length && months.length ? `<div class="table-wrap"><table class="buckets"><thead><tr><th class="left">Bucket</th><th>Spent</th>${isMonth ? '' : '<th>Per month</th>'}<th>Budget${isMonth ? '' : ` (${periodMonths} mo)`}</th><th class="barcell">vs budget</th></tr></thead><tbody>
+        ${bRows.map((b) => { const sp = spentBy.get(b.name) || 0, bu = budgetFor(b.budget); return `<tr><td class="left">${esc(b.name)}</td><td>${m2(sp)}</td>${isMonth ? '' : `<td>${m2(sp / periodMonths)}</td>`}<td>${bu ? m0(bu) : '<span class="muted">none</span>'}</td><td class="barcell">${bucketBar(sp, bu)}</td></tr>`; }).join('')}
+        ${['essential', 'treat'].map((pri) => { const bs = d.buckets.filter((b) => b.priority === pri); const sp = bs.reduce((a, b) => a + (spentBy.get(b.name) || 0), 0), bu = bs.reduce((a, b) => a + budgetFor(b.budget), 0); return sp || bu ? `<tr class="subtotal"><td class="left">${pri === 'essential' ? 'Essentials' : 'Treats'}</td><td>${m2(sp)}</td>${isMonth ? '' : `<td>${m2(sp / periodMonths)}</td>`}<td>${bu ? m0(bu) : ''}</td><td class="barcell">${bucketBar(sp, bu)}</td></tr>` : ''; }).join('')}
+        <tr class="total"><td class="left">Total</td><td>${m2(bSpent)}</td>${isMonth ? '' : `<td>${m2(bSpent / periodMonths)}</td>`}<td>${bBudget ? m0(budgetFor(bBudget)) : ''}</td><td class="barcell">${bucketBar(bSpent, budgetFor(bBudget))}</td></tr>
+        </tbody></table></div><p class="meta">Item prices before tax, from ${periodText(month)}. Only receipts you've scanned are counted.${isMonth ? '' : ` "Per month" and the budget use the ${periodMonths} month${periodMonths === 1 ? '' : 's'} that have grocery receipts.`}</p>
           ${otherCount() ? `<p class="meta">${otherCount()} item${otherCount() === 1 ? ' is' : 's are'} in Other. <button type="button" class="btn small" id="rcResort">Try sorting them again</button> Anything you put in Other yourself stays put.</p>` : ''}`
         : '<p class="muted" style="margin-top:8px">No receipts yet. Scan one with the iPhone app.</p>'}
     </div>

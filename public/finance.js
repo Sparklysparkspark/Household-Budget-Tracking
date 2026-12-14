@@ -5,6 +5,8 @@
 //   for (reimb_amount), so flow-through purchases never inflate averages.
 // - Reimbursement deposits are not income; transfers are ignored.
 // - Tithe is a percentage of earned income (categories with role "earned").
+// - An allowance (role "allowance", e.g. a meal per diem) pays for one expense category;
+//   only what's left over after that spending is tithed, counted over the year.
 
 export const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const sum = (xs, f = (x) => x) => xs.reduce((s, x) => s + (f(x) || 0), 0);
@@ -26,6 +28,7 @@ export const flowPart = (t) => (t.kind === 'expense' && t.reimb_from ? (t.reimb_
 
 export function enrich(data) {
   const cats = new Map(data.categories.map((c) => [c.id, c]));
+  const covered = new Set(data.categories.filter((c) => c.kind === 'income' && c.role === 'allowance' && c.covers).map((c) => c.covers));
   return data.transactions.map((t) => {
     const c = cats.get(t.category_id) || null;
     const role = t.kind === 'transfer' ? 'transfer' : c ? c.role : t.kind === 'expense' ? 'spending' : 'other';
@@ -36,7 +39,9 @@ export function enrich(data) {
       giving: t.kind === 'expense' && role === 'giving' ? t.amount : 0,
       flowOut: flow,
       earned: t.kind === 'income' && role === 'earned' ? t.amount : 0,
-      otherIn: t.kind === 'income' && role === 'other' ? t.amount : 0,
+      otherIn: t.kind === 'income' && (role === 'other' || role === 'allowance') ? t.amount : 0,
+      allowIn: t.kind === 'income' && role === 'allowance' ? t.amount : 0,
+      allowOut: t.kind === 'expense' && covered.has(t.category_id) ? t.amount - flow : 0,
       reimbIn: t.kind === 'income' && role === 'reimbursement' ? t.amount : 0,
       gross: t.kind === 'expense' && role === 'spending' ? t.amount : 0, // what a plain spreadsheet would count (giving shown separately)
     };
@@ -46,6 +51,7 @@ export function enrich(data) {
 function monthTotals(txs) {
   return {
     earned: sum(txs, (t) => t.earned), otherIn: sum(txs, (t) => t.otherIn), reimbIn: sum(txs, (t) => t.reimbIn),
+    allowIn: sum(txs, (t) => t.allowIn), allowOut: sum(txs, (t) => t.allowOut),
     spending: sum(txs, (t) => t.own), giving: sum(txs, (t) => t.giving), flowOut: sum(txs, (t) => t.flowOut), gross: sum(txs, (t) => t.gross),
   };
 }
@@ -70,19 +76,24 @@ export function buildModel(data, opts = {}) {
   const curMonth = monthKey(today);
 
   // ----- months -----
-  let cumOwed = 0, cumGiven = 0;
+  let cumOwed = 0, cumGiven = 0, cumAllow = 0;
   const months = MONTHS.map((name, i) => {
     const key = `${year}-${String(i + 1).padStart(2, '0')}`;
     const tx = inYear.filter((t) => t.month === key);
     const m = monthTotals(tx);
-    const titheOwed = m.earned * pct;
+    // allowance left over, counted over the year so a meal bought before the payment lands evens out
+    const before = Math.max(0, cumAllow); cumAllow += m.allowIn - m.allowOut;
+    m.allowExcess = Math.max(0, cumAllow) - before;
+    const titheOwed = (m.earned + m.allowExcess) * pct;
     cumOwed += titheOwed; cumGiven += m.giving;
     return { key, name, ...m, saved: m.earned + m.otherIn - m.spending - m.giving, titheOwed, titheGiven: m.giving, cumOwed, cumGiven, complete: done.includes(key), current: key === curMonth, hasData: tx.length > 0 };
   });
   const ytd = monthTotals(inYear);
+  ytd.allowExcess = sum(months, (m) => m.allowExcess);
   const doneTx = inYear.filter((t) => done.includes(t.month));
   const doneTotals = monthTotals(doneTx);
   const n = done.length || 1;
+  const doneExcess = sum(months.filter((m) => done.includes(m.key)), (m) => m.allowExcess);
   const avg = {
     months: done.length,
     earned: doneTotals.earned / n, income: (doneTotals.earned + doneTotals.otherIn) / n,
@@ -95,9 +106,10 @@ export function buildModel(data, opts = {}) {
   // ----- tithe -----
   const thisMonth = months.find((m) => m.current) || null;
   const tithe = {
-    pct, owedYTD: ytd.earned * pct, givenYTD: ytd.giving, balance: ytd.earned * pct - ytd.giving,
+    pct, owedYTD: (ytd.earned + ytd.allowExcess) * pct, givenYTD: ytd.giving, balance: (ytd.earned + ytd.allowExcess) * pct - ytd.giving,
+    allowIn: ytd.allowIn, allowOut: ytd.allowOut, allowExcess: ytd.allowExcess,
     thisMonthOwed: thisMonth ? thisMonth.titheOwed : null, thisMonthGiven: thisMonth ? thisMonth.titheGiven : null,
-    earnedYTD: ytd.earned, monthlyAvg: avg.earned * pct,
+    earnedYTD: ytd.earned + ytd.allowExcess, monthlyAvg: (avg.earned + doneExcess / n) * pct,
     hasGivingCategory: data.categories.some((c) => c.kind === 'expense' && c.role === 'giving' && !c.archived),
   };
 
@@ -106,6 +118,7 @@ export function buildModel(data, opts = {}) {
   const firstMonth = all.length ? all.reduce((m, t) => (t.month < m ? t.month : m), '9999') : curMonth;
   const last12 = Array.from({ length: 12 }, (_, i) => addMonths(curMonth, -12 + i)).filter((k) => k >= firstMonth);
   const spendCats = data.categories.filter((c) => c.kind === 'expense' && c.role === 'spending');
+  const allowFor = new Map(data.categories.filter((c) => c.kind === 'income' && c.role === 'allowance' && c.covers).map((c) => [c.covers, c]));
   const categories = spendCats.map((c) => {
     const tx = all.filter((t) => t.category_id === c.id);
     const byMonth = (k) => sum(tx.filter((t) => t.month === k), (t) => t.own);
@@ -120,8 +133,11 @@ export function buildModel(data, opts = {}) {
     const recentSteady = last6.map(steady);
     const ownYTD = sum(tx.filter((t) => t.date.startsWith(String(year))), (t) => t.own);
     const grossYTD = sum(tx.filter((t) => t.date.startsWith(String(year))), (t) => t.gross);
+    const al = allowFor.get(c.id);
+    // paid for by an allowance: its budget is whatever allowance came in this month
+    const alThisMonth = al ? sum(all.filter((t) => t.category_id === al.id && t.month === curMonth), (t) => t.amount) : 0;
     return {
-      id: c.id, name: c.name, budget: c.budget, archived: !!c.archived, monthly,
+      id: c.id, name: c.name, budget: al ? alThisMonth : c.budget, allowance: al ? al.name : null, archived: !!c.archived, monthly,
       ytd: ownYTD, grossYTD, flowYTD: grossYTD - ownYTD,
       avg: sum(doneVals) / n, typical: median(doneVals),
       recentAvg: sum(recent) / 6, recentTypical: median(recent),
@@ -199,6 +215,7 @@ function insights(M, all, data, last6, dismissed) {
 
   if (have6 >= 3) {
     for (const c of M.categories) {
+      if (c.allowance) continue; // paid for by an allowance, not a budget
       if (c.recentAvg < 15 && !c.budget) continue;
       const typical = c.recentTypical, avg = c.recentAvg;
       if (c.budget && typical > c.budget * 1.25 && typical - c.budget > 20) {

@@ -1,4 +1,4 @@
-import { formsFor, PROVINCES, businessReport, taxSummary, T2125_LINES, CCA_CLASSES, lineLabel, classLabel, splitGroceryBudget, buildModel, recurring, enrich, money, MONTHS, flowPart } from './finance.js?v=5';
+import { formsFor, PROVINCES, businessReport, taxSummary, T2125_LINES, CCA_CLASSES, lineLabel, classLabel, splitGroceryBudget, buildModel, recurring, enrich, money, MONTHS, flowPart } from './finance.js?v=6';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -227,7 +227,8 @@ function renderOverview() {
     <div class="grid-2">
       <div class="card">
         <h2>Tithe · ${M.year}</h2>
-        <p>${pct(T.pct)} of earned income (${esc(earnedNames())}). Given = expenses in a "Giving" category.</p>
+        <p>${pct(T.pct)} of earned income (${esc(earnedNames())})${T.allowIn ? ', plus allowance left over' : ''}. Given = expenses in a "Giving" category.</p>
+        ${T.allowIn || T.allowOut ? `<p class="meta allowance-line">${esc(allowNames())}: ${m0(T.allowIn)} received, ${m0(T.allowOut)} spent on ${esc(allowCovers())}, <b>${m0(T.allowExcess)} left over</b> (extra income; ${m0(T.allowExcess * T.pct)} of the tithe).</p>` : ''}
         <div class="chart-wrap short"><canvas id="titheChart"></canvas></div>
         <div class="legend"><span><i class="swatch line"></i>Owed (running total)</span><span><i class="swatch" style="background:var(--series-3)"></i>Given (running total)</span></div>
       </div>
@@ -268,6 +269,8 @@ function renderOverview() {
   bindInsightButtons(el);
   bindViewLinks(el);
 }
+const allowNames = () => state.data.categories.filter((c) => c.kind === 'income' && c.role === 'allowance').map((c) => c.name).join(', ');
+const allowCovers = () => state.data.categories.filter((c) => c.kind === 'income' && c.role === 'allowance' && c.covers).map((c) => state.cats.get(c.covers)?.name).filter(Boolean).join(', ') || 'what it pays for';
 const earnedNames = () => state.data.categories.filter((c) => c.kind === 'income' && c.role === 'earned' && !c.archived).map((c) => c.name).join(', ') || 'none set';
 function bindViewLinks(el) { $$('[data-view]', el).forEach((a) => (a.onclick = () => { state.tx = { ...state.tx, view: a.dataset.view, cat: '', month: '' }; })); }
 
@@ -956,9 +959,9 @@ function groceryDefault() {
 }
 function renderSettings() {
   const d = state.data, S = d.settings;
-  const roleOpts = (c) => (c.kind === 'expense' ? [['spending', 'Spending'], ['giving', 'Giving (counts as tithe given)']] : [['earned', 'Earned (tithe applies)'], ['reimbursement', 'Paid back to you (not income)'], ['other', 'Other money in (no tithe)']]).map(([v, l]) => `<option value="${v}" ${c.role === v ? 'selected' : ''}>${l}</option>`).join('');
+  const roleOpts = (c) => (c.kind === 'expense' ? [['spending', 'Spending'], ['giving', 'Giving (counts as tithe given)']] : [['earned', 'Earned (tithe applies)'], ['allowance', 'Allowance (tithe only on what\'s left over)'], ['reimbursement', 'Paid back to you (not income)'], ['other', 'Other money in (no tithe)']]).map(([v, l]) => `<option value="${v}" ${c.role === v ? 'selected' : ''}>${l}</option>`).join('');
   const catTable = (kind) => `<div class="table-wrap"><table class="cats"><thead><tr><th class="left">Name</th><th class="left">Counts as</th>${kind === 'expense' ? '<th>Monthly budget</th>' : '<th title="Self-employed / contractor income, for the tax summary">Business income for</th>'}<th>Hidden</th></tr></thead><tbody>
-    ${d.categories.filter((c) => c.kind === kind).map((c) => `<tr data-catid="${c.id}"><td class="left"><input value="${esc(c.name)}" data-f="name" aria-label="Name"></td><td class="left"><select data-f="role" aria-label="Counts as">${roleOpts(c)}</select></td>${kind === 'expense' ? `<td><input type="number" step="5" min="0" value="${c.budget ?? ''}" data-f="budget" placeholder="none" aria-label="Budget" class="amt"></td>` : `<td><select data-f="entity" aria-label="Business income for"><option value="">Not business income</option>${(d.entities || []).map((e) => `<option value="${e.id}" ${c.entity === e.id ? 'selected' : ''}>${esc(e.name)}</option>`).join('')}</select></td>`}<td><input type="checkbox" data-f="archived" ${c.archived ? 'checked' : ''} aria-label="Hidden"></td></tr>`).join('')}
+    ${d.categories.filter((c) => c.kind === kind).map((c) => `<tr data-catid="${c.id}"><td class="left"><input value="${esc(c.name)}" data-f="name" aria-label="Name"></td><td class="left"><select data-f="role" aria-label="Counts as">${roleOpts(c)}</select>${c.role === 'allowance' ? ` <select data-f="covers" aria-label="Pays for"><option value="">Pays for…</option>${d.categories.filter((x) => x.kind === 'expense' && !x.archived).map((x) => `<option value="${x.id}" ${c.covers === x.id ? 'selected' : ''}>pays for ${esc(x.name)}</option>`).join('')}</select>` : ''}</td>${kind === 'expense' ? `<td><input type="number" step="5" min="0" value="${c.budget ?? ''}" data-f="budget" placeholder="none" aria-label="Budget" class="amt"></td>` : `<td><select data-f="entity" aria-label="Business income for"><option value="">Not business income</option>${(d.entities || []).map((e) => `<option value="${e.id}" ${c.entity === e.id ? 'selected' : ''}>${esc(e.name)}</option>`).join('')}</select></td>`}<td><input type="checkbox" data-f="archived" ${c.archived ? 'checked' : ''} aria-label="Hidden"></td></tr>`).join('')}
     </tbody></table></div>
     <p style="margin-top:8px"><input id="new-${kind}" placeholder="New ${kind} category" aria-label="New category"> <button class="btn small" data-newcat="${kind}">Add</button></p>`;
   $('#tab-settings').innerHTML = `
@@ -1022,7 +1025,7 @@ function renderSettings() {
   $('#tithePct').onchange = (e) => act(async () => { await post('/api/settings', { tithePct: +e.target.value / 100 }); await reload(); }, 'Saved');
   $$('tr[data-catid] [data-f]').forEach((inp) => (inp.onchange = () => {
     const id = inp.closest('tr').dataset.catid, f = inp.dataset.f;
-    const v = inp.type === 'checkbox' ? inp.checked : f === 'entity' ? (inp.value ? +inp.value : null) : f === 'budget' ? (inp.value === '' ? null : +inp.value) : inp.value;
+    const v = inp.type === 'checkbox' ? inp.checked : f === 'entity' || f === 'covers' ? (inp.value ? +inp.value : null) : f === 'budget' ? (inp.value === '' ? null : +inp.value) : inp.value;
     act(async () => { await patch(`/api/categories/${id}`, { [f]: v }); await reload(); }, 'Saved');
   }));
   $$('tr[data-entid] [data-ef]').forEach((inp) => (inp.onchange = () => {

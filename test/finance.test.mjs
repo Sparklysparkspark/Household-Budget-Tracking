@@ -168,3 +168,30 @@ test('capital cost allowance over the years, and home office', async () => {
   assert.ok(F.forms.some(([n]) => n === 'BC428'));
   assert.ok(F.notes.some((n) => n.includes('PST')));
 });
+
+test('an allowance is tithed only on what is left after what it pays for', async () => {
+  const { buildModel } = await import('../public/finance.js');
+  const categories = [
+    { id: 1, name: 'Salary', kind: 'income', role: 'earned' },
+    { id: 2, name: 'Meal allowance', kind: 'income', role: 'allowance', covers: 3 },
+    { id: 3, name: 'Field meals', kind: 'expense', role: 'spending', budget: 50 },
+    { id: 4, name: 'Tithe', kind: 'expense', role: 'giving' },
+  ];
+  const T = (id, date, amount, kind, category_id) => ({ id, date, description: 'x', amount, kind, category_id });
+  const transactions = [
+    T(1, '2026-01-15', 5000, 'income', 1),
+    T(2, '2026-01-20', 120, 'expense', 3),          // meals before the allowance lands
+    T(3, '2026-02-01', 500, 'income', 2),
+    T(4, '2026-02-10', 80, 'expense', 3),
+    T(5, '2026-03-01', 300, 'income', 2),
+  ];
+  const M = buildModel({ categories, transactions, settings: { tithePct: 0.1 } }, { year: 2026, today: '2026-03-15' });
+  assert.deepEqual(M.months.slice(0, 3).map((m) => m.allowExcess), [0, 300, 300]); // 500 - 200 spent, then +300
+  assert.equal(M.tithe.allowExcess, 600);
+  assert.equal(M.tithe.owedYTD, 560);                  // 10% of 5000 + 10% of 600
+  assert.equal(M.ytd.earned, 5000);                    // the allowance isn't earned income
+  const meals = M.categories.find((c) => c.id === 3);
+  assert.equal(meals.allowance, 'Meal allowance');
+  assert.equal(meals.budget, 300);                     // this month's allowance is its budget
+  assert.ok(!M.insights.some((i) => String(i.id).includes('budget') && String(i.id).endsWith('-3')));
+});

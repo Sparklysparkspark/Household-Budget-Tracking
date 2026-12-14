@@ -248,7 +248,7 @@ async function api(req, res, p, user) {
   if (p === '/api/categories' && m === 'POST') {
     const b = await json(req);
     if (!['expense', 'income'].includes(b.kind)) throw bad('Kind must be expense or income');
-    const role = b.kind === 'expense' ? (b.role === 'giving' ? 'giving' : 'spending') : (['earned', 'reimbursement', 'other'].includes(b.role) ? b.role : 'earned');
+    const role = b.kind === 'expense' ? (b.role === 'giving' ? 'giving' : 'spending') : (['earned', 'reimbursement', 'other', 'allowance'].includes(b.role) ? b.role : 'earned');
     const id = D.ensureCategory(db, String(b.name || '').slice(0, 60), b.kind, role);
     if (!id) throw bad('Name is required');
     return send(res, 200, { ok: true, id });
@@ -258,7 +258,7 @@ async function api(req, res, p, user) {
     const b = await json(req);
     const c = db.prepare('SELECT * FROM categories WHERE id = ?').get(+mm[1]);
     if (!c) throw bad('Not found', 404);
-    const roles = c.kind === 'expense' ? ['spending', 'giving'] : ['earned', 'reimbursement', 'other'];
+    const roles = c.kind === 'expense' ? ['spending', 'giving'] : ['earned', 'reimbursement', 'other', 'allowance'];
     const next = {
       name: 'name' in b ? String(b.name || '').trim().slice(0, 60) || c.name : c.name,
       role: 'role' in b && roles.includes(b.role) ? b.role : c.role,
@@ -266,9 +266,11 @@ async function api(req, res, p, user) {
       archived: 'archived' in b ? (b.archived ? 1 : 0) : c.archived,
       business: 'business' in b ? (b.business ? 1 : 0) : c.business,
       entity: 'entity' in b ? (b.entity ? Number(b.entity) : null) : c.entity,
+      covers: 'covers' in b ? (b.covers ? Number(b.covers) : null) : c.covers,
     };
+    if (next.covers != null && !db.prepare("SELECT 1 FROM categories WHERE id = ? AND kind = 'expense'").get(next.covers)) throw bad('Pick an expense category');
     if ('entity' in b) next.business = next.entity ? 1 : 0;
-    db.prepare('UPDATE categories SET name = ?, role = ?, budget = ?, archived = ?, business = ?, entity = ? WHERE id = ?').run(next.name, next.role, next.budget, next.archived, next.business, next.entity, c.id);
+    db.prepare('UPDATE categories SET name = ?, role = ?, budget = ?, archived = ?, business = ?, entity = ?, covers = ? WHERE id = ?').run(next.name, next.role, next.budget, next.archived, next.business, next.entity, next.covers, c.id);
     D.audit(db, user.id, 'category', { id: c.id, ...next });
     return send(res, 200, { ok: true });
   }

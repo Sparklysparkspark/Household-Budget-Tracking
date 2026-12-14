@@ -19,3 +19,11 @@ services:
       - ALL
     security_opt:
       - no-new-privileges:true
+
+# Gives the app a "Web UI" button in TrueNAS
+x-portals:
+  - name: Web UI
+    scheme: http
+    host: 0.0.0.0
+    port: 30080
+    path: /

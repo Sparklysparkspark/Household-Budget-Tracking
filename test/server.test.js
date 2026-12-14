@@ -225,3 +225,25 @@ test('items left in Other can be sorted again, but hand-picked Other stays', asy
   const items = (await req(`/api/receipts/${id}`)).body.items;
   assert.deepEqual(items.map((i) => i.subcategory), ['Other', 'Other', 'Meat & seafood']);
 });
+
+test('sorting learns from similar items you sorted before', async () => {
+  // you put dish pacs in Household supplies and some gloves in Clothing, by hand
+  const clothing = (await req('/api/data')).body.categories.find((c) => c.name === 'Clothing');
+  await req('/api/receipts', { method: 'POST', body: { store: 'COSTCO', items: [
+    { name: 'KS DISH PACS', amount: 15.99, subcategory: 'Household supplies', chosen: true },
+    { name: 'MENS WOOL SOCKS', amount: 19.99, category_id: clothing.id, chosen: true },
+    { name: 'PANINI PACK', amount: 14.99, subcategory: 'Frozen', chosen: true },
+  ] } });
+  // later: different brands and sizes of the same kinds of things
+  const r = await req('/api/receipts', { method: 'POST', body: { store: 'COSTCO', items: [
+    { name: 'CASCADE DISH PACS 90CT', amount: 24.99 },
+    { name: 'KIDS WOOL SOCKS', amount: 12.99 },
+    { name: 'CHICKEN PANINI', amount: 16.99, subcategory: 'Meat & seafood' },   // your history beats the phone's guess
+    { name: 'XYZZY', amount: 1 },                                              // never seen: falls through to Other
+  ] } });
+  const items = r.body.receipt.items;
+  assert.equal(items[0].subcategory, 'Household supplies');
+  assert.equal(items[1].category_id, clothing.id);
+  assert.equal(items[2].subcategory, 'Frozen');
+  assert.equal(items[3].subcategory, 'Other');
+});

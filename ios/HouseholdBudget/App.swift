@@ -33,9 +33,12 @@ struct LoginView: View {
         NavigationStack {
             Form {
                 Section {
-                    TextField("http://nas:30080", text: $api.serverURL)
-                        .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
-                } header: { Text("Server") } footer: { Text("Your Household Budget address. Tailscale must be on when you're away from home.") }
+                    LabeledContent("Address") {
+                        TextField("e.g. 192.168.1.20:30080", text: $api.serverURL)
+                            .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+                            .multilineTextAlignment(.trailing)
+                    }
+                } header: { Text("Server") } footer: { Text("The address you open Household Budget at in a browser. At home that's your NAS's IP with :30080; with Tailscale it's nas:30080, which also works away from home.") }
                 Section("Account") {
                     TextField("Username", text: $username).textContentType(.username).textInputAutocapitalization(.never).autocorrectionDisabled()
                     SecureField("Password", text: $password).textContentType(.password)

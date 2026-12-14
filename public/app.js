@@ -519,11 +519,17 @@ function renderReceipts() {
   const catSel = state.receiptCat || (d.categories.find((c) => /grocer/i.test(c.name)) || {}).id;
   const linked = d.receipts.filter((r) => r.tx_id && txById.get(r.tx_id)?.category_id === catSel && txById.get(r.tx_id).date.startsWith(String(M.year)));
   const bySub = new Map();
-  for (const r of linked) for (const i of r.items) { const k = i.category_id != null ? state.cats.get(i.category_id)?.name || i.subcategory : i.subcategory; bySub.set(k, (bySub.get(k) || 0) + i.amount); }
+  const subItems = new Map(); // bar -> the receipt items in it
+  for (const r of linked) for (const i of r.items) {
+    const k = i.category_id != null ? state.cats.get(i.category_id)?.name || i.subcategory : i.subcategory;
+    bySub.set(k, (bySub.get(k) || 0) + i.amount);
+    if (!subItems.has(k)) subItems.set(k, []); subItems.get(k).push({ r, i });
+  }
   const subs = [...bySub.entries()].sort((a, b) => b[1] - a[1]);
   const catTotal = (M.categories.find((c) => c.id === catSel) || {}).ytd || 0;
   const covered = linked.reduce((s, r) => s + (txById.get(r.tx_id)?.amount || 0), 0);
   // grocery buckets for one month, from every receipt (whatever bank category it was under)
+  const rcMonthDate = (r) => r.date || txById.get(r.tx_id)?.date || (r.created_at || '').slice(0, 10);
   const rcMonth = (r) => (r.date || txById.get(r.tx_id)?.date || r.created_at || '').slice(0, 7);
   const months = [...new Set(d.receipts.map(rcMonth).filter(Boolean))].sort().reverse();
   const month = months.includes(state.bucketMonth) ? state.bucketMonth : months[0];
@@ -550,7 +556,8 @@ function renderReceipts() {
       <div class="section-title"><div><h2>What the money went on</h2><p>Buckets for receipts linked to expenses in this bank category, ${M.year}.</p></div>
         <select id="rcCat" aria-label="Category">${d.categories.filter((c) => c.kind === 'expense').map((c) => `<option value="${c.id}" ${c.id === catSel ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></div>
       ${subs.length ? `<div class="chart-wrap short"><canvas id="subChart"></canvas></div>
-        <p class="meta">Receipts cover ${m0(covered)} of ${m0(catTotal)} spent (${pct(catTotal ? covered / catTotal : 0)}). The more receipts you scan, the more complete this gets.</p>` : `<p class="muted" style="margin-top:8px">No receipts linked in this category yet. Scan receipts with the iPhone app, or add a photo below.</p>`}
+        <p class="meta">Receipts cover ${m0(covered)} of ${m0(catTotal)} spent (${pct(catTotal ? covered / catTotal : 0)}). The more receipts you scan, the more complete this gets. Click a bar to see what's in it.</p>
+        <div id="subList"></div>` : `<p class="muted" style="margin-top:8px">No receipts linked in this category yet. Scan receipts with the iPhone app, or add a photo below.</p>`}
     </div>
     ${unlinked.length ? `<div class="card"><h2>Receipts waiting for a match</h2><p>No single expense clearly matched these (the bank may not have posted it yet). Pick the right one.</p>
       <div class="receipt-grid">${unlinked.map(receiptCard).join('')}</div></div>` : ''}
@@ -558,7 +565,7 @@ function renderReceipts() {
       <label class="btn primary file-btn">Add a photo<input type="file" accept="image/*" capture="environment" id="rcFile" hidden></label></div>
       <div class="receipt-grid">${d.receipts.filter((r) => r.tx_id).slice(0, 60).map(receiptCard).join('') || '<p class="muted">None yet.</p>'}</div>
     </div>`;
-  $('#rcCat').onchange = (e) => { state.receiptCat = +e.target.value; renderReceipts(); };
+  $('#rcCat').onchange = (e) => { state.receiptCat = +e.target.value; state.subPick = null; renderReceipts(); };
   if ($('#rcResort')) $('#rcResort').onclick = () => act(async () => { const r = await post('/api/receipts/resort', {}); toast(r.moved ? `Moved ${r.moved} item${r.moved === 1 ? '' : 's'} out of Other.${r.left ? ` ${r.left} still there: open the receipt to pick a bucket or category.` : ''}` : 'Nothing more could be sorted. Open the receipt to pick a bucket or category.', 6000); await reload(); });
   if ($('#bkMonth')) $('#bkMonth').onchange = (e) => { state.bucketMonth = e.target.value; renderReceipts(); };
   $$('[data-rc]', el).forEach((b) => (b.onclick = () => openReceipt(+b.dataset.rc)));
@@ -571,7 +578,24 @@ function renderReceipts() {
   if (subs.length) {
     const palette = ['--series-1', '--series-2', '--series-3', '--series-4'].map(css);
     makeChart($('#subChart'), { type: 'bar', data: { labels: subs.map((s) => s[0]), datasets: [bar({ label: 'Spent', data: subs.map((s) => s[1]), backgroundColor: palette[0] })] },
-      options: { ...chartOpts({ y: { grid: { display: false }, ticks: { color: css('--text-secondary') } }, x: { grid: { color: css('--grid') }, ticks: { color: css('--text-secondary'), callback: (v) => `$${v}` } } }), indexAxis: 'y' } });
+      options: { ...chartOpts({ y: { grid: { display: false }, ticks: { color: css('--text-secondary') } }, x: { grid: { color: css('--grid') }, ticks: { color: css('--text-secondary'), callback: (v) => `$${v}` } } }), indexAxis: 'y',
+        // sideways bars: pick the bar on the mouse's row (the default looks along the x axis, so it picked the wrong one)
+        interaction: { mode: 'index', axis: 'y', intersect: false },
+        onHover: (e, els) => { e.native.target.style.cursor = els.length ? 'pointer' : 'default'; },
+        onClick: (e, els) => { if (els.length) showSubList(subs[els[0].index][0]); } } });
+    if (state.subPick && subItems.has(state.subPick)) showSubList(state.subPick);
+  }
+  // the items behind one bar, biggest first, each with a link to its receipt
+  function showSubList(name) {
+    state.subPick = name;
+    const rows = (subItems.get(name) || []).slice().sort((a, b) => b.i.amount - a.i.amount);
+    const total = rows.reduce((a, x) => a + x.i.amount, 0);
+    $('#subList').innerHTML = `<div class="sub-list"><div class="section-title"><h3>${esc(name)} · ${m2(total)} · ${rows.length} item${rows.length === 1 ? '' : 's'}</h3><button type="button" class="btn small ghost" id="subClose" aria-label="Close">×</button></div>
+      <div class="table-wrap"><table><thead><tr><th class="left">Date</th><th class="left">Store</th><th class="left">Item</th><th>Amount</th><th></th></tr></thead><tbody>
+      ${rows.map(({ r, i }) => `<tr><td class="left nowrap">${fmtDate(rcMonthDate(r))}</td><td class="left">${esc(r.store || txById.get(r.tx_id)?.description || 'Receipt')}</td><td class="left">${esc(i.name)}</td><td>${m2(i.amount)}</td><td><button type="button" class="btn small ghost" data-subrc="${r.id}">Open receipt</button></td></tr>`).join('')}
+      </tbody></table></div></div>`;
+    $('#subClose').onclick = () => { state.subPick = null; $('#subList').innerHTML = ''; };
+    $$('[data-subrc]').forEach((b) => (b.onclick = () => openReceipt(+b.dataset.subrc)));
   }
 }
 function receiptCard(r) {

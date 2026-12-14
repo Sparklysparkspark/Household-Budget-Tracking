@@ -232,13 +232,13 @@ test('sorting learns from similar items you sorted before', async () => {
   await req('/api/receipts', { method: 'POST', body: { store: 'COSTCO', items: [
     { name: 'KS DISH PACS', amount: 15.99, subcategory: 'Household supplies', chosen: true },
     { name: 'MENS WOOL SOCKS', amount: 19.99, category_id: clothing.id, chosen: true },
-    { name: 'PANINI PACK', amount: 14.99, subcategory: 'Frozen', chosen: true },
+    { name: 'VEGGIE LASAGNA', amount: 14.99, subcategory: 'Frozen', chosen: true },
   ] } });
   // later: different brands and sizes of the same kinds of things
   const r = await req('/api/receipts', { method: 'POST', body: { store: 'COSTCO', items: [
     { name: 'CASCADE DISH PACS 90CT', amount: 24.99 },
     { name: 'KIDS WOOL SOCKS', amount: 12.99 },
-    { name: 'CHICKEN PANINI', amount: 16.99, subcategory: 'Meat & seafood' },   // your history beats the phone's guess
+    { name: 'KS LASAGNA', amount: 16.99, subcategory: 'Pantry' },                // your history beats the phone's guess
     { name: 'XYZZY', amount: 1 },                                              // never seen: falls through to Other
   ] } });
   const items = r.body.receipt.items;
@@ -288,9 +288,10 @@ test('cheese-and-crackers items go to Charcuterie; everyday cheese stays in Dair
   const names = (await req('/api/buckets')).body.map((b) => b.name);
   assert.ok(names.includes('Charcuterie'));
   const items = [
+    ['PANINI PACK', 'Meat & seafood'],
     ['PRSDNT BRIE', 'Charcuterie'], ['SMKD GOUDA', 'Charcuterie'], ['Wt Sig Herb Goat Chs', 'Charcuterie'], ['PC CRANBERRY CHS MRJ', 'Charcuterie'],
     ['CHR TRIS SMOGOUD MRJ', 'Charcuterie'], ['ALTIUS CRACKERS', 'Charcuterie'], ['SALAMI STICK', 'Charcuterie'], ['SD PRCUTTO MRJ', 'Charcuterie'],
-    ['OLD CHEDDAR', 'Dairy & eggs'], ['KS MOZZA 1.1', 'Dairy & eggs'], ['PARMESAN', 'Dairy & eggs'], ['FETA 1.1KG', 'Dairy & eggs'], ['OLIVE OIL', 'Pantry'],
+    ['OLD CHEDDAR', 'Dairy & eggs'], ['KS MOZZA 1.1', 'Dairy & eggs'], ['PARMESAN', 'Dairy & eggs'], ['FETA 1.1KG', 'Dairy & eggs'], ['OLIVE OIL', 'Pantry'], ['CHORIZO', 'Meat & seafood'],
   ];
   const r = await req('/api/receipts', { method: 'POST', body: { store: 'COSTCO', items: items.map(([name]) => ({ name, amount: 9 })) } });
   assert.deepEqual(r.body.receipt.items.map((i) => [i.name, i.subcategory]), items);

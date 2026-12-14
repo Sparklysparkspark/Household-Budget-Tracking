@@ -17,7 +17,12 @@ struct RootView: View {
         Group {
             if !checked { ProgressView() }
             else if api.userName == nil { LoginView() }
-            else { HomeView() }
+            else {
+                TabView {
+                    BudgetView().tabItem { Label("Budget", systemImage: "chart.bar.xaxis") }
+                    HomeView().tabItem { Label("Receipts", systemImage: "doc.text.viewfinder") }
+                }
+            }
         }
         .task { await api.checkSession(); checked = true }
     }

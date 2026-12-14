@@ -77,7 +77,7 @@ function loadAll(user) {
     categories: db.prepare('SELECT * FROM categories ORDER BY kind, sort, name').all(),
     transactions: db.prepare('SELECT id, date, description, amount, kind, category_id, note, account, reimb_from, reimb_amount, reimb_suggested, source, version, created_by, updated_by, updated_at FROM transactions ORDER BY date DESC, id DESC').all(),
     receipts: R.list(db),
-    subcategories: R.SUBCAT_NAMES,
+    buckets: R.buckets(db),
     imports: db.prepare('SELECT i.*, u.display_name by_name FROM imports i LEFT JOIN users u ON u.id = i.by_user ORDER BY i.id DESC LIMIT 50').all(),
   };
 }
@@ -269,6 +269,11 @@ async function api(req, res, p, user) {
   if (p === '/api/import/csv/preview' && m === 'POST') return send(res, 200, csvPreview(await json(req, 20e6)));
   if (p === '/api/import/csv/commit' && m === 'POST') return send(res, 200, csvCommit(await json(req, 20e6), user));
 
+  if (p === '/api/buckets' && m === 'GET') return send(res, 200, R.buckets(db));
+  if (p === '/api/buckets' && m === 'POST') return send(res, 200, { id: R.addBucket(db, await json(req), user.id) });
+  mm = p.match(/^\/api\/buckets\/(\d+)$/);
+  if (mm && m === 'PATCH') { R.updateBucket(db, +mm[1], await json(req), user.id); return send(res, 200, { ok: true }); }
+  if (mm && m === 'DELETE') { R.deleteBucket(db, +mm[1], user.id); return send(res, 200, { ok: true }); }
   if (p === '/api/receipts' && m === 'GET') return send(res, 200, R.list(db).slice(0, 100));
   if (p === '/api/receipts' && m === 'POST') return send(res, 200, R.create(db, RECEIPT_DIR, await json(req, 25e6), user.id));
   mm = p.match(/^\/api\/receipts\/(\d+)(\/image|\/candidates)?$/);

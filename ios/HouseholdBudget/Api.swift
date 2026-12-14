@@ -1,6 +1,6 @@
 import Foundation
 
-struct ReceiptItem: Codable, Hashable { var name: String; var amount: Double; var subcategory: String? }
+struct ReceiptItem: Codable, Hashable { var name: String; var amount: Double; var subcategory: String?; var code: String? }
 struct Receipt: Codable, Identifiable, Hashable {
     let id: Int
     var tx_id: Int?
@@ -87,7 +87,12 @@ final class Api: ObservableObject {
     func upload(image: Data?, parsed: ParsedReceipt, ocrText: String) async throws -> UploadResult {
         var body: [String: Any] = [
             "store": parsed.store,
-            "items": parsed.items.map { ["name": $0.name, "amount": $0.amount] },
+            "items": parsed.items.map { i -> [String: Any] in
+                var d: [String: Any] = ["name": i.name, "amount": i.amount, "chosen": i.chosen]
+                if let c = i.code { d["code"] = c }
+                if let b = i.bucket { d["subcategory"] = b }
+                return d
+            },
             "ocr_text": ocrText,
         ]
         if let d = parsed.date { body["date"] = Self.day.string(from: d) }
@@ -95,6 +100,13 @@ final class Api: ObservableObject {
         if let image { body["image"] = image.base64EncodedString() }
         return try JSONDecoder().decode(UploadResult.self, from: try await request("/api/receipts", method: "POST", json: body))
     }
+
+    func buckets() async throws -> [Bucket] {
+        try JSONDecoder().decode([Bucket].self, from: try await request("/api/buckets"))
+    }
+
+    /// The server's address, for the Budget tab.
+    var baseURL: URL? { base }
 
     func candidates(receipt id: Int) async throws -> [Candidate] {
         try JSONDecoder().decode([Candidate].self, from: try await request("/api/receipts/\(id)/candidates"))

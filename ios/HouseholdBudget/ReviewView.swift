@@ -12,6 +12,8 @@ struct ReviewView: View {
     @State private var sending = false
     @State private var error: String?
     @State private var result: UploadResult?
+    @State private var buckets: [Bucket] = []
+    @State private var sorting = false
 
     init(scan: Scan, onDone: @escaping () async -> Void) {
         self.scan = scan; self.onDone = onDone
@@ -36,21 +38,35 @@ struct ReviewView: View {
                 }
                 Section {
                     ForEach($r.items) { $item in
-                        HStack {
-                            TextField("Item", text: $item.name)
-                            TextField("0.00", value: $item.amount, format: .number.precision(.fractionLength(2)))
-                                .keyboardType(.numbersAndPunctuation).multilineTextAlignment(.trailing).frame(width: 90)
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack {
+                                TextField("Item", text: $item.name)
+                                TextField("0.00", value: $item.amount, format: .number.precision(.fractionLength(2)))
+                                    .keyboardType(.numbersAndPunctuation).multilineTextAlignment(.trailing).frame(width: 90)
+                            }
+                            if !buckets.isEmpty {
+                                Menu {
+                                    ForEach(buckets) { b in
+                                        Button(b.name) { item.bucket = b.name; item.chosen = true }
+                                    }
+                                } label: {
+                                    Label(item.bucket ?? (sorting ? "Sorting…" : "Choose a bucket"), systemImage: item.chosen ? "checkmark.circle.fill" : "tag")
+                                        .font(.caption)
+                                }
+                            }
                         }
                     }
                     .onDelete { r.items.remove(atOffsets: $0) }
                     Button("Add item") { r.items.append(ParsedItem(name: "", amount: 0)) }
                 } header: { Text("Items (\(r.items.count))") } footer: {
+                    if sorting { Text("Sorting items into buckets on this phone…") }
                     if let t = Double(totalText) {
                         Text("Items add up to \(itemsSum, format: .currency(code: "CAD")). The rest of the \(t, format: .currency(code: "CAD")) total is usually tax.")
                     }
                 }
                 if let error { Section { Text(error).foregroundStyle(.red) } }
             }
+            .task { await sortItems() }
             .navigationTitle("Check receipt")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -62,6 +78,20 @@ struct ReviewView: View {
                     await onDone(); dismiss()
                 }
             }
+        }
+    }
+
+    /// Fill in a bucket for each item with the on-phone model. Your past
+    /// corrections still win on the server, and anything you pick here is kept.
+    func sortItems() async {
+        guard let list = try? await api.buckets(), !list.isEmpty else { return }
+        buckets = list
+        guard Categorizer.isAvailable else { return }
+        sorting = true; defer { sorting = false }
+        let ids = r.items.map(\.id)
+        let picks = await Categorizer.suggest(r.items.map(\.name), buckets: list)
+        for (id, pick) in zip(ids, picks) {
+            if let i = r.items.firstIndex(where: { $0.id == id }), !r.items[i].chosen, let pick { r.items[i].bucket = pick }
         }
     }
 

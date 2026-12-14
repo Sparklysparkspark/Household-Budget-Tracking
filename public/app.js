@@ -167,7 +167,7 @@ function renderOverview() {
     </div>
 
     <div class="card">
-      <div class="section-title"><div><h2>Month by month · ${M.year}</h2><p>Earned income, your own spending (paid-back purchases left out), and giving. Hover a month for details.</p></div></div>
+      <div class="section-title"><div><h2>Month by month · ${M.year}</h2><p>Earned income, your own spending (paid-back purchases left out), and giving. Tap or hover over a month for details.</p></div></div>
       <div class="chart-wrap"><canvas id="monthChart" aria-label="Income, spending and giving by month"></canvas></div>
       <div class="legend"><span><i class="swatch" style="background:var(--series-1)"></i>Earned income</span><span><i class="swatch" style="background:var(--series-2)"></i>Your spending</span><span><i class="swatch" style="background:var(--series-3)"></i>Giving</span><span><i class="swatch line"></i>Tithe owed</span></div>
     </div>
@@ -444,9 +444,29 @@ function renderReceipts() {
   const subs = [...bySub.entries()].sort((a, b) => b[1] - a[1]);
   const catTotal = (M.categories.find((c) => c.id === catSel) || {}).ytd || 0;
   const covered = linked.reduce((s, r) => s + (txById.get(r.tx_id)?.amount || 0), 0);
+  // grocery buckets for one month, from every receipt (whatever bank category it was under)
+  const rcMonth = (r) => (r.date || txById.get(r.tx_id)?.date || r.created_at || '').slice(0, 7);
+  const months = [...new Set(d.receipts.map(rcMonth).filter(Boolean))].sort().reverse();
+  const month = months.includes(state.bucketMonth) ? state.bucketMonth : months[0];
+  const spentBy = new Map();
+  for (const r of d.receipts) if (rcMonth(r) === month) for (const i of r.items) spentBy.set(i.subcategory, (spentBy.get(i.subcategory) || 0) + i.amount);
+  const bRows = d.buckets.filter((b) => b.budget || spentBy.get(b.name));
+  const bSpent = [...spentBy.values()].reduce((a, v) => a + v, 0);
+  const bBudget = d.buckets.reduce((a, b) => a + (b.budget || 0), 0);
+  const bucketBar = (spent, budget) => { if (!budget) return ''; const r = spent / budget; return `<div class="bar small" title="${pct(r)} of budget"><i style="width:${Math.min(100, r * 100)}%;background:${r > 1.05 ? 'var(--critical)' : r > 0.85 ? 'var(--warning)' : 'var(--good)'}"></i></div>`; };
+  const monthName = (m) => new Date(m + '-15T12:00').toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
   el.innerHTML = `
     <div class="card">
-      <div class="section-title"><div><h2>What the money went on</h2><p>Line items from receipts linked to expenses in this category, ${M.year}.</p></div>
+      <div class="section-title"><div><h2>Grocery buckets</h2><p>What your scanned receipts went on, by bucket. Set budgets and edit buckets in Settings.</p></div>
+        ${months.length ? `<select id="bkMonth" aria-label="Month">${months.map((m) => `<option value="${m}" ${m === month ? 'selected' : ''}>${monthName(m)}</option>`).join('')}</select>` : ''}</div>
+      ${bRows.length && months.length ? `<div class="table-wrap"><table class="buckets"><thead><tr><th class="left">Bucket</th><th>Spent</th><th>Budget</th><th class="barcell">vs budget</th></tr></thead><tbody>
+        ${bRows.map((b) => { const sp = spentBy.get(b.name) || 0; return `<tr><td class="left">${esc(b.name)}</td><td>${m2(sp)}</td><td>${b.budget ? m0(b.budget) : '<span class="muted">none</span>'}</td><td class="barcell">${bucketBar(sp, b.budget)}</td></tr>`; }).join('')}
+        <tr class="total"><td class="left">Total</td><td>${m2(bSpent)}</td><td>${bBudget ? m0(bBudget) : ''}</td><td class="barcell">${bucketBar(bSpent, bBudget)}</td></tr>
+        </tbody></table></div><p class="meta">Item prices before tax, from receipts dated in ${monthName(month)}. Only receipts you've scanned are counted.</p>`
+        : '<p class="muted" style="margin-top:8px">No receipts yet. Scan one with the iPhone app.</p>'}
+    </div>
+    <div class="card">
+      <div class="section-title"><div><h2>What the money went on</h2><p>Buckets for receipts linked to expenses in this bank category, ${M.year}.</p></div>
         <select id="rcCat" aria-label="Category">${d.categories.filter((c) => c.kind === 'expense').map((c) => `<option value="${c.id}" ${c.id === catSel ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></div>
       ${subs.length ? `<div class="chart-wrap short"><canvas id="subChart"></canvas></div>
         <p class="meta">Receipts cover ${m0(covered)} of ${m0(catTotal)} spent (${pct(catTotal ? covered / catTotal : 0)}). The more receipts you scan, the more complete this gets.</p>` : `<p class="muted" style="margin-top:8px">No receipts linked in this category yet. Scan receipts with the iPhone app, or add a photo below.</p>`}
@@ -458,6 +478,7 @@ function renderReceipts() {
       <div class="receipt-grid">${d.receipts.filter((r) => r.tx_id).slice(0, 60).map(receiptCard).join('') || '<p class="muted">None yet.</p>'}</div>
     </div>`;
   $('#rcCat').onchange = (e) => { state.receiptCat = +e.target.value; renderReceipts(); };
+  if ($('#bkMonth')) $('#bkMonth').onchange = (e) => { state.bucketMonth = e.target.value; renderReceipts(); };
   $$('[data-rc]', el).forEach((b) => (b.onclick = () => openReceipt(+b.dataset.rc)));
   $('#rcFile').onchange = async (e) => {
     const file = e.target.files[0]; if (!file) return;
@@ -490,7 +511,7 @@ async function openReceipt(id) {
   const r = await api(`/api/receipts/${id}`);
   const cands = await api(`/api/receipts/${id}/candidates`);
   const t = r.tx_id && state.data.transactions.find((x) => x.id === r.tx_id);
-  const subs = state.data.subcategories;
+  const subs = state.data.buckets.map((b) => b.name);
   const body = $('#receiptBody');
   body.innerHTML = `
     <div class="receipt-layout">
@@ -508,7 +529,7 @@ async function openReceipt(id) {
           ${cands.map((c) => `<option value="${c.id}" ${c.id === r.tx_id ? 'selected' : ''}>${fmtDate(c.date)} · ${esc(c.description.slice(0, 40))} · ${m2(c.amount)}${c.has_receipt ? ' (has a receipt)' : ''}</option>`).join('')}
         </select>
         <h3 style="margin-top:12px">Items</h3>
-        <table class="items"><thead><tr><th class="left">Item</th><th>Amount</th><th class="left">Kind</th><th></th></tr></thead><tbody id="rcItems">
+        <table class="items"><thead><tr><th class="left">Item</th><th>Amount</th><th class="left">Bucket</th><th></th></tr></thead><tbody id="rcItems">
           ${r.items.map((i) => itemRow(i, subs)).join('')}
         </tbody></table>
         <p><button type="button" class="btn small" id="rcAddItem">+ Item</button> <span class="meta" id="rcSum"></span></p>
@@ -517,20 +538,20 @@ async function openReceipt(id) {
     </div>`;
   const sumUp = () => { const s = $$('#rcItems [name=iamount]').reduce((a, i) => a + (+i.value || 0), 0); $('#rcSum').textContent = `Items add up to ${m2(s)}`; };
   sumUp(); $('#rcItems').oninput = sumUp;
-  $('#rcAddItem').onclick = () => { $('#rcItems').insertAdjacentHTML('beforeend', itemRow({ name: '', amount: '', subcategory: 'Other' }, subs)); };
+  $('#rcAddItem').onclick = () => { $('#rcItems').insertAdjacentHTML('beforeend', itemRow({ name: '', amount: '', subcategory: subs[subs.length - 1] || 'Other' }, subs)); };
   $('#rcItems').onclick = (e) => { if (e.target.matches('[data-rm]')) { e.target.closest('tr').remove(); sumUp(); } };
   $('#rcClose').onclick = () => $('#receiptDialog').close();
   $('#rcDelete').onclick = () => confirm('Delete this receipt and its photo?') && act(async () => { await api(`/api/receipts/${id}`, { method: 'DELETE' }); $('#receiptDialog').close(); await reload(); }, 'Deleted');
   $('#rcForm').onsubmit = (e) => {
     e.preventDefault();
     const f = new FormData(e.target);
-    const items = $$('#rcItems tr').map((tr) => ({ name: $('[name=iname]', tr).value, amount: +$('[name=iamount]', tr).value, subcategory: $('[name=isub]', tr).value })).filter((i) => i.name);
+    const items = $$('#rcItems tr').map((tr) => ({ name: $('[name=iname]', tr).value, code: tr.dataset.code || null, amount: +$('[name=iamount]', tr).value, subcategory: $('[name=isub]', tr).value })).filter((i) => i.name);
     act(async () => { await patch(`/api/receipts/${id}`, { store: f.get('store'), date: f.get('date'), total: f.get('total'), tx_id: f.get('tx_id') ? +f.get('tx_id') : null, items }); $('#receiptDialog').close(); await reload(); }, 'Receipt saved');
   };
   $('#receiptDialog').showModal();
 }
-const itemRow = (i, subs) => `<tr><td class="left"><input name="iname" value="${esc(i.name)}" aria-label="Item"></td><td><input name="iamount" type="number" step="0.01" value="${i.amount}" aria-label="Amount" class="amt"></td>
-  <td class="left"><select name="isub" aria-label="Kind">${[...new Set([...subs, i.subcategory])].map((s) => `<option ${s === i.subcategory ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select></td><td><button type="button" class="btn small ghost" data-rm aria-label="Remove">×</button></td></tr>`;
+const itemRow = (i, subs) => `<tr data-code="${esc(i.code || '')}"><td class="left"><input name="iname" value="${esc(i.name)}" aria-label="Item" title="${i.code ? 'Store item number ' + esc(i.code) : ''}"></td><td><input name="iamount" type="number" step="0.01" value="${i.amount}" aria-label="Amount" class="amt"></td>
+  <td class="left"><select name="isub" aria-label="Bucket">${[...new Set([...subs, i.subcategory])].map((s) => `<option ${s === i.subcategory ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select></td><td><button type="button" class="btn small ghost" data-rm aria-label="Remove">×</button></td></tr>`;
 
 // ---------- import ----------
 function renderImport() {
@@ -634,6 +655,14 @@ function renderSettings() {
       </div>
     </div>
     <div class="card"><h2>Expense categories</h2><p>Set a monthly budget to get "over budget" warnings and suggestions.</p>${catTable('expense')}</div>
+    <div class="card"><h2>Grocery buckets</h2><p>Receipt items are sorted into these, like a grocery list: Produce, Household supplies and so on. The description tells the iPhone app what belongs in each one. A monthly budget shows up on the Receipts page. Changing an item's bucket on a receipt teaches the app for next time.</p>
+      <div class="table-wrap"><table class="cats"><thead><tr><th class="left">Bucket</th><th class="left">What goes in it</th><th>Monthly budget</th><th></th></tr></thead><tbody>
+      ${d.buckets.map((b, i) => `<tr data-bkid="${b.id}"><td class="left"><input value="${esc(b.name)}" data-bf="name" aria-label="Bucket name" ${b.builtin === 'other' ? 'disabled' : ''}></td>
+        <td class="left"><input value="${esc(b.description)}" data-bf="description" aria-label="What goes in it" class="wide"></td>
+        <td><input type="number" step="5" min="0" value="${b.budget ?? ''}" data-bf="budget" placeholder="none" aria-label="Budget" class="amt"></td>
+        <td class="nowrap">${b.builtin === 'other' ? '' : `<button class="btn small ghost" data-bmove="-1" aria-label="Move up" ${i === 0 ? 'disabled' : ''}>↑</button><button class="btn small ghost" data-bmove="1" aria-label="Move down">↓</button><button class="btn small ghost" data-bdel aria-label="Remove">×</button>`}</td></tr>`).join('')}
+      </tbody></table></div>
+      <p style="margin-top:8px"><input id="newBucket" placeholder="New bucket, e.g. Costco bulk" aria-label="New bucket"> <button class="btn small" id="addBucket">Add</button></p></div>
     <div class="card"><h2>Income categories</h2><p>"Earned" counts toward tithe. "Paid back to you" is left out of income (it covers purchases you made for others).</p>${catTable('income')}</div>
     <div class="card"><h2>Your data</h2><p>App version ${esc(d.version || '')}. Everything is stored on your NAS in one database file. <a href="/api/export.csv">Download all transactions (CSV)</a></p>
       <h3 style="margin-top:12px">Recent changes</h3><div id="auditList" class="meta">Loading…</div></div>`;
@@ -644,6 +673,16 @@ function renderSettings() {
     act(async () => { await patch(`/api/categories/${id}`, { [f]: v }); await reload(); }, 'Saved');
   }));
   $$('[data-newcat]').forEach((b) => (b.onclick = () => { const kind = b.dataset.newcat, name = $(`#new-${kind}`).value.trim(); if (name) act(async () => { await post('/api/categories', { kind, name }); await reload(); }, 'Added'); }));
+  $$('tr[data-bkid] [data-bf]').forEach((inp) => (inp.onchange = () => {
+    const id = inp.closest('tr').dataset.bkid, f = inp.dataset.bf;
+    act(async () => { await patch(`/api/buckets/${id}`, { [f]: f === 'budget' ? (inp.value === '' ? null : +inp.value) : inp.value }); await reload(); }, 'Saved');
+  }));
+  $$('tr[data-bkid] [data-bmove]').forEach((b) => (b.onclick = () => act(async () => { await patch(`/api/buckets/${b.closest('tr').dataset.bkid}`, { move: +b.dataset.bmove }); await reload(); })));
+  $$('tr[data-bkid] [data-bdel]').forEach((b) => (b.onclick = () => {
+    const name = $('[data-bf=name]', b.closest('tr')).value;
+    if (confirm(`Remove the "${name}" bucket? Items in it move to Other.`)) act(async () => { await api(`/api/buckets/${b.closest('tr').dataset.bkid}`, { method: 'DELETE' }); await reload(); }, 'Removed');
+  }));
+  $('#addBucket').onclick = () => { const name = $('#newBucket').value.trim(); if (name) act(async () => { await post('/api/buckets', { name }); await reload(); }, 'Added'); };
   $('#addUser').onsubmit = (e) => { e.preventDefault(); act(async () => { await post('/api/users', Object.fromEntries(new FormData(e.target))); await reload(); }, 'Person added'); };
   $('#chPw').onsubmit = (e) => { e.preventDefault(); act(async () => { await post('/api/password', Object.fromEntries(new FormData(e.target))); e.target.reset(); }, 'Password changed'); };
   api('/api/audit').then((rows) => { $('#auditList').innerHTML = rows.slice(0, 40).map((a) => `${fmtDate(a.at.slice(0, 10))} · ${esc(a.who || 'system')} · ${esc(a.action)}`).join('<br>') || 'Nothing yet.'; });

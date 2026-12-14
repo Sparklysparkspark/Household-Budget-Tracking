@@ -16,6 +16,20 @@ final class ReceiptParserTests: XCTestCase {
         XCTAssertEqual(r.total, 42.03)
         XCTAssertEqual(r.items.map(\.name), ["ORG BANANAS", "KS PAPER TOWEL", "GRND BEEF 2.1KG"])
         XCTAssertEqual(r.items.map(\.amount), [2.49, 22.99, 15.40]) // $3 instant savings taken off the beef
+        XCTAssertEqual(r.items.map(\.code), ["1234567", "889911", "445566"])
+    }
+
+    /// From a real Costco receipt: the total line was misread, and the card's
+    /// "AMOUNT" line must not become an item.
+    func testStopsAtTotalAndKeepsItemNumbers() {
+        let r = ReceiptParser.parse(lines: [
+            "COSTCO", "EWHOLESALE", "Springfield #158",
+            "458 MILK 2%  5.81", "ENVIRO FEE C  0.07", "1615718 KS S'MORES  14.99 G", "348200 TOBLERON 750  18.99 G",
+            "SUBTOTAL  39.86", "TAX  1.00", "**** TOTAL  40.8", "XXXXXXXXXXXX4298", "AMOUNT: $40.86", "CUSTOMER COPY",
+        ])
+        XCTAssertEqual(r.total, 40.86)
+        XCTAssertEqual(r.items.map(\.name), ["MILK 2%", "ENVIRO FEE C", "KS S'MORES", "TOBLERON 750"])
+        XCTAssertEqual(r.items.map(\.code), ["458", nil, "1615718", "348200"])
     }
 
     func testWeighedItemOnTwoLines() {
@@ -42,6 +56,7 @@ final class ReceiptParserTests: XCTestCase {
         XCTAssertEqual(day(r.date), "2026-11-02")
         XCTAssertEqual(r.total, 74.18)
         XCTAssertEqual(r.items.count, 6)
+        XCTAssertEqual(r.items.first?.code, "1234567")
         XCTAssertEqual(r.items.reduce(0) { $0 + $1.amount }, 72.65, accuracy: 0.001)
     }
 }

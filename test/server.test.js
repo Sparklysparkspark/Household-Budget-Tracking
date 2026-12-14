@@ -54,7 +54,7 @@ test('a receipt links itself to the one expense that matches', async () => {
   const r = await req('/api/receipts', { method: 'POST', body: { image: png, store: 'COSTCO', date: '2026-11-02', total: 104.37, items: [{ name: 'ORG BANANAS', amount: 2.49 }, { name: 'KS PAPER TOWEL', amount: 22.99 }, { name: 'GRND BEEF', amount: 18.4 }] } });
   assert.equal(r.status, 200);
   assert.equal(r.body.autoLinked, true);
-  assert.deepEqual(r.body.receipt.items.map((i) => i.subcategory), ['Produce', 'Household', 'Meat & seafood']);
+  assert.deepEqual(r.body.receipt.items.map((i) => i.subcategory), ['Produce', 'Household supplies', 'Meat & seafood']);
   const img = await fetch(`${base}/api/receipts/${r.body.receipt.id}/image`, { headers: { Cookie: cookie } });
   assert.equal(img.headers.get('content-type'), 'image/png');
   // a sub-category you correct is remembered
@@ -62,6 +62,46 @@ test('a receipt links itself to the one expense that matches', async () => {
   await req(`/api/receipts/${r.body.receipt.id}`, { method: 'PATCH', body: { items } });
   const r2 = await req('/api/receipts', { method: 'POST', body: { store: 'X', items: [{ name: 'GRND BEEF', amount: 5 }] } });
   assert.equal(r2.body.receipt.items[0].subcategory, 'Pantry');
+  // the phone's suggestion is used when nothing was learned...
+  const r3 = await req('/api/receipts', { method: 'POST', body: { store: 'Costco', items: [{ name: 'TOBLERON 750', code: '348200', amount: 18.99, subcategory: 'Snacks & sweets' }, { name: 'MYSTERY', amount: 1, subcategory: 'Not a bucket' }, { name: 'DEPOSIT CL', amount: 0.1, subcategory: 'Household supplies' }] } });
+  assert.deepEqual(r3.body.receipt.items.map((i) => [i.code, i.subcategory]), [['348200', 'Snacks & sweets'], [null, 'Other'], [null, 'Other']]);
+  // ...but a correction wins, and is remembered by the store's item number too
+  await req(`/api/receipts/${r3.body.receipt.id}`, { method: 'PATCH', body: { items: r3.body.receipt.items.map((i) => ({ ...i, subcategory: i.code ? 'Pantry' : i.subcategory })) } });
+  const r4 = await req('/api/receipts', { method: 'POST', body: { items: [{ name: 'TOBLERONE 750G', code: '348200', amount: 18.99, subcategory: 'Snacks & sweets' }] } });
+  assert.equal(r4.body.receipt.items[0].subcategory, 'Pantry');
+  // picked by hand on the phone: used and remembered
+  const r5 = await req('/api/receipts', { method: 'POST', body: { items: [{ name: 'WOMENS GLOV', code: '1601706', amount: 18.99, subcategory: 'Personal care', chosen: true }] } });
+  assert.equal(r5.body.receipt.items[0].subcategory, 'Personal care');
+  const r6 = await req('/api/receipts', { method: 'POST', body: { items: [{ name: 'GLOVES', code: '1601706', amount: 18.99 }] } });
+  assert.equal(r6.body.receipt.items[0].subcategory, 'Personal care');
   // non-images are refused
   assert.equal((await req('/api/receipts', { method: 'POST', body: { image: Buffer.from('hello').toString('base64') } })).status, 400);
+});
+
+test('grocery buckets can be added, renamed, budgeted, reordered and removed', async () => {
+  let b = (await req('/api/buckets')).body;
+  assert.equal(b[b.length - 1].name, 'Other');
+  const add = await req('/api/buckets', { method: 'POST', body: { name: 'Costco bulk' } });
+  assert.equal(add.status, 200);
+  assert.equal((await req('/api/buckets', { method: 'POST', body: { name: 'costco BULK' } })).status, 400);
+  b = (await req('/api/buckets')).body;
+  assert.deepEqual(b.slice(-2).map((x) => x.name), ['Costco bulk', 'Other']);
+  // renaming carries the receipt items along
+  await req('/api/receipts', { method: 'POST', body: { items: [{ name: 'DORITOS', amount: 5, subcategory: 'Snacks & sweets', chosen: true }] } });
+  const snacks = b.find((x) => x.name === 'Snacks & sweets');
+  await req(`/api/buckets/${snacks.id}`, { method: 'PATCH', body: { name: 'Treats', budget: 80 } });
+  const items = (await req('/api/receipts')).body.flatMap((r) => r.items).map((i) => i.subcategory);
+  assert.ok(items.includes('Treats') && !items.includes('Snacks & sweets'));
+  b = (await req('/api/buckets')).body;
+  assert.equal(b.find((x) => x.name === 'Treats').budget, 80);
+  await req(`/api/buckets/${add.body.id}`, { method: 'PATCH', body: { move: -1 } });
+  b = (await req('/api/buckets')).body;
+  assert.deepEqual(b.slice(-3).map((x) => x.name), ['Costco bulk', 'Pet', 'Other']);
+  assert.equal(b[b.length - 1].name, 'Other');
+  // removing moves its items to Other; Other itself stays
+  await req(`/api/buckets/${b.find((x) => x.name === 'Treats').id}`, { method: 'DELETE' });
+  const after = (await req('/api/receipts')).body.flatMap((r) => r.items).map((i) => i.subcategory);
+  assert.ok(!after.includes('Treats'));
+  const other = b.find((x) => x.name === 'Other');
+  assert.equal((await req(`/api/buckets/${other.id}`, { method: 'DELETE' })).status, 400);
 });

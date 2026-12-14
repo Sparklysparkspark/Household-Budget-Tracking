@@ -12,8 +12,14 @@ struct ParsedItem: Equatable, Identifiable {
     var id = UUID()
     var name: String
     var amount: Double
+    /// The store's own item number (Costco prints one on every line), if any.
+    var code: String? = nil
+    /// Bucket suggested by the on-phone model, or picked by hand.
+    var bucket: String? = nil
+    /// True when you picked the bucket yourself (it's then remembered).
+    var chosen = false
 
-    static func == (a: ParsedItem, b: ParsedItem) -> Bool { a.name == b.name && abs(a.amount - b.amount) < 0.001 }
+    static func == (a: ParsedItem, b: ParsedItem) -> Bool { a.name == b.name && a.code == b.code && abs(a.amount - b.amount) < 0.001 }
 }
 
 /// Turns receipt text lines (top to bottom) into store, date, total and items.
@@ -48,6 +54,9 @@ enum ReceiptParser {
         var pendingName: String? = nil
         for line in lines {
             let low = line.lowercased()
+            // items end at the subtotal / total; after that it's tax and payment lines
+            if low.contains("subtotal") || low.contains("sub total") || low.contains("sub-total")
+                || (low.contains("total") && !low.contains("items") && !low.contains("saving") && !r.items.isEmpty) { break }
             if notItems.contains(where: { low.contains($0) }) { pendingName = nil; continue }
             guard let (amount, rest) = price(in: line) else {
                 // a name on its own line; its price may be on the next (weighed items)
@@ -60,12 +69,13 @@ enum ReceiptParser {
                 r.items[r.items.count - 1].amount = ((r.items[r.items.count - 1].amount + amount) * 100).rounded() / 100
                 continue
             }
-            var name = cleanName(rest)
+            let (code, restNoCode) = itemCode(rest)
+            var name = cleanName(restNoCode)
             let isWeigh = weighLine.firstMatch(in: rest, range: NSRange(rest.startIndex..., in: rest)) != nil
             if (name.filter(\.isLetter).count < 2 || isWeigh), let p = pendingName { name = p }
             pendingName = nil
             if name.filter(\.isLetter).count < 2 { continue }
-            r.items.append(ParsedItem(name: name, amount: amount))
+            r.items.append(ParsedItem(name: name, amount: amount, code: code))
         }
         // drop anything bigger than the total (usually a misread)
         if let t = r.total { r.items.removeAll { $0.amount > t + 0.01 } }
@@ -84,6 +94,14 @@ enum ReceiptParser {
         return (v, rest)
     }
 
+    /// A store item number at the start of the line ("1615718 KS S'MORES").
+    static func itemCode(_ s: String) -> (String?, String) {
+        let t = s.trimmingCharacters(in: .whitespaces)
+        guard let m = t.range(of: #"^E?\s*(\d{3,10})\s+(?=\S*[A-Za-z])"#, options: .regularExpression) else { return (nil, s) }
+        let code = t[m].filter(\.isNumber)
+        return (String(code), String(t[m.upperBound...]))
+    }
+
     static func cleanName(_ s: String) -> String {
         var t = s
         // leading item numbers (Costco, Superstore) and stray symbols
@@ -91,7 +109,7 @@ enum ReceiptParser {
         t = t.replacingOccurrences(of: #"\s+\d+\s*@.*$"#, with: "", options: .regularExpression)
         t = t.replacingOccurrences(of: #"[\$*]+"#, with: " ", options: .regularExpression)
         t = t.replacingOccurrences(of: #"\s{2,}"#, with: " ", options: .regularExpression)
-        return t.trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
+        return t.trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters.subtracting(CharacterSet(charactersIn: "%"))))
     }
 
     static func store(from lines: [String]) -> String {

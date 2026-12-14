@@ -74,3 +74,7 @@ input[type=search], input[type=date], input[type=text]:not(.plain), input:not([t
 .banner { margin-bottom: 14px; }
 .group-label { line-height: 1.35; margin-bottom: 8px; }
 table.items td:first-child input { min-width: 200px; }
+.cats input.wide { width: 100%; min-width: 260px; }
+.nowrap { white-space: nowrap; }
+table.buckets td:first-child { white-space: nowrap; }
+.cats input.amt { width: 90px; }

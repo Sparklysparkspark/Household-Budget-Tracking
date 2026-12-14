@@ -503,6 +503,7 @@ function personDetail(p) {
 }
 
 // ---------- receipts ----------
+const otherCount = () => { const o = state.data.buckets.find((b) => b.builtin === 'other')?.name || 'Other'; return state.data.receipts.reduce((n, r) => n + r.items.filter((i) => i.subcategory === o && i.category_id == null && !/\b(enviro|deposit|eco fee|fee)\b/i.test(i.name)).length, 0); };
 function renderReceipts() {
   const d = state.data, M = state.model;
   const el = $('#tab-receipts');
@@ -535,7 +536,8 @@ function renderReceipts() {
         ${bRows.map((b) => { const sp = spentBy.get(b.name) || 0; return `<tr><td class="left">${esc(b.name)}</td><td>${m2(sp)}</td><td>${b.budget ? m0(b.budget) : '<span class="muted">none</span>'}</td><td class="barcell">${bucketBar(sp, b.budget)}</td></tr>`; }).join('')}
         ${['essential', 'treat'].map((pri) => { const bs = d.buckets.filter((b) => b.priority === pri); const sp = bs.reduce((a, b) => a + (spentBy.get(b.name) || 0), 0), bu = bs.reduce((a, b) => a + (b.budget || 0), 0); return sp || bu ? `<tr class="subtotal"><td class="left">${pri === 'essential' ? 'Essentials' : 'Treats'}</td><td>${m2(sp)}</td><td>${bu ? m0(bu) : ''}</td><td class="barcell">${bucketBar(sp, bu)}</td></tr>` : ''; }).join('')}
         <tr class="total"><td class="left">Total</td><td>${m2(bSpent)}</td><td>${bBudget ? m0(bBudget) : ''}</td><td class="barcell">${bucketBar(bSpent, bBudget)}</td></tr>
-        </tbody></table></div><p class="meta">Item prices before tax, from receipts dated in ${monthName(month)}. Only receipts you've scanned are counted.</p>`
+        </tbody></table></div><p class="meta">Item prices before tax, from receipts dated in ${monthName(month)}. Only receipts you've scanned are counted.</p>
+          ${otherCount() ? `<p class="meta">${otherCount()} item${otherCount() === 1 ? ' is' : 's are'} in Other. <button type="button" class="btn small" id="rcResort">Try sorting them again</button> Anything you put in Other yourself stays put.</p>` : ''}`
         : '<p class="muted" style="margin-top:8px">No receipts yet. Scan one with the iPhone app.</p>'}
     </div>
     <div class="card">
@@ -551,6 +553,7 @@ function renderReceipts() {
       <div class="receipt-grid">${d.receipts.filter((r) => r.tx_id).slice(0, 60).map(receiptCard).join('') || '<p class="muted">None yet.</p>'}</div>
     </div>`;
   $('#rcCat').onchange = (e) => { state.receiptCat = +e.target.value; renderReceipts(); };
+  if ($('#rcResort')) $('#rcResort').onclick = () => act(async () => { const r = await post('/api/receipts/resort', {}); toast(r.moved ? `Moved ${r.moved} item${r.moved === 1 ? '' : 's'} out of Other.${r.left ? ` ${r.left} still there: open the receipt to pick a bucket or category.` : ''}` : 'Nothing more could be sorted. Open the receipt to pick a bucket or category.', 6000); await reload(); });
   if ($('#bkMonth')) $('#bkMonth').onchange = (e) => { state.bucketMonth = e.target.value; renderReceipts(); };
   $$('[data-rc]', el).forEach((b) => (b.onclick = () => openReceipt(+b.dataset.rc)));
   $('#rcFile').onchange = async (e) => {

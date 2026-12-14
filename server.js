@@ -375,6 +375,7 @@ async function api(req, res, p, user) {
 
   if (p === '/api/receipts' && m === 'GET') return send(res, 200, R.list(db).slice(0, 100));
   if (p === '/api/receipts' && m === 'POST') return send(res, 200, R.create(db, RECEIPT_DIR, await json(req, 25e6), user.id));
+  if (p === '/api/receipts/resort' && m === 'POST') return send(res, 200, R.resortOther(db, user.id));
   mm = p.match(/^\/api\/receipts\/(\d+)\/cash$/);
   if (mm && m === 'POST') return send(res, 200, R.markCash(db, +mm[1], user.id));
   mm = p.match(/^\/api\/receipts\/(\d+)(\/image|\/candidates)?$/);

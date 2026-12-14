@@ -214,3 +214,14 @@ test('a return receipt matches the refund', async () => {
   assert.equal(r.body.receipt.total, -19.94);
   assert.equal(r.body.receipt.tx_id, t.body.id);
 });
+
+test('items left in Other can be sorted again, but hand-picked Other stays', async () => {
+  const r = await req('/api/receipts', { method: 'POST', body: { store: 'COSTCO', items: [{ name: 'MYSTERY THING', amount: 5 }, { name: 'KS HOUSE', amount: 23.99, subcategory: 'Other', chosen: true }] } });
+  // pretend these were saved under older rules: push a sortable item into Other
+  const id = r.body.receipt.id;
+  await req(`/api/receipts/${id}`, { method: 'PATCH', body: { items: [{ name: 'MYSTERY THING', amount: 5, subcategory: 'Other' }, { name: 'KS HOUSE', amount: 23.99, subcategory: 'Other' }, { name: 'EYE OF ROUND', amount: 55.58, subcategory: 'Other' }] } });
+  const res = await req('/api/receipts/resort', { method: 'POST', body: {} });
+  assert.equal(res.status, 200);
+  const items = (await req(`/api/receipts/${id}`)).body.items;
+  assert.deepEqual(items.map((i) => i.subcategory), ['Other', 'Other', 'Meat & seafood']);
+});

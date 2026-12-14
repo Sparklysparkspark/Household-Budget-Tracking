@@ -270,3 +270,16 @@ test('a receipt can become a labelled transaction (not just cash)', async () => 
   assert.deepEqual([tx.account, tx.category_id, tx.date, tx.description, tx.note, tx.amount], ['Visa', groceries.body.id, '2026-11-30', 'Save-On weekly shop', 'for the party', 64.2]);
   assert.equal(t.body.receipt.tx_id, tx.id);
 });
+
+test('store tax codes are ignored and staples land in the right bucket', async () => {
+  const items = [
+    ['NN SPAGHETTI MRJ', 'Pantry'], ['NN KIDNEY BEANS MRJ', 'Pantry'], ['NN CANOLA OIL MRJ', 'Pantry'], ['ROGERS SUGAR MRJ', 'Pantry'],
+    ['THCK EGG NDLES MRJ', 'Pantry'], ['RED TEA MRJ', 'Drinks'], ['KS CSTL CHD', 'Dairy & eggs'], ['OPIC KREMA HONEY', 'Dairy & eggs'],
+    ['MELONS HONEYDEW', 'Produce'], ['RASPBERY JAM', 'Pantry'], ['750ML REDON BORDEAUX', 'Alcohol'], ['SRDGH BAGUET', 'Bakery & bread'],
+    ['B/S BREAST', 'Meat & seafood'], ['CH MONTRL STEAK MRJ', 'Pantry'], ['PC THYME 28G MRJ', 'Produce'],
+  ];
+  // a store's tax code on lots of produce mustn't make everything with that code produce
+  await req('/api/receipts', { method: 'POST', body: { store: 'SUPERSTORE', items: ['BANANA MRJ', 'ZUCCHINI MRJ', 'CELERY MRJ'].map((name) => ({ name, amount: 2 })) } });
+  const r = await req('/api/receipts', { method: 'POST', body: { store: 'SUPERSTORE', items: items.map(([name]) => ({ name, amount: 3 })) } });
+  assert.deepEqual(r.body.receipt.items.map((i) => [i.name, i.subcategory]), items);
+});

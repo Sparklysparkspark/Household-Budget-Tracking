@@ -529,15 +529,21 @@ function renderReceipts() {
   const catTotal = (M.categories.find((c) => c.id === catSel) || {}).ytd || 0;
   const covered = linked.reduce((s, r) => s + (txById.get(r.tx_id)?.amount || 0), 0);
   // grocery buckets for one month, from every receipt (whatever bank category it was under)
-  const rcMonthDate = (r) => r.date || txById.get(r.tx_id)?.date || (r.created_at || '').slice(0, 10);
-  const rcMonth = (r) => (r.date || txById.get(r.tx_id)?.date || r.created_at || '').slice(0, 7);
+  // the bank's date wins when the receipt is matched (the phone sometimes misreads a year as 2030 or 2012)
+  const rcMonthDate = (r) => txById.get(r.tx_id)?.date || r.date || (r.created_at || '').slice(0, 10);
+  const rcMonth = (r) => rcMonthDate(r).slice(0, 7);
   const months = [...new Set(d.receipts.map(rcMonth).filter(Boolean))].sort().reverse();
   const years = [...new Set(months.map((m) => m.slice(0, 4)))];
-  // a month ("2026-10"), a whole year ("y:2026") or everything ("all")
-  const periods = [...months, ...years.map((y) => 'y:' + y), 'all'];
-  const month = periods.includes(state.bucketMonth) ? state.bucketMonth : months[0];
+  // period: a year ("2026") with an optional month ("2026-10"), a year range, or all time
+  const bk = state.bk || (state.bk = { year: years[0], month: months[0] || '', from: years.at(-1), to: years[0] });
+  if (bk.year !== 'range' && bk.year !== 'all' && !years.includes(bk.year)) bk.year = years[0];
+  if (bk.month && !months.includes(bk.month)) bk.month = '';
+  if (!years.includes(bk.from)) bk.from = years.at(-1);
+  if (!years.includes(bk.to)) bk.to = years[0];
+  const lo = bk.from < bk.to ? bk.from : bk.to, hi = bk.from < bk.to ? bk.to : bk.from;
+  const month = bk.year === 'all' ? 'all' : bk.year === 'range' ? `r:${lo}-${hi}` : bk.month && bk.month.startsWith(bk.year) ? bk.month : 'y:' + bk.year;
   const isMonth = !!month && !month.includes(':') && month !== 'all';
-  const inPeriod = (m) => !!m && (month === 'all' || (month.startsWith('y:') ? m.startsWith(month.slice(2)) : m === month));
+  const inPeriod = (m) => !!m && (month === 'all' || (month.startsWith('r:') ? m.slice(0, 4) >= lo && m.slice(0, 4) <= hi : month.startsWith('y:') ? m.startsWith(month.slice(2)) : m === month));
   const periodMonths = new Set(d.receipts.filter((r) => isGroceryReceipt(r) && inPeriod(rcMonth(r))).map(rcMonth)).size || 1;
   const spentBy = new Map();
   for (const r of d.receipts) if (inPeriod(rcMonth(r)) && isGroceryReceipt(r)) for (const i of r.items) if (!i.biz && i.category_id == null) spentBy.set(i.subcategory, (spentBy.get(i.subcategory) || 0) + i.amount);
@@ -545,15 +551,18 @@ function renderReceipts() {
   const bSpent = [...spentBy.values()].reduce((a, v) => a + v, 0);
   const bBudget = d.buckets.reduce((a, b) => a + (b.budget || 0), 0);
   const bucketBar = (spent, budget) => { if (!budget) return ''; const r = spent / budget; return `<div class="bar small" title="${pct(r)} of budget"><i style="width:${Math.min(100, r * 100)}%;background:${r > 1.05 ? 'var(--critical)' : r > 0.85 ? 'var(--warning)' : 'var(--good)'}"></i></div>`; };
-  const monthName = (m) => m === 'all' ? 'All time' : m.startsWith('y:') ? `All of ${m.slice(2)}` : new Date(m + '-15T12:00').toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
-  const periodText = (m) => m === 'all' ? 'all your receipts' : m.startsWith('y:') ? `receipts dated in ${m.slice(2)}` : `receipts dated in ${monthName(m)}`;
+  const monthName = (m) => m === 'all' ? 'All time' : m.startsWith('r:') ? (lo === hi ? lo : `${lo} to ${hi}`) : m.startsWith('y:') ? `All of ${m.slice(2)}` : new Date(m + '-15T12:00').toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+  const periodText = (m) => m === 'all' ? 'all your receipts' : m.startsWith('r:') ? `receipts dated ${lo === hi ? 'in ' + lo : `from ${lo} to ${hi}`}` : m.startsWith('y:') ? `receipts dated in ${m.slice(2)}` : `receipts dated in ${monthName(m)}`;
   // whole-year / all-time views compare against a budget for the months that have receipts
   const budgetFor = (b) => (b || 0) * (isMonth ? 1 : periodMonths);
   el.innerHTML = `
     <div class="card">
       <div class="section-title"><div><h2>Grocery buckets</h2><p>What your scanned receipts went on, by bucket. Set budgets and edit buckets in Settings.</p></div>
-        ${months.length ? `<select id="bkMonth" aria-label="Month"><optgroup label="Month">${months.map((m) => `<option value="${m}" ${m === month ? 'selected' : ''}>${monthName(m)}</option>`).join('')}</optgroup>
-          <optgroup label="Longer">${[...years.map((y) => 'y:' + y), 'all'].map((m) => `<option value="${m}" ${m === month ? 'selected' : ''}>${monthName(m)}</option>`).join('')}</optgroup></select>` : ''}</div>
+        ${months.length ? `<div class="period-pick">
+          <select id="bkYear" aria-label="Year">${years.map((y) => `<option value="${y}" ${bk.year === y ? 'selected' : ''}>${y}</option>`).join('')}<option value="range" ${bk.year === 'range' ? 'selected' : ''}>Year range…</option><option value="all" ${bk.year === 'all' ? 'selected' : ''}>All time</option></select>
+          ${bk.year === 'range' ? `<select id="bkFrom" aria-label="From year">${years.map((y) => `<option ${y === bk.from ? 'selected' : ''}>${y}</option>`).join('')}</select><span class="muted">to</span><select id="bkTo" aria-label="To year">${years.map((y) => `<option ${y === bk.to ? 'selected' : ''}>${y}</option>`).join('')}</select>`
+            : bk.year !== 'all' ? `<select id="bkMonth" aria-label="Month"><option value="">Whole year</option>${months.filter((m) => m.startsWith(bk.year)).map((m) => `<option value="${m}" ${m === bk.month ? 'selected' : ''}>${new Date(m + '-15T12:00').toLocaleDateString(undefined, { month: 'long' })}</option>`).join('')}</select>` : ''}
+        </div>` : ''}</div>
       ${bRows.length && months.length ? `<div class="table-wrap"><table class="buckets"><thead><tr><th class="left">Bucket</th><th>Spent</th>${isMonth ? '' : '<th>Per month</th>'}<th>Budget${isMonth ? '' : ` (${periodMonths} mo)`}</th><th class="barcell">vs budget</th></tr></thead><tbody>
         ${bRows.map((b) => { const sp = spentBy.get(b.name) || 0, bu = budgetFor(b.budget); return `<tr><td class="left">${esc(b.name)}</td><td>${m2(sp)}</td>${isMonth ? '' : `<td>${m2(sp / periodMonths)}</td>`}<td>${bu ? m0(bu) : '<span class="muted">none</span>'}</td><td class="barcell">${bucketBar(sp, bu)}</td></tr>`; }).join('')}
         ${['essential', 'treat'].map((pri) => { const bs = d.buckets.filter((b) => b.priority === pri); const sp = bs.reduce((a, b) => a + (spentBy.get(b.name) || 0), 0), bu = bs.reduce((a, b) => a + budgetFor(b.budget), 0); return sp || bu ? `<tr class="subtotal"><td class="left">${pri === 'essential' ? 'Essentials' : 'Treats'}</td><td>${m2(sp)}</td>${isMonth ? '' : `<td>${m2(sp / periodMonths)}</td>`}<td>${bu ? m0(bu) : ''}</td><td class="barcell">${bucketBar(sp, bu)}</td></tr>` : ''; }).join('')}
@@ -577,7 +586,10 @@ function renderReceipts() {
     </div>`;
   $('#rcCat').onchange = (e) => { state.receiptCat = +e.target.value; state.subPick = null; renderReceipts(); };
   if ($('#rcResort')) $('#rcResort').onclick = () => act(async () => { const r = await post('/api/receipts/resort', {}); toast(r.moved ? `Moved ${r.moved} item${r.moved === 1 ? '' : 's'} out of Other.${r.left ? ` ${r.left} still there: open the receipt to pick a bucket or category.` : ''}` : 'Nothing more could be sorted. Open the receipt to pick a bucket or category.', 6000); await reload(); });
-  if ($('#bkMonth')) $('#bkMonth').onchange = (e) => { state.bucketMonth = e.target.value; renderReceipts(); };
+  if ($('#bkYear')) $('#bkYear').onchange = (e) => { bk.year = e.target.value; bk.month = ''; renderReceipts(); };
+  if ($('#bkMonth')) $('#bkMonth').onchange = (e) => { bk.month = e.target.value; renderReceipts(); };
+  if ($('#bkFrom')) $('#bkFrom').onchange = (e) => { bk.from = e.target.value; renderReceipts(); };
+  if ($('#bkTo')) $('#bkTo').onchange = (e) => { bk.to = e.target.value; renderReceipts(); };
   $$('[data-rc]', el).forEach((b) => (b.onclick = () => openReceipt(+b.dataset.rc)));
   $('#rcFile').onchange = async (e) => {
     const file = e.target.files[0]; if (!file) return;
@@ -1118,3 +1130,12 @@ function renderSettings() {
 }
 
 boot();
+
+// Clicking the dimmed area around a pop-up closes it. Both the press and the release have to be
+// outside, so selecting text inside and letting go outside doesn't close it.
+for (const dlg of document.querySelectorAll('dialog.sheet')) {
+  const outside = (e) => { const r = dlg.getBoundingClientRect(); return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom; };
+  let downOutside = false;
+  dlg.addEventListener('mousedown', (e) => { downOutside = e.target === dlg && outside(e); });
+  dlg.addEventListener('click', (e) => { if (downOutside && e.target === dlg && outside(e)) dlg.close(); downOutside = false; });
+}

@@ -112,6 +112,11 @@ final class Api: ObservableObject {
         try JSONDecoder().decode([Candidate].self, from: try await request("/api/receipts/\(id)/candidates"))
     }
 
+    /// Paid cash (or it won't show up in a bank import): the server adds the expense and links it.
+    func markCash(receipt id: Int) async throws {
+        _ = try await request("/api/receipts/\(id)/cash", method: "POST", json: [String: Any]())
+    }
+
     func link(receipt id: Int, to txId: Int?) async throws {
         _ = try await request("/api/receipts/\(id)", method: "PATCH", json: ["tx_id": txId.map { $0 as Any } ?? NSNull()])
     }

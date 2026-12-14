@@ -1,4 +1,4 @@
-import { businessReport, taxSummary, T2125_LINES, CCA_CLASSES, lineLabel, classLabel, splitGroceryBudget, buildModel, recurring, enrich, money, MONTHS, flowPart } from './finance.js?v=4';
+import { formsFor, PROVINCES, businessReport, taxSummary, T2125_LINES, CCA_CLASSES, lineLabel, classLabel, splitGroceryBudget, buildModel, recurring, enrich, money, MONTHS, flowPart } from './finance.js?v=5';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -338,6 +338,7 @@ function renderTransactions() {
       <p class="meta" style="margin:8px 0">${rows.length.toLocaleString()} transactions · out ${m0(totalOut)} (your share) · in ${m0(totalIn)}</p>
       <div class="bulk" id="bulk" hidden><span id="bulkCount"></span>
         <select id="bulkCat" aria-label="Set category for selected"><option value="">Set category…</option>${state.data.categories.filter((c) => !c.archived).map((c) => `<option value="${c.id}">${esc(c.name)}${c.kind === 'income' ? ' (income)' : ''}</option>`).join('')}</select>
+        <select id="bulkBiz" aria-label="Business for selected"><option value="">Business…</option>${(state.data.entities || []).map((e) => `<option value="${e.id}">Business expense: ${esc(e.name)}</option>`).join('') || '<option value="yes">Business expense</option>'}<option value="none">Not business</option></select>
         <button class="btn small" id="bulkTransfer">Mark as transfer</button></div>
       <div class="table-wrap"><table class="tx">
         <thead><tr><th class="check"><input type="checkbox" id="selAll" aria-label="Select all"></th><th>Date</th><th class="left">Description</th><th>Amount</th><th class="left">Category</th><th class="left">Note</th><th></th></tr></thead>
@@ -358,6 +359,9 @@ function renderTransactions() {
   $$('input[data-sel]', el).forEach((c) => (c.onchange = upd));
   $('#selAll').onchange = (e) => { $$('input[data-sel]', el).forEach((c) => (c.checked = e.target.checked)); upd(); };
   $('#bulkCat').onchange = (e) => e.target.value && act(async () => { await post('/api/transactions/bulk', { ids: sel(), patch: { category_id: +e.target.value } }); await reload(); }, 'Updated');
+  $('#bulkBiz').onchange = (e) => { const v = e.target.value; if (!v) return;
+    const p = v === 'none' ? { biz: null, biz_entity: null } : { biz: 'expense', biz_entity: v === 'yes' ? null : +v };
+    act(async () => { await post('/api/transactions/bulk', { ids: sel(), patch: p }); await reload(); }, v === 'none' ? 'Unmarked' : 'Marked as business'); };
   $('#bulkTransfer').onclick = () => act(async () => { await post('/api/transactions/bulk', { ids: sel(), patch: { kind: 'transfer', category_id: null } }); await reload(); }, 'Marked as transfers');
 }
 function txRow(t) {
@@ -367,7 +371,7 @@ function txRow(t) {
   return `<tr data-tx="${t.id}" class="${t.kind}">
     <td class="check"><input type="checkbox" data-sel="${t.id}" aria-label="Select"></td>
     <td class="open nowrap">${fmtDate(t.date, { month: 'short', day: 'numeric' })}</td>
-    <td class="left open wrap">${esc(t.description)}${t.account ? ` <span class="muted">· ${esc(t.account)}</span>` : ''} ${flow}${rc ? ' <span class="tag" title="Receipt attached">🧾</span>' : ''}${docsFor(t.id).length ? ` <span class="tag" title="${docsFor(t.id).length} document(s) attached">📎</span>` : ''}${t.biz ? ` <span class="tag biz" title="${t.biz === 'capital' ? 'Capital purchase' : 'Business expense'}">${t.biz === 'capital' ? 'Capital' : 'Business'}</span>` : ''}</td>
+    <td class="left open wrap">${esc(t.description)}${t.account ? ` <span class="muted">· ${esc(t.account)}</span>` : ''} ${flow}${rc ? ' <span class="tag" title="Receipt attached">🧾</span>' : ''}${docsFor(t.id).length ? ` <span class="tag" title="${docsFor(t.id).length} document(s) attached">📎</span>` : ''}${t.biz ? ` <span class="tag biz" title="${t.biz === 'capital' ? 'Capital purchase' : 'Business expense'}">${t.biz === 'capital' ? 'Capital' : 'Business'}${t.biz_entity ? ` · ${esc(entName(t.biz_entity))}` : ''}</span>` : ''}</td>
     <td class="open ${t.kind === 'income' ? 'pos' : ''}">${t.kind === 'income' ? '+' : t.kind === 'transfer' ? '' : ''}${m2(t.amount)}</td>
     <td class="left">${t.kind === 'transfer' ? '<span class="muted">Transfer</span>' : `<select data-catfor="${t.id}" aria-label="Category" class="${c ? '' : 'needs'}">${catOptions(t.kind, t.category_id)}</select>`}</td>
     <td class="left open wrap muted">${esc(t.note)}</td>
@@ -411,8 +415,14 @@ function openTx(id) {
     <fieldset class="bizset" ${t.kind === 'expense' ? '' : 'hidden'}>
       <legend>For your business?</legend>
       <p class="meta">Marked purchases go on the Business page, for expense reports and your taxes.</p>
+      <div class="chips" role="radiogroup" aria-label="Which business">
+        <label class="chip"><input type="radio" name="biz_pick" value="" ${t.biz ? '' : 'checked'}> No</label>
+        ${(state.data.entities || []).length ? state.data.entities.map((e) => `<label class="chip"><input type="radio" name="biz_pick" value="${e.id}" ${t.biz && (t.biz_entity === e.id || (!t.biz_entity && state.data.entities.length === 1)) ? 'checked' : ''}> ${esc(e.name)}</label>`).join('')
+          : `<label class="chip"><input type="radio" name="biz_pick" value="yes" ${t.biz ? 'checked' : ''}> Yes</label>`}
+        ${t.biz && t.biz_entity == null && state.data.entities?.length > 1 ? '<span class="meta">Pick which business</span>' : ''}
+      </div>
       <div class="form-grid">
-        <label class="field">Business use<select name="biz">${[['', 'No'], ['expense', 'Business expense'], ['capital', 'Capital purchase (equipment)']].map(([v, l]) => `<option value="${v}" ${(t.biz || '') === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+        <label class="field biz-only">Kind<select name="biz">${[['expense', 'Business expense'], ['capital', 'Capital purchase (equipment)']].map(([v, l]) => `<option value="${v}" ${(t.biz || 'expense') === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
         <label class="field biz-only">Tax line / CCA class<select name="biz_class">${bizClassOptions(t.biz, t.biz_class)}</select></label>
         <label class="field biz-only">Business share %<input type="number" name="biz_pct" min="1" max="100" step="1" value="${t.biz_pct ?? ''}" placeholder="100"><small>e.g. 50 for a phone you also use personally</small></label>
         <label class="field biz-only">Client or project<input type="text" name="biz_project" list="projectList" value="${esc(t.biz_project || '')}" placeholder="Optional"><datalist id="projectList">${[...new Set(state.data.transactions.map((x) => x.biz_project).filter(Boolean))].map((p) => `<option value="${esc(p)}">`).join('')}</datalist></label>
@@ -431,8 +441,9 @@ function openTx(id) {
   const kindSel = $('[name=kind]', f);
   kindSel.onchange = () => { $('[name=category_id]', f).innerHTML = catOptions(kindSel.value === 'income' ? 'income' : 'expense', null); $('.flow', f).hidden = kindSel.value !== 'expense'; $('.bizset', f).hidden = kindSel.value !== 'expense'; };
   const bizSel = $('[name=biz]', f);
-  const showBiz = () => { $$('.biz-only', f).forEach((el) => (el.hidden = !bizSel.value)); $('[name=biz_class]', f).innerHTML = bizClassOptions(bizSel.value, $('[name=biz_class]', f).value); };
-  bizSel.onchange = showBiz; showBiz();
+  const picked = () => $('[name=biz_pick]:checked', f)?.value || '';
+  const showBiz = () => { $$('.biz-only', f).forEach((el) => (el.hidden = !picked())); $('[name=biz_class]', f).innerHTML = bizClassOptions(bizSel.value, $('[name=biz_class]', f).value); };
+  bizSel.onchange = showBiz; $$('[name=biz_pick]', f).forEach((r) => (r.onchange = showBiz)); showBiz();
   $('#txCancel').onclick = () => $('#txDialog').close();
   if ($('#txAttach')) $('#txAttach').onclick = () => { $('#txDialog').close(); openDoc(null, { tx_id: id, date: t.date, amount: t.amount, vendor: t.description, kind: t.category_id && state.cats.get(t.category_id)?.role === 'giving' ? 'donation' : t.biz ? 'invoice' : 'receipt' }); };
   $$('[data-receipt]', f).forEach((b) => (b.onclick = () => { $('#txDialog').close(); openReceipt(+b.dataset.receipt); }));
@@ -443,8 +454,8 @@ function openTx(id) {
     const body = { date: v.date, kind: v.kind, description: v.description, amount: +v.amount, category_id: v.kind === 'transfer' || !v.category_id ? null : +v.category_id, note: v.note, account: v.account,
       reimb_from: v.kind === 'expense' && v.reimb_from ? v.reimb_from : null, reimb_amount: v.kind === 'expense' && v.reimb_from && v.reimb_amount !== '' ? +v.reimb_amount : null };
     if (body.reimb_from) body.reimb_suggested = null;
-    const biz = v.kind === 'expense' ? v.biz || null : null;
-    Object.assign(body, { biz, biz_class: biz ? v.biz_class || null : null, biz_pct: biz && v.biz_pct !== '' ? +v.biz_pct : null, biz_project: biz ? v.biz_project || null : null, biz_tax: biz && v.biz_tax !== '' ? +v.biz_tax : null });
+    const biz = v.kind === 'expense' && v.biz_pick ? v.biz || 'expense' : null;
+    Object.assign(body, { biz, biz_entity: biz && /^\d+$/.test(v.biz_pick) ? +v.biz_pick : null, biz_class: biz ? v.biz_class || null : null, biz_pct: biz && v.biz_pct !== '' ? +v.biz_pct : null, biz_project: biz ? v.biz_project || null : null, biz_tax: biz && v.biz_tax !== '' ? +v.biz_tax : null });
     act(async () => {
       if (id) await patch(`/api/transactions/${id}`, { patch: body, version: t.version }); else await post('/api/transactions', body);
       $('#txDialog').close(); await reload();
@@ -592,6 +603,8 @@ async function openReceipt(id) {
           ${r.items.map((i) => itemRow(i, subs)).join('')}
         </tbody></table>
         <p><button type="button" class="btn small" id="rcAddItem">+ Item</button> <span class="meta" id="rcSum"></span></p>
+        ${(state.data.entities || []).length > 1 ? `<label class="field">Business items count toward<select name="biz_entity"><option value="">${t?.biz_entity ? `Same as the purchase (${esc(entName(t.biz_entity))})` : 'Choose…'}</option>${state.data.entities.map((e) => `<option value="${e.id}" ${r.biz_entity === e.id ? 'selected' : ''}>${esc(e.name)}</option>`).join('')}</select></label>` : ''}
+        ${!r.tx_id ? `<p class="meta">No bank transaction yet? It stays here and is matched automatically when one is imported. If you paid cash, <button type="button" class="btn small" id="rcCash">Paid cash: add the expense</button></p>` : ''}
         <div class="dialog-actions"><button type="button" class="btn danger" id="rcDelete">Delete</button><span style="flex:1"></span><button type="button" class="btn" id="rcClose">Close</button><button type="submit" class="btn primary">Save</button></div>
       </form>
     </div>`;
@@ -600,12 +613,13 @@ async function openReceipt(id) {
   $('#rcAddItem').onclick = () => { $('#rcItems').insertAdjacentHTML('beforeend', itemRow({ name: '', amount: '', subcategory: subs[subs.length - 1] || 'Other' }, subs)); };
   $('#rcItems').onclick = (e) => { if (e.target.matches('[data-rm]')) { e.target.closest('tr').remove(); sumUp(); } };
   $('#rcClose').onclick = () => $('#receiptDialog').close();
+  if ($('#rcCash')) $('#rcCash').onclick = () => act(async () => { await post(`/api/receipts/${id}/cash`, {}); $('#receiptDialog').close(); await reload(); }, 'Added a cash expense for this receipt');
   $('#rcDelete').onclick = () => confirm('Delete this receipt and its photo?') && act(async () => { await api(`/api/receipts/${id}`, { method: 'DELETE' }); $('#receiptDialog').close(); await reload(); }, 'Deleted');
   $('#rcForm').onsubmit = (e) => {
     e.preventDefault();
     const f = new FormData(e.target);
     const items = $$('#rcItems tr').map((tr) => ({ name: $('[name=iname]', tr).value, code: tr.dataset.code || null, amount: +$('[name=iamount]', tr).value, subcategory: $('[name=isub]', tr).value, biz: $('[name=ibiz]', tr).value || null })).filter((i) => i.name);
-    act(async () => { await patch(`/api/receipts/${id}`, { store: f.get('store'), date: f.get('date'), total: f.get('total'), tx_id: f.get('tx_id') ? +f.get('tx_id') : null, items }); $('#receiptDialog').close(); await reload(); }, 'Receipt saved');
+    act(async () => { await patch(`/api/receipts/${id}`, { store: f.get('store'), date: f.get('date'), total: f.get('total'), tx_id: f.get('tx_id') ? +f.get('tx_id') : null, items, ...(f.has('biz_entity') ? { biz_entity: f.get('biz_entity') ? +f.get('biz_entity') : null } : {}) }); $('#receiptDialog').close(); await reload(); }, 'Receipt saved');
   };
   $('#receiptDialog').showModal();
 }
@@ -687,7 +701,7 @@ function drawCsvPreview() {
   $('#csvCancel').onclick = () => { state.csv = null; renderImport(); };
   $('#csvGo').onclick = () => act(async () => {
     const r = await post('/api/import/csv/commit', { filename: state.csv.filename, account: $('#csvAccount').value, signature: P.signature, mapping: P.mapping, rows: P.rows });
-    state.csv = null; toast(`Imported ${r.added}${r.skipped ? `, skipped ${r.skipped} already here` : ''}.`, 5000); await reload();
+    state.csv = null; toast(`Imported ${r.added}${r.skipped ? `, skipped ${r.skipped} already here` : ''}.${r.receiptsMatched ? ` Matched ${r.receiptsMatched} waiting receipt${r.receiptsMatched === 1 ? '' : 's'}.` : ''}`, 5000); await reload();
   });
 }
 
@@ -726,7 +740,7 @@ function renderDocuments() {
       ${shown.length ? `<div class="table-wrap"><table><thead><tr><th class="left">Date</th><th class="left">Document</th><th class="left">From</th><th>Amount</th><th class="left">Purchase</th><th></th></tr></thead><tbody>
         ${shown.map((x) => { const t = x.tx_id && txOf(x.tx_id); return `<tr>
           <td class="left nowrap">${x.date ? fmtDate(x.date) : '<span class="muted">no date</span>'}</td>
-          <td class="left wrap">${DOC_ICON[x.kind] || ''} ${x.has_file ? `<a href="/api/documents/${x.id}/file" target="_blank" rel="noopener">${esc(x.title)}</a>` : esc(x.title)} <span class="muted">· ${docKind(x.kind)}</span> ${warrantyTag(x)}${x.note ? `<br><span class="muted">${esc(x.note)}</span>` : ''}</td>
+          <td class="left wrap">${DOC_ICON[x.kind] || ''} ${x.has_file ? `<a href="/api/documents/${x.id}/file" target="_blank" rel="noopener">${esc(x.title)}</a>` : esc(x.title)} <span class="muted">· ${docKind(x.kind)}${x.person ? ` · ${esc(state.users.get(x.person) || '')}` : ''}</span> ${warrantyTag(x)}${x.note ? `<br><span class="muted">${esc(x.note)}</span>` : ''}</td>
           <td class="left">${esc(x.vendor)}</td>
           <td>${x.amount != null ? m2(x.amount) : ''}</td>
           <td class="left">${t ? `<button class="btn small ghost" data-tx="${t.id}">${fmtDate(t.date, { month: 'short', day: 'numeric' })} · ${esc(t.description.slice(0, 24))}</button>` : '<span class="muted">not linked</span>'}</td>
@@ -780,6 +794,7 @@ function openDoc(id, preset = {}, after) {
       <label class="field">Amount<input type="number" step="0.01" name="amount" value="${x.amount ?? ''}" placeholder="Optional"><small class="donation-only">The eligible amount on the official receipt</small></label>
       <label class="field warranty-only">Warranty until<input type="date" name="expires" value="${x.expires || ''}"></label>
       <label class="field wide">Purchase it's for<select name="tx_id">${txOpts(x.amount, x.date, x.tx_id)}</select><small>Matches by amount first, then by date</small></label>
+      ${state.data.users.length > 1 ? `<label class="field">Whose<select name="person">${userOpts(x.person ?? (x.kind === 'donation' || x.kind === 'tax' ? null : null), 'Shared')}</select><small>Who claims it, e.g. the name on a donation receipt</small></label>` : ''}
       <label class="field wide">Note<input type="text" name="note" value="${esc(x.note)}" placeholder="Serial number, order number, what it covers"></label>
     </div>
     <div class="dialog-actions">
@@ -799,7 +814,7 @@ function openDoc(id, preset = {}, after) {
   f.onsubmit = (e) => {
     e.preventDefault();
     const v = Object.fromEntries(new FormData(f));
-    const meta = { kind: v.kind, title: v.title, vendor: v.vendor, date: v.date, amount: v.amount, expires: v.kind === 'warranty' ? v.expires : '', note: v.note, tx_id: v.tx_id || null };
+    const meta = { person: v.person ? +v.person : null, kind: v.kind, title: v.title, vendor: v.vendor, date: v.date, amount: v.amount, expires: v.kind === 'warranty' ? v.expires : '', note: v.note, tx_id: v.tx_id || null };
     const file = preset.file || (v.file && v.file.size ? v.file : null);
     act(async () => {
       if (id) await patch(`/api/documents/${id}`, meta);
@@ -811,6 +826,8 @@ function openDoc(id, preset = {}, after) {
 }
 
 // ---------- business ----------
+const entName = (id) => (state.data.entities || []).find((e) => e.id === id)?.name || '';
+const userOpts = (cur, none = 'Nobody in particular') => `<option value="">${none}</option>${state.data.users.map((u) => `<option value="${u.id}" ${u.id === cur ? 'selected' : ''}>${esc(u.display_name)}</option>`).join('')}`;
 const ITEM_BIZ = [['', '—'], ['expense:8811', 'Business: supplies'], ['expense:8810', 'Business: office'], ['expense:9270', 'Business: other'],
   ['capital:50', 'Capital: computer gear'], ['capital:8', 'Capital: furniture/equipment'], ['capital:12', 'Capital: small tools/software']];
 const bizClassOptions = (type, cur) => (type === 'capital' ? CCA_CLASSES.map(([c, l]) => [c, `Class ${c}: ${l}`]) : T2125_LINES.map(([l, label]) => [l, `${l}: ${label}`]))
@@ -820,66 +837,99 @@ function renderBusiness() {
   const d = state.data, el = $('#tab-business');
   const years = [...new Set(d.transactions.map((t) => +t.date.slice(0, 4)))].sort((a, b) => b - a);
   const thisYear = new Date().getFullYear();
-  const B = state.biz || (state.biz = { year: years.includes(state.model.year) ? state.model.year : thisYear, from: '', to: '', project: '', photos: true });
+  const B = state.biz || (state.biz = { year: years.includes(state.model.year) ? state.model.year : thisYear, from: '', to: '', project: '', photos: true, entity: null, person: null });
   const from = B.from || `${B.year}-01-01`, to = B.to || `${B.year}-12-31`;
-  const rows = businessReport({ transactions: d.transactions, receipts: d.receipts, from, to, project: B.project });
-  const S = taxSummary({ transactions: d.transactions, receipts: d.receipts, categories: d.categories, year: B.year });
+  const ents = d.entities || [];
+  const scope = { entity: B.entity, person: B.person, entities: ents, shares: d.shares || [], categories: d.categories };
+  const rows = businessReport({ transactions: d.transactions, receipts: d.receipts, from, to, project: B.project, ...scope });
+  const S = taxSummary({ transactions: d.transactions, receipts: d.receipts, categories: d.categories, year: B.year, documents: d.documents || [], ...scope });
+  const unassigned = ents.length > 1 ? businessReport({ transactions: d.transactions, receipts: d.receipts, from, to, entities: ents }).filter((r) => r.entity == null).length : 0;
+  const scopeName = B.entity ? entName(B.entity) : B.person ? state.users.get(B.person) : '';
+  const filer = d.users.find((u) => u.id === (B.person ?? (B.entity ? ents.find((e) => e.id === B.entity)?.owner : null) ?? state.me.id));
+  const F = formsFor({ province: filer?.province, hasBusiness: S.income > 0 || S.rows.length > 0, hasCapital: S.cca.length > 0, hasHome: S.home > 0, hasDonations: S.donations > 0 || S.donationReceipts.length > 0, gstPaid: S.tax > 0 });
   const projects = [...new Set(d.transactions.map((t) => t.biz_project).filter(Boolean))].sort();
   const tot = (k) => rows.reduce((a, r) => a + (r[k] || 0), 0);
-  const typeLabel = (r) => (r.type === 'capital' ? `Capital · ${esc(classLabel(r.cls))}` : `${r.line} · ${esc(lineLabel(r.line))}`);
+  // part-business shares (rent, phone…) fold into one line per category unless asked for each payment
+  const shown = B.eachShare ? rows : [...rows.filter((r) => !r.share), ...Object.values(rows.filter((r) => r.share).reduce((g, r) => {
+    const k = r.what; const x = g[k] || (g[k] = { ...r, date: r.date, vendor: '', amount: 0, deductible: 0, n: 0, receiptId: null });
+    x.amount += r.amount; x.deductible = Math.round((x.deductible + r.deductible) * 100) / 100; x.n++; x.vendor = `${x.n} payment${x.n === 1 ? '' : 's'}`; return g; }, {}))].sort((a, b) => (a.share ? 1 : 0) - (b.share ? 1 : 0) || a.date.localeCompare(b.date));
+  const typeLabel = (r) => (r.type === 'capital' ? `Capital · ${esc(classLabel(r.cls))}` : r.type === 'home' ? '9945 · Business-use-of-home' : `${r.line} · ${esc(lineLabel(r.line))}`);
   el.innerHTML = `
     <div class="card no-print-controls">
       <div class="section-title"><div><h2>Business purchases</h2><p>Everything you've marked as a business expense or capital purchase: on a transaction (Edit → For your business?) or on a single receipt item.</p></div></div>
       <div class="form-grid biz-filters">
+        ${ents.length ? `<label class="field">Business<select id="bzEntity"><option value="">All businesses</option>${ents.map((e) => `<option value="${e.id}" ${B.entity === e.id ? 'selected' : ''}>${esc(e.name)}</option>`).join('')}</select></label>` : ''}
+        ${d.users.length > 1 ? `<label class="field">Person<select id="bzPerson">${userOpts(B.person, 'Everyone')}</select></label>` : ''}
         <label class="field">Tax year<select id="bzYear">${[...new Set([thisYear, ...years])].map((y) => `<option ${y === B.year ? 'selected' : ''}>${y}</option>`).join('')}</select></label>
         <label class="field">From<input type="date" id="bzFrom" value="${from}"></label>
         <label class="field">To<input type="date" id="bzTo" value="${to}"></label>
         <label class="field">Client or project<select id="bzProject"><option value="">All</option>${projects.map((p) => `<option ${p === B.project ? 'selected' : ''}>${esc(p)}</option>`).join('')}</select></label>
+        <label class="check"><input type="checkbox" id="bzEach" ${B.eachShare ? 'checked' : ''}> List each home office / part-business payment</label>
         <label class="check"><input type="checkbox" id="bzPhotos" ${B.photos ? 'checked' : ''}> Attach receipt photos when printing</label>
         <p><button type="button" class="btn" id="bzCsv">Download CSV</button> <button type="button" class="btn primary" id="bzPrint">Print / save as PDF</button></p>
       </div>
     </div>
     <div class="card print-report">
-      <h2 class="print-only">Expense report${B.project ? ` · ${esc(B.project)}` : ''}</h2>
+      <h2 class="print-only">Expense report${scopeName ? ` · ${esc(scopeName)}` : ''}${B.project ? ` · ${esc(B.project)}` : ''}</h2>
+      ${unassigned ? `<p class="notice">${unassigned} business purchase${unassigned === 1 ? " isn't" : "s aren't"} assigned to a business yet, so ${unassigned === 1 ? "it's" : "they're"} only counted under "All businesses". Open ${unassigned === 1 ? 'it' : 'them'} and tap the business.</p>` : ''}
       <p class="meta">${fmtDate(from)} to ${fmtDate(to)} · ${rows.length} item${rows.length === 1 ? '' : 's'}</p>
       ${rows.length ? `<div class="table-wrap"><table class="biz-table"><thead><tr><th class="left">Date</th><th class="left">Vendor</th><th class="left">What</th><th class="left">Type</th><th class="left">Client / project</th><th>Amount</th><th>Business %</th><th>Deductible</th><th>GST/HST</th><th class="left">Receipt</th></tr></thead><tbody>
-        ${rows.map((r) => `<tr><td class="left nowrap">${fmtDate(r.date)}</td><td class="left">${esc(r.vendor)}</td><td class="left">${esc(r.what)}</td><td class="left">${typeLabel(r)}</td><td class="left">${esc(r.project)}</td><td>${m2(r.amount)}</td><td>${r.pct}%</td><td>${m2(r.deductible)}</td><td>${r.tax != null ? m2(r.tax) : ''}</td><td class="left">${r.receiptId ? `<button class="btn small ghost" data-rc="${r.receiptId}">🧾 #${r.receiptId}</button>` : '<span class="muted">none</span>'}</td></tr>`).join('')}
+        ${shown.map((r) => `<tr><td class="left nowrap">${r.n ? `${fmtDate(from, { month: 'short', year: 'numeric' })} to ${fmtDate(to, { month: 'short', year: 'numeric' })}` : fmtDate(r.date)}</td><td class="left">${esc(r.vendor)}</td><td class="left">${esc(r.what)}</td><td class="left">${typeLabel(r)}</td><td class="left">${esc(r.project)}</td><td>${m2(r.amount)}</td><td>${r.pct}%</td><td>${m2(r.deductible)}</td><td>${r.tax != null ? m2(r.tax) : ''}</td><td class="left">${r.receiptId ? `<button class="btn small ghost" data-rc="${r.receiptId}">🧾 #${r.receiptId}</button>` : '<span class="muted">none</span>'}</td></tr>`).join('')}
         <tr class="total"><td class="left" colspan="5">Total</td><td>${m2(tot('amount'))}</td><td></td><td>${m2(tot('deductible'))}</td><td>${tot('tax') ? m2(tot('tax')) : ''}</td><td></td></tr>
         </tbody></table></div>` : '<p class="muted">Nothing marked in this period yet. Open a transaction and choose "For your business?", or mark an item on a receipt.</p>'}
       ${rows.some((r) => r.txId && docsFor(r.txId).length) ? `<p class="meta">Documents on file: ${rows.filter((r) => r.txId).flatMap((r) => docsFor(r.txId).map((d) => `<a href="/api/documents/${d.id}/file" target="_blank" rel="noopener">${esc(d.title)}</a> (${esc(r.vendor)})`)).join(' · ')}</p>` : ''}
       ${B.photos ? `<div class="print-only receipt-photos">${[...new Set(rows.map((r) => r.receiptId).filter(Boolean))].map((id) => `<figure><img src="/api/receipts/${id}/image" alt=""><figcaption>Receipt #${id}</figcaption></figure>`).join('')}${rows.flatMap((r) => (r.txId ? docsFor(r.txId) : [])).filter((d) => d.mime && d.mime.startsWith('image/')).map((d) => `<figure><img src="/api/documents/${d.id}/file" alt=""><figcaption>${esc(d.title)}</figcaption></figure>`).join('')}</div>` : ''}
     </div>
     <div class="card no-print-controls">
-      <div class="section-title"><div><h2>Tax year ${S.year}: numbers to fill in</h2><p>For the T2125 (self-employed income) and your return. This organises your numbers; it isn't tax advice, so check the line numbers against the current form or with your accountant.</p></div></div>
+      <div class="section-title"><div><h2>Tax year ${S.year}: numbers to fill in${scopeName ? ` · ${esc(scopeName)}` : ''}</h2><p>For the T2125 (self-employed income) and your return. This organises your numbers; it isn't tax advice, so check the line numbers against the current form or with your accountant.</p></div></div>
       <div class="grid-2">
         <div>
           <h3>Business income</h3>
           ${S.incomeCategories.length ? `<table><tbody><tr><td class="left">Gross business income (${esc(S.incomeCategories.join(', '))})</td><td><b>${m2(S.income)}</b></td></tr></tbody></table>`
-            : '<p class="meta">Tick "Business income" on your contractor income categories in Settings to total it here.</p>'}
+            : '<p class="meta">In Settings, add your business and pick which income categories are its business income.</p>'}
           <h3 style="margin-top:14px">Business expenses (T2125 Part 5)</h3>
           ${S.expenseLines.length ? `<table><tbody>${S.expenseLines.map((l) => `<tr><td class="left">Line ${l.line} · ${esc(l.label)}</td><td>${m2(l.amount)}</td></tr>`).join('')}
-            <tr class="total"><td class="left">Total expenses (before CCA)</td><td>${m2(S.expenses)}</td></tr>
-            ${S.incomeCategories.length ? `<tr><td class="left">Net income before CCA</td><td><b>${m2(S.netBeforeCCA)}</b></td></tr>` : ''}</tbody></table>` : '<p class="meta">No business expenses marked for this year.</p>'}
+            <tr class="total"><td class="left">Total expenses (before CCA)</td><td>${m2(S.expenses)}</td></tr></tbody></table>` : '<p class="meta">No business expenses marked for this year.</p>'}
+          ${S.home ? `<h3 style="margin-top:14px">Business-use-of-home (T2125 Part 7)</h3><table><tbody>${S.homeLines.map((h) => `<tr><td class="left">${esc(h.what)}</td><td>${m2(h.amount)}</td></tr>`).join('')}
+            <tr class="total"><td class="left">Line 9945 · claim this year</td><td>${m2(S.homeAllowed)}</td></tr>
+            ${S.homeCarry ? `<tr><td class="left">Carried forward to next year</td><td>${m2(S.homeCarry)}</td></tr>` : ''}</tbody></table>
+            ${S.homeCarry ? '<p class="meta">Home office costs can\'t create or increase a business loss, so the rest carries forward.</p>' : ''}` : ''}
+          ${S.incomeCategories.length || S.rows.length ? `<h3 style="margin-top:14px">Bottom line</h3><table><tbody>
+            <tr><td class="left">Gross business income</td><td>${m2(S.income)}</td></tr>
+            <tr><td class="left">Expenses</td><td>−${m2(S.expenses)}</td></tr>
+            ${S.ccaTotal ? `<tr><td class="left">Capital cost allowance (line 9936)</td><td>−${m2(S.ccaTotal)}</td></tr>` : ''}
+            ${S.homeAllowed ? `<tr><td class="left">Business-use-of-home (line 9945)</td><td>−${m2(S.homeAllowed)}</td></tr>` : ''}
+            <tr class="total"><td class="left">Net business income (line 9946)</td><td><b>${m2(S.netIncome)}</b></td></tr></tbody></table>` : ''}
         </div>
         <div>
-          <h3>Capital purchases (CCA additions)</h3>
-          ${S.capital.length ? `<table><tbody>${S.capital.map((c) => `<tr><td class="left">Class ${esc(c.cls || '?')} · ${esc(c.label)}</td><td>${m2(c.amount)}</td></tr>`).join('')}</tbody></table>
-            <p class="meta">These are this year's additions (business share). Your tax software or accountant works out the capital cost allowance (line 9936) from them and from earlier years.</p>` : '<p class="meta">No capital purchases marked for this year.</p>'}
+          <h3>Forms to fill in${filer ? ` · ${esc(filer.display_name)}${filer.province ? `, ${PROVINCES[filer.province]}` : ''}` : ''}</h3>
+          <ul class="doc-list">${F.forms.map(([n, what]) => `<li><b>${esc(n)}</b>: ${esc(what)}</li>`).join('')}</ul>
+          ${F.notes.map((n) => `<p class="meta">${esc(n)}</p>`).join('')}
+          <h3 style="margin-top:14px">Capital cost allowance (T2125 Area A)</h3>
+          ${S.cca.length ? `<p class="meta">Equipment is written off over several years, not all at once. This is the most you can claim for ${S.year}; what's left carries to next year.</p>
+            <div class="table-wrap"><table class="cca"><thead><tr><th class="left">Class</th><th>Start of year</th><th>Added</th><th>Rate</th><th>CCA</th><th>End of year</th></tr></thead><tbody>
+            ${S.cca.map((c) => `<tr><td class="left" title="${esc(classLabel(c.cls))}">${esc(c.cls)}</td><td>${m2(c.opening)}</td><td>${m2(c.additions)}</td><td>${c.rate != null ? Math.round(c.rate * 100) + '%' : '?'}${c.additions && c.factor !== 1 ? ` <span class="muted">(${c.factor === 0.5 ? 'half-year rule' : '1.5× first year'})</span>` : ''}</td><td>${m2(c.cca)}</td><td>${m2(c.closing)}</td></tr>`).join('')}
+            <tr class="total"><td class="left" colspan="4">Line 9936 · total CCA</td><td>${m2(S.ccaTotal)}</td><td></td></tr></tbody></table></div>
+            ${S.cca.some((c) => c.rate == null) ? '<p class="meta">Some purchases have no CCA class set; open them and pick one.</p>' : ''}
+            <p class="meta">Purchases on or after Apr 16, 2024 in classes 44, 46 and 50 may qualify for immediate expensing if that measure became law; ask your accountant before claiming more than shown.</p>` : '<p class="meta">No equipment bought for this business yet.</p>'}
           <h3 style="margin-top:14px">GST/HST paid on business purchases</h3>
           <p>${S.tax ? `<b>${m2(S.tax)}</b> (input tax credits, if you're registered for GST/HST)` : '<span class="meta">None entered.</span>'}</p>
           <h3 style="margin-top:14px">Charitable donations</h3>
           <p>${S.donations ? `<b>${m2(S.donations)}</b> given in ${S.year} (your "Giving" categories).` : '<span class="meta">No giving recorded for this year.</span>'}</p>
-          ${(() => { const dr = (d.documents || []).filter((x) => x.kind === 'donation' && (x.date || '').startsWith(String(S.year))); const sum = dr.reduce((a, x) => a + (x.amount || 0), 0);
-            return dr.length ? `<p>Official receipts on file: <b>${m2(sum)}</b> from ${dr.length} receipt${dr.length === 1 ? '' : 's'}. That's the number to claim (line 34900, via Schedule 9).</p><ul class="doc-list">${dr.map((x) => `<li><a href="/api/documents/${x.id}/file" target="_blank" rel="noopener">${esc(x.vendor || x.title)}</a> ${x.amount != null ? m2(x.amount) : ''}</li>`).join('')}</ul>`
+          ${(() => { const dr = S.donationReceipts, sum = S.donationReceipted;
+            return dr.length ? `<p>Official receipts on file: <b>${m2(sum)}</b> from ${dr.length} receipt${dr.length === 1 ? '' : 's'}. That's the number to claim (line 34900, via Schedule 9).</p><ul class="doc-list">${dr.map((x) => `<li><a href="/api/documents/${x.id}/file" target="_blank" rel="noopener">${esc(x.vendor || x.title)}</a> ${x.amount != null ? m2(x.amount) : ''}${x.person ? ` <span class="muted">· ${esc(state.users.get(x.person) || '')}</span>` : ''}</li>`).join('')}</ul>`
               : `<p class="meta">No official donation receipts uploaded for ${S.year} yet. Add them on the <a href="#documents">Documents</a> page; only receipted gifts can be claimed.</p>`; })()}
         </div>
       </div>
     </div>`;
   const set = (k, v) => { B[k] = v; renderBusiness(); };
+  if ($('#bzEntity')) $('#bzEntity').onchange = (e) => { B.person = null; set('entity', e.target.value ? +e.target.value : null); };
+  if ($('#bzPerson')) $('#bzPerson').onchange = (e) => { B.entity = null; set('person', e.target.value ? +e.target.value : null); };
   $('#bzYear').onchange = (e) => { B.from = ''; B.to = ''; set('year', +e.target.value); };
   $('#bzFrom').onchange = (e) => set('from', e.target.value);
   $('#bzTo').onchange = (e) => set('to', e.target.value);
   $('#bzProject').onchange = (e) => set('project', e.target.value);
+  $('#bzEach').onchange = (e) => set('eachShare', e.target.checked);
   $('#bzPhotos').onchange = (e) => set('photos', e.target.checked);
   $$('[data-rc]', el).forEach((b) => (b.onclick = () => openReceipt(+b.dataset.rc)));
   $('#bzPrint').onclick = () => window.print();
@@ -907,8 +957,8 @@ function groceryDefault() {
 function renderSettings() {
   const d = state.data, S = d.settings;
   const roleOpts = (c) => (c.kind === 'expense' ? [['spending', 'Spending'], ['giving', 'Giving (counts as tithe given)']] : [['earned', 'Earned (tithe applies)'], ['reimbursement', 'Paid back to you (not income)'], ['other', 'Other money in (no tithe)']]).map(([v, l]) => `<option value="${v}" ${c.role === v ? 'selected' : ''}>${l}</option>`).join('');
-  const catTable = (kind) => `<div class="table-wrap"><table class="cats"><thead><tr><th class="left">Name</th><th class="left">Counts as</th>${kind === 'expense' ? '<th>Monthly budget</th>' : '<th title="Self-employed / contractor income, for the tax summary">Business income</th>'}<th>Hidden</th></tr></thead><tbody>
-    ${d.categories.filter((c) => c.kind === kind).map((c) => `<tr data-catid="${c.id}"><td class="left"><input value="${esc(c.name)}" data-f="name" aria-label="Name"></td><td class="left"><select data-f="role" aria-label="Counts as">${roleOpts(c)}</select></td>${kind === 'expense' ? `<td><input type="number" step="5" min="0" value="${c.budget ?? ''}" data-f="budget" placeholder="none" aria-label="Budget" class="amt"></td>` : `<td><input type="checkbox" data-f="business" ${c.business ? 'checked' : ''} aria-label="Business income"></td>`}<td><input type="checkbox" data-f="archived" ${c.archived ? 'checked' : ''} aria-label="Hidden"></td></tr>`).join('')}
+  const catTable = (kind) => `<div class="table-wrap"><table class="cats"><thead><tr><th class="left">Name</th><th class="left">Counts as</th>${kind === 'expense' ? '<th>Monthly budget</th>' : '<th title="Self-employed / contractor income, for the tax summary">Business income for</th>'}<th>Hidden</th></tr></thead><tbody>
+    ${d.categories.filter((c) => c.kind === kind).map((c) => `<tr data-catid="${c.id}"><td class="left"><input value="${esc(c.name)}" data-f="name" aria-label="Name"></td><td class="left"><select data-f="role" aria-label="Counts as">${roleOpts(c)}</select></td>${kind === 'expense' ? `<td><input type="number" step="5" min="0" value="${c.budget ?? ''}" data-f="budget" placeholder="none" aria-label="Budget" class="amt"></td>` : `<td><select data-f="entity" aria-label="Business income for"><option value="">Not business income</option>${(d.entities || []).map((e) => `<option value="${e.id}" ${c.entity === e.id ? 'selected' : ''}>${esc(e.name)}</option>`).join('')}</select></td>`}<td><input type="checkbox" data-f="archived" ${c.archived ? 'checked' : ''} aria-label="Hidden"></td></tr>`).join('')}
     </tbody></table></div>
     <p style="margin-top:8px"><input id="new-${kind}" placeholder="New ${kind} category" aria-label="New category"> <button class="btn small" data-newcat="${kind}">Add</button></p>`;
   $('#tab-settings').innerHTML = `
@@ -946,15 +996,44 @@ function renderSettings() {
         <td class="nowrap">${b.builtin === 'other' ? '' : `<button class="btn small ghost" data-bmove="-1" aria-label="Move up" ${i === 0 ? 'disabled' : ''}>↑</button><button class="btn small ghost" data-bmove="1" aria-label="Move down">↓</button><button class="btn small ghost" data-bdel aria-label="Remove">×</button>`}</td></tr>`).join('')}
       </tbody></table></div>
       <p style="margin-top:8px"><input id="newBucket" placeholder="New bucket, e.g. Costco bulk" aria-label="New bucket"> <button class="btn small" id="addBucket">Add</button></p></div>
+    <div class="card"><h2>Businesses</h2><p>The businesses (or other things) you keep expenses for, and who files taxes for each. Pick one with a tap when you mark a purchase as business; the Business page can then show each one, or each person, on its own.</p>
+      ${(d.entities || []).length ? `<div class="table-wrap"><table class="cats"><thead><tr><th class="left">Name</th><th class="left">Whose</th><th></th></tr></thead><tbody>
+        ${d.entities.map((e) => `<tr data-entid="${e.id}"><td class="left"><input value="${esc(e.name)}" data-ef="name" aria-label="Name" class="wide"></td><td class="left"><select data-ef="owner" aria-label="Whose">${userOpts(e.owner, 'Nobody')}</select></td><td><button class="btn small ghost" data-entdel aria-label="Delete">×</button></td></tr>`).join('')}
+      </tbody></table></div>` : '<p class="meta">None yet. Add one, e.g. "My contracting".</p>'}
+      <p style="margin-top:8px"><input id="newEnt" placeholder="New business" aria-label="New business"> <select id="newEntOwner" aria-label="Whose">${userOpts(state.me.id, 'Nobody')}</select> <button class="btn small" id="addEnt">Add</button></p>
+      <p class="meta">Then pick, under Income categories below, which income is business income for each.</p>
+      <h3 style="margin-top:14px">Your province</h3>
+      <p class="meta">Picks the provincial tax form and sales tax notes. Only the province is stored, not your address.</p>
+      <p><select id="myProvince" aria-label="Province"><option value="">Not set</option>${Object.entries(PROVINCES).map(([k, n]) => `<option value="${k}" ${d.users.find((u) => u.id === state.me.id)?.province === k ? 'selected' : ''}>${n}</option>`).join('')}</select>
+        ${d.users.filter((u) => u.id !== state.me.id).map((u) => `<span class="meta"> · ${esc(u.display_name)}: ${u.province ? PROVINCES[u.province] : 'not set'} (they set their own)</span>`).join('')}</p>
+      <h3 style="margin-top:14px">Working from home and part-business costs</h3>
+      <p class="meta">Count part of a whole category: e.g. 10% of Rent and Utilities if your office is 10% of your home (business-use-of-home, line 9945), or 50% of Internet (line 9220). Every purchase in the category is counted at that share.</p>
+      ${(d.shares || []).length ? `<div class="table-wrap"><table class="cats"><thead><tr>${(d.entities || []).length > 1 ? '<th class="left">Business</th>' : ''}<th class="left">Category</th><th>Business share</th><th class="left">Goes on</th><th></th></tr></thead><tbody>
+        ${d.shares.map((s) => `<tr>${(d.entities || []).length > 1 ? `<td class="left">${esc(entName(s.entity) || 'Any')}</td>` : ''}<td class="left">${esc(state.cats.get(s.category_id)?.name || '?')}</td><td>${s.pct}%</td><td class="left">${s.line === '9945' ? 'Business-use-of-home (9945)' : `${s.line} · ${esc(lineLabel(s.line))}`}</td><td><button class="btn small ghost" data-sharedel="${s.id}" aria-label="Remove">×</button></td></tr>`).join('')}
+      </tbody></table></div>` : ''}
+      <p class="share-add">${(d.entities || []).length > 1 ? `<select id="shEnt" aria-label="Business">${d.entities.map((e) => `<option value="${e.id}">${esc(e.name)}</option>`).join('')}</select>` : ''}
+        <select id="shCat" aria-label="Category">${d.categories.filter((c) => c.kind === 'expense' && !c.archived).map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select>
+        <input type="number" id="shPct" min="1" max="100" step="1" placeholder="%" aria-label="Business share percent" style="width:70px">
+        <select id="shLine" aria-label="Goes on"><option value="9945">Business-use-of-home (rent, heat, power, home insurance)</option><option value="9220">9220 · Telephone and utilities (internet, phone)</option>${T2125_LINES.filter(([l]) => l !== '9220').map(([l, n]) => `<option value="${l}">${l} · ${esc(n)}</option>`).join('')}</select>
+        <button class="btn small" id="shAdd">Add</button></p></div>
     <div class="card"><h2>Income categories</h2><p>"Earned" counts toward tithe. "Paid back to you" is left out of income (it covers purchases you made for others).</p>${catTable('income')}</div>
     <div class="card"><h2>Your data</h2><p>App version ${esc(d.version || '')}. Everything is stored on your NAS in one database file. <a href="/api/export.csv">Download all transactions (CSV)</a></p>
       <h3 style="margin-top:12px">Recent changes</h3><div id="auditList" class="meta">Loading…</div></div>`;
   $('#tithePct').onchange = (e) => act(async () => { await post('/api/settings', { tithePct: +e.target.value / 100 }); await reload(); }, 'Saved');
   $$('tr[data-catid] [data-f]').forEach((inp) => (inp.onchange = () => {
     const id = inp.closest('tr').dataset.catid, f = inp.dataset.f;
-    const v = inp.type === 'checkbox' ? inp.checked : f === 'budget' ? (inp.value === '' ? null : +inp.value) : inp.value;
+    const v = inp.type === 'checkbox' ? inp.checked : f === 'entity' ? (inp.value ? +inp.value : null) : f === 'budget' ? (inp.value === '' ? null : +inp.value) : inp.value;
     act(async () => { await patch(`/api/categories/${id}`, { [f]: v }); await reload(); }, 'Saved');
   }));
+  $$('tr[data-entid] [data-ef]').forEach((inp) => (inp.onchange = () => {
+    const id = inp.closest('tr').dataset.entid, f = inp.dataset.ef;
+    act(async () => { await patch(`/api/entities/${id}`, { [f]: f === 'owner' ? (inp.value ? +inp.value : null) : inp.value }); await reload(); }, 'Saved');
+  }));
+  $$('[data-entdel]').forEach((b) => (b.onclick = () => confirm('Delete this business? Purchases marked for it stay marked as business, just not under any business.') && act(async () => { await api(`/api/entities/${b.closest('tr').dataset.entid}`, { method: 'DELETE' }); await reload(); }, 'Deleted')));
+  $('#myProvince').onchange = (e) => act(async () => { await patch('/api/me', { province: e.target.value || null }); await reload(); }, 'Saved');
+  $('#shAdd').onclick = () => act(async () => { await post('/api/shares', { entity: $('#shEnt') ? +$('#shEnt').value : (d.entities || [])[0]?.id ?? null, category_id: +$('#shCat').value, pct: +$('#shPct').value, line: $('#shLine').value }); await reload(); }, 'Saved');
+  $$('[data-sharedel]').forEach((b) => (b.onclick = () => act(async () => { await api(`/api/shares/${b.dataset.sharedel}`, { method: 'DELETE' }); await reload(); }, 'Removed')));
+  $('#addEnt').onclick = () => { const name = $('#newEnt').value.trim(); if (name) act(async () => { await post('/api/entities', { name, owner: $('#newEntOwner').value ? +$('#newEntOwner').value : null }); await reload(); }, 'Added'); };
   $$('[data-newcat]').forEach((b) => (b.onclick = () => { const kind = b.dataset.newcat, name = $(`#new-${kind}`).value.trim(); if (name) act(async () => { await post('/api/categories', { kind, name }); await reload(); }, 'Added'); }));
   $$('tr[data-bkid] [data-bf]').forEach((inp) => (inp.onchange = () => {
     const id = inp.closest('tr').dataset.bkid, f = inp.dataset.bf;

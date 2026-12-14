@@ -27,11 +27,11 @@ struct HomeView: View {
                 Section {
                     Button { showScanner = true } label: { Label("Scan a receipt", systemImage: "doc.viewfinder").font(.headline) }
                         .disabled(!VNDocumentCameraViewController.isSupported)
-                    PhotosPicker(selection: $picked, matching: .images) { Label("Choose a photo", systemImage: "photo") }
+                    PhotosPicker(selection: $picked, matching: .images) { Label("Choose a photo or screenshot", systemImage: "photo") }
                     if reading { HStack { ProgressView(); Text("Reading the receipt…") } }
                     if let error { Text(error).foregroundStyle(.red) }
                 } footer: {
-                    Text("The receipt is read on this phone, then sent to your budget and matched to the expense it belongs to.")
+                    Text("Works with a screenshot of an emailed receipt too. It is read on this phone, sent to your budget, and matched to its expense, now or once the bank transaction is imported.")
                 }
                 Section("Recent receipts") {
                     if receipts.isEmpty { Text("None yet.").foregroundStyle(.secondary) }

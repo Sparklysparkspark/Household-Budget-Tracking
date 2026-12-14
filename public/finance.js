@@ -296,6 +296,46 @@ export const CCA_CLASSES = [
   ['50', 'Computers and related equipment (55%)'], ['8', 'Furniture, tools and equipment $500 or more (20%)'],
   ['12', 'Small tools under $500, software (100%)'], ['10', 'Vehicles (30%)'], ['46', 'Network equipment (30%)'],
 ];
+export const CCA_RATES = { 50: 0.55, 8: 0.2, 12: 1, 10: 0.3, 46: 0.3 };
+// First-year share of the normal rate: the half-year rule (0.5), suspended and boosted by the
+// Accelerated Investment Incentive for 2019-2023 (1.5), suspended only for 2024-2027 (1).
+export const firstYearFactor = (y) => (y <= 2018 ? 0.5 : y <= 2023 ? 1.5 : y <= 2027 ? 1 : 0.5);
+/** Capital cost allowance, class by class, year by year (the most you can claim; you may claim less). */
+export function ccaSchedule(additions, year) {
+  // additions: [{ cls, year, amount }]
+  const out = [];
+  for (const cls of [...new Set(additions.map((a) => a.cls || '?'))]) {
+    const rate = CCA_RATES[cls];
+    let ucc = 0;
+    const first = Math.min(...additions.filter((a) => (a.cls || '?') === cls).map((a) => a.year));
+    for (let y = first; y <= year; y++) {
+      const add = additions.filter((a) => (a.cls || '?') === cls && a.year === y).reduce((s, a) => s + a.amount, 0);
+      const opening = ucc;
+      const cca = rate == null ? 0 : Math.min(opening + add, Math.round(rate * (opening + add * firstYearFactor(y)) * 100) / 100);
+      ucc = Math.round((opening + add - cca) * 100) / 100;
+      if (y === year) out.push({ cls, rate, opening: Math.round(opening * 100) / 100, additions: Math.round(add * 100) / 100, factor: firstYearFactor(y), cca, closing: ucc });
+    }
+  }
+  return out.filter((r) => r.opening || r.additions).sort((a, b) => String(a.cls).localeCompare(String(b.cls), undefined, { numeric: true }));
+}
+export const PROVINCES = { BC: 'British Columbia', AB: 'Alberta' };
+/** What to fill in, for one person's return. */
+export function formsFor({ province, hasBusiness, hasCapital, hasHome, hasDonations, gstPaid }) {
+  const f = [['T1', 'Income Tax and Benefit Return']];
+  if (hasBusiness) {
+    f.push(['T2125', 'Statement of Business or Professional Activities: income (Part 3), expenses (Part 4/5)' + (hasCapital ? ', CCA in Area A (line 9936)' : '') + (hasHome ? ', business-use-of-home in Part 7 (line 9945)' : '')]);
+    f.push(['Schedule 8', 'CPP contributions on self-employment income (you pay both halves)']);
+  }
+  if (hasDonations) f.push(['Schedule 9', 'Donations and gifts (federal line 34900)']);
+  if (province === 'BC') f.push(['BC428', 'British Columbia tax' + (hasDonations ? ', including the provincial donation credit' : '')]);
+  if (province === 'AB') f.push(['AB428', 'Alberta tax' + (hasDonations ? ', including the provincial donation credit (Alberta\'s is generous above $200)' : '')]);
+  if (hasBusiness) f.push(['GST/HST', gstPaid ? 'If you\'re registered: GST34 return, claim GST paid as input tax credits' : 'Register for GST once business income passes $30,000 in four quarters in a row; then file GST34']);
+  const notes = [];
+  if (province === 'BC' && hasBusiness) notes.push('BC PST (7%) you pay is part of the cost of what you bought; it isn\'t claimed back like GST.');
+  if (province === 'AB' && hasBusiness) notes.push('Alberta has no provincial sales tax: only the 5% GST, which is claimable if you\'re registered.');
+  if (!province) notes.push('Set your province in Settings to see the provincial form.');
+  return { forms: f, notes };
+}
 export const lineLabel = (l) => (T2125_LINES.find((x) => x[0] === l) || [l, 'Other expenses'])[1];
 export const classLabel = (c) => (CCA_CLASSES.find((x) => x[0] === c) || [c, c ? `Class ${c}` : 'Class not set'])[1];
 
@@ -304,7 +344,9 @@ export const classLabel = (c) => (CCA_CLASSES.find((x) => x[0] === c) || [c, c ?
  * marked as business, plus single items marked on receipts (when the whole
  * transaction isn't marked). Optional `project` filter (client / project).
  */
-export function businessReport({ transactions, receipts = [], from, to, project = '' }) {
+export function businessReport({ transactions, receipts = [], from, to, project = '', entity = null, person = null, entities = [], shares = [], categories = [] }) {
+  const owner = new Map(entities.map((e) => [e.id, e.owner]));
+  const keep = (ent) => (entity == null || ent === entity) && (person == null || (ent != null && owner.get(ent) === person));
   const inRange = (d) => d && d >= from && d <= to;
   const proj = project.trim().toLowerCase();
   const rows = [];
@@ -313,22 +355,36 @@ export function businessReport({ transactions, receipts = [], from, to, project 
   for (const t of transactions) {
     if (!t.biz || t.kind !== 'expense' || !inRange(t.date)) continue;
     if (proj && (t.biz_project || '').toLowerCase() !== proj) continue;
+    if (!keep(t.biz_entity ?? null)) continue;
     const pct = t.biz_pct ?? 100;
     const line = t.biz === 'expense' ? t.biz_class || '9270' : null;
     const share = (pct / 100) * (line === '8523' ? 0.5 : 1);
-    rows.push({ date: t.date, vendor: t.description, what: t.note || '', type: t.biz, line, cls: t.biz === 'capital' ? t.biz_class || '' : null,
+    rows.push({ entity: t.biz_entity ?? null, date: t.date, vendor: t.description, what: t.note || '', type: t.biz, line, cls: t.biz === 'capital' ? t.biz_class || '' : null,
       project: t.biz_project || '', amount: t.amount, pct, deductible: Math.round(t.amount * share * 100) / 100, tax: t.biz_tax ?? null, txId: t.id, receiptId: rcByTx.get(t.id)?.id ?? null });
+  }
+  // a share of whole categories (rent, internet…), for every purchase in them not already marked
+  if (!proj) for (const sh of shares) {
+    if (!keep(sh.entity ?? (entities.length === 1 ? entities[0].id : null))) continue;
+    const cname = categories.find((c) => c.id === sh.category_id)?.name || 'Category';
+    for (const t of transactions) {
+      if (t.kind !== 'expense' || t.category_id !== sh.category_id || t.biz || !inRange(t.date)) continue;
+      const home = sh.line === '9945';
+      rows.push({ entity: sh.entity ?? null, date: t.date, vendor: t.description, what: `${sh.pct}% of ${cname}${home ? ' (home office)' : ''}`, type: home ? 'home' : 'expense', line: sh.line, cls: null,
+        project: '', amount: t.amount, pct: sh.pct, deductible: Math.round(t.amount * sh.pct) / 100, tax: null, txId: t.id, receiptId: rcByTx.get(t.id)?.id ?? null, share: true });
+    }
   }
   if (!proj) for (const r of receipts) {
     const t = r.tx_id ? txById.get(r.tx_id) : null;
     if (t && t.biz) continue; // whole purchase already counted
     const date = r.date || t?.date;
     if (!inRange(date)) continue;
+    const ent = r.biz_entity ?? t?.biz_entity ?? (entities.length === 1 ? entities[0].id : null);
+    if (!keep(ent)) continue;
     for (const i of r.items || []) {
       if (!i.biz) continue;
       const [type, code] = i.biz.split(':');
       const line = type === 'expense' ? code || '9270' : null;
-      rows.push({ date, vendor: r.store || t?.description || 'Receipt', what: i.name, type, line, cls: type === 'capital' ? code || '' : null,
+      rows.push({ entity: ent, date, vendor: r.store || t?.description || 'Receipt', what: i.name, type, line, cls: type === 'capital' ? code || '' : null,
         project: '', amount: i.amount, pct: 100, deductible: Math.round(i.amount * (line === '8523' ? 0.5 : 1) * 100) / 100, tax: null, txId: t?.id ?? null, receiptId: r.id });
     }
   }
@@ -336,18 +392,29 @@ export function businessReport({ transactions, receipts = [], from, to, project 
 }
 
 /** The numbers to fill in for a tax year. */
-export function taxSummary({ transactions, receipts = [], categories, year }) {
+export function taxSummary({ transactions, receipts = [], categories, year, entity = null, person = null, entities = [], documents = [], shares = [] }) {
   const from = `${year}-01-01`, to = `${year}-12-31`;
-  const rows = businessReport({ transactions, receipts, from, to });
+  const rows = businessReport({ transactions, receipts, from, to, entity, person, entities, shares, categories });
+  const everCapital = businessReport({ transactions, receipts, from: '1900-01-01', to, entity, person, entities }).filter((r) => r.type === 'capital');
+  const owner = new Map(entities.map((e) => [e.id, e.owner]));
+  const isBizIncome = (c) => c && c.kind === 'income' && (c.business || c.entity) && (entity == null || c.entity === entity) && (person == null || (c.entity != null && owner.get(c.entity) === person));
   const cat = new Map(categories.map((c) => [c.id, c]));
   const inYear = (t) => t.date >= from && t.date <= to;
-  const bizIncomeCats = categories.filter((c) => c.kind === 'income' && c.business);
-  const income = transactions.filter((t) => t.kind === 'income' && inYear(t) && cat.get(t.category_id)?.business).reduce((a, t) => a + t.amount, 0);
+  const bizIncomeCats = categories.filter(isBizIncome);
+  const income = transactions.filter((t) => t.kind === 'income' && inYear(t) && isBizIncome(cat.get(t.category_id))).reduce((a, t) => a + t.amount, 0);
+  // official donation receipts on file (claimed by one person; unassigned ones show for everyone)
+  const donationReceipts = documents.filter((d) => d.kind === 'donation' && (d.date || '').startsWith(String(year)) && (person == null || d.person == null || d.person === person));
   const lines = new Map();
   for (const r of rows.filter((r) => r.type === 'expense')) lines.set(r.line, (lines.get(r.line) || 0) + r.deductible);
   const classes = new Map();
   for (const r of rows.filter((r) => r.type === 'capital')) classes.set(r.cls, (classes.get(r.cls) || 0) + r.deductible);
   const expenses = [...lines.values()].reduce((a, v) => a + v, 0);
+  const cca = ccaSchedule(everCapital.map((r) => ({ cls: r.cls, year: +r.date.slice(0, 4), amount: r.deductible })), year);
+  const ccaTotal = cca.reduce((a, c) => a + c.cca, 0);
+  const homeRows = rows.filter((r) => r.type === 'home');
+  const home = homeRows.reduce((a, r) => a + r.deductible, 0);
+  const beforeHome = income - expenses - ccaTotal;
+  const homeAllowed = Math.min(home, Math.max(0, beforeHome)); // can't create or increase a loss
   const donations = transactions.filter((t) => t.kind === 'expense' && inYear(t) && cat.get(t.category_id)?.role === 'giving').reduce((a, t) => a + t.amount, 0);
   const r2 = (n) => Math.round(n * 100) / 100;
   return {
@@ -356,5 +423,9 @@ export function taxSummary({ transactions, receipts = [], categories, year }) {
     expenses: r2(expenses), netBeforeCCA: r2(income - expenses),
     capital: [...classes.entries()].map(([cls, amount]) => ({ cls, label: classLabel(cls), amount: r2(amount) })).sort((a, b) => b.amount - a.amount),
     tax: r2(rows.reduce((a, r) => a + (r.tax || 0), 0)), donations: r2(donations), rows,
+    cca, ccaTotal: r2(ccaTotal), home: r2(home), homeAllowed: r2(homeAllowed), homeCarry: r2(home - homeAllowed),
+    homeLines: [...new Set(homeRows.map((r) => r.what))].map((w) => ({ what: w, amount: r2(homeRows.filter((r) => r.what === w).reduce((a, r) => a + r.deductible, 0)) })),
+    netIncome: r2(beforeHome - homeAllowed),
+    donationReceipts, donationReceipted: r2(donationReceipts.reduce((a, d) => a + (d.amount || 0), 0)),
   };
 }

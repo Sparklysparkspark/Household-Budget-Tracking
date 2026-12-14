@@ -118,6 +118,7 @@ struct MatchView: View {
     var onDone: () async -> Void
     @State private var cands: [Candidate] = []
     @State private var linked: Int?
+    @State private var paidCash = false
     @State private var error: String?
 
     var body: some View {
@@ -127,7 +128,16 @@ struct MatchView: View {
                     Section { Label("Matched to \(c.description)", systemImage: "checkmark.circle.fill").foregroundStyle(.green) }
                         footer: { Text("Wrong one? Pick another below.") }
                 } else if cands.isEmpty {
-                    Section { Text("No expense matches yet. The bank may not have posted it; you can match it later from Receipts.") }
+                    Section { Text("No expense matches yet. It's kept, and matched automatically once the bank transaction is imported.") }
+                }
+                if linked == nil && !paidCash {
+                    Section {
+                        Button { Task {
+                            do { try await api.markCash(receipt: receipt.id); paidCash = true } catch { self.error = error.localizedDescription }
+                        } } label: { Label("Paid cash: add the expense", systemImage: "banknote") }
+                    } footer: { Text("For cash, or anything that won't show up in a bank import.") }
+                } else if paidCash {
+                    Section { Label("Added as a cash expense", systemImage: "checkmark.circle.fill").foregroundStyle(.green) }
                 }
                 Section("Expenses around that date") {
                     ForEach(cands) { c in

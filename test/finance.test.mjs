@@ -113,3 +113,58 @@ test('business purchases and the tax summary', async () => {
   const acme = businessReport({ transactions, receipts, from: '2026-01-01', to: '2026-12-31', project: 'ACME' });
   assert.deepEqual(acme.map((r) => r.vendor), ['Lunch with client']);
 });
+
+test('tax summary for one business or one person', async () => {
+  const { taxSummary, businessReport } = await import('../public/finance.js');
+  const entities = [{ id: 1, name: 'My contracting', owner: 10 }, { id: 2, name: 'Partner photography', owner: 20 }];
+  const categories = [{ id: 1, name: 'Contract', kind: 'income', entity: 1, business: 1 }, { id: 2, name: 'Photo shoots', kind: 'income', entity: 2, business: 1 }, { id: 3, name: 'Gear', kind: 'expense', role: 'spending' }];
+  const transactions = [
+    { id: 1, date: '2026-01-10', amount: 4000, kind: 'income', category_id: 1 }, { id: 2, date: '2026-01-11', amount: 900, kind: 'income', category_id: 2 },
+    { id: 3, date: '2026-02-01', amount: 300, kind: 'expense', category_id: 3, description: 'Monitor', biz: 'capital', biz_class: '50', biz_entity: 1 },
+    { id: 4, date: '2026-02-02', amount: 1200, kind: 'expense', category_id: 3, description: 'Camera', biz: 'capital', biz_class: '8', biz_entity: 2 },
+    { id: 5, date: '2026-02-03', amount: 60, kind: 'expense', category_id: 3, description: 'Paper', biz: 'expense', biz_class: '8811', biz_entity: 2 },
+  ];
+  const documents = [{ kind: 'donation', date: '2026-12-31', amount: 100, person: 10 }, { kind: 'donation', date: '2026-12-31', amount: 50, person: 20 }, { kind: 'donation', date: '2026-06-01', amount: 25, person: null }];
+  const mine = taxSummary({ transactions, categories, entities, documents, year: 2026, person: 10 });
+  assert.equal(mine.income, 4000);
+  assert.deepEqual(mine.capital.map((c) => [c.cls, c.amount]), [['50', 300]]);
+  assert.equal(mine.expenses, 0);
+  assert.equal(mine.donationReceipted, 125);           // theirs plus the unassigned one
+  const photo = taxSummary({ transactions, categories, entities, documents, year: 2026, entity: 2 });
+  assert.equal(photo.income, 900);
+  assert.equal(photo.expenses, 60);
+  const all = taxSummary({ transactions, categories, entities, documents, year: 2026 });
+  assert.equal(all.income, 4900);
+  assert.equal(businessReport({ transactions, entities, from: '2026-01-01', to: '2026-12-31', person: 20 }).length, 2);
+});
+
+test('capital cost allowance over the years, and home office', async () => {
+  const { ccaSchedule, taxSummary, formsFor } = await import('../public/finance.js');
+  // $1,000 of computer gear (class 50, 55%) bought in 2026: no half-year cut 2024-2027
+  assert.deepEqual(ccaSchedule([{ cls: '50', year: 2026, amount: 1000 }], 2026).map((r) => [r.opening, r.additions, r.cca, r.closing]), [[0, 1000, 550, 450]]);
+  assert.deepEqual(ccaSchedule([{ cls: '50', year: 2026, amount: 1000 }], 2027).map((r) => [r.opening, r.cca, r.closing]), [[450, 247.5, 202.5]]);
+  // from 2028 the half-year rule is back
+  assert.equal(ccaSchedule([{ cls: '8', year: 2028, amount: 1000 }], 2028)[0].cca, 100);
+  // 2022 purchases got the 1.5x boost
+  assert.equal(ccaSchedule([{ cls: '8', year: 2022, amount: 1000 }], 2022)[0].cca, 300);
+
+  const entities = [{ id: 1, name: 'Contracting', owner: 10 }];
+  const categories = [{ id: 1, name: 'Contract', kind: 'income', entity: 1 }, { id: 2, name: 'Rent', kind: 'expense', role: 'spending' }, { id: 3, name: 'Internet', kind: 'expense', role: 'spending' }, { id: 4, name: 'Gear', kind: 'expense' }];
+  const tx = [
+    { id: 1, date: '2026-01-05', amount: 2000, kind: 'income', category_id: 1 },
+    ...Array.from({ length: 12 }, (_, m) => ({ id: 10 + m, date: `2026-${String(m + 1).padStart(2, '0')}-01`, amount: 2000, kind: 'expense', category_id: 2, description: 'Rent' })),
+    { id: 30, date: '2026-03-01', amount: 100, kind: 'expense', category_id: 3, description: 'Shaw' },
+    { id: 31, date: '2025-06-01', amount: 1000, kind: 'expense', category_id: 4, description: 'Laptop', biz: 'capital', biz_class: '50', biz_entity: 1 },
+  ];
+  const shares = [{ entity: 1, category_id: 2, pct: 10, line: '9945' }, { entity: 1, category_id: 3, pct: 50, line: '9220' }];
+  const S = taxSummary({ transactions: tx, categories, entities, shares, year: 2026 });
+  assert.deepEqual(S.expenseLines.map((l) => [l.line, l.amount]), [['9220', 50]]);
+  assert.equal(S.ccaTotal, 247.5);                 // second year of the 2025 laptop
+  assert.equal(S.home, 2400);                       // 10% of $24,000 rent
+  assert.equal(S.homeAllowed, 1702.5);              // limited to income left: 2000 - 50 - 247.5
+  assert.equal(S.homeCarry, 697.5);
+  assert.equal(S.netIncome, 0);
+  const F = formsFor({ province: 'BC', hasBusiness: true, hasCapital: true, hasHome: true, hasDonations: true });
+  assert.ok(F.forms.some(([n]) => n === 'BC428'));
+  assert.ok(F.notes.some((n) => n.includes('PST')));
+});

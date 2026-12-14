@@ -114,3 +114,10 @@ select.ibiz { max-width: 150px; }
 .doc-filters { align-items: end; margin: 6px 0 12px; }
 .doc-list { margin: 4px 0 0; padding-left: 18px; }
 .notice { margin: 8px 0; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 10px; align-items: center; }
+.chip { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border: 1px solid var(--border, #444); border-radius: 999px; cursor: pointer; font-size: 14px; }
+.chip input { position: absolute; opacity: 0; pointer-events: none; }
+.chip:has(input:checked) { background: var(--series-1); border-color: var(--series-1); color: #fff; }
+.chip:has(input:focus-visible) { outline: 2px solid var(--series-1); outline-offset: 2px; }
+.share-add { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 8px; }
+.cca td, .cca th { white-space: nowrap; }

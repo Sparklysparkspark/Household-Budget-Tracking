@@ -75,12 +75,14 @@ function loadAll(user) {
   return {
     me: user,
     version: VERSION,
-    users: db.prepare('SELECT id, username, display_name FROM users ORDER BY id').all(),
+    users: db.prepare('SELECT id, username, display_name, province FROM users ORDER BY id').all(),
+    shares: db.prepare('SELECT * FROM biz_shares ORDER BY id').all(),
     settings: D.getSettings(db),
     categories: db.prepare('SELECT * FROM categories ORDER BY kind, sort, name').all(),
-    transactions: db.prepare('SELECT id, date, description, amount, kind, category_id, note, account, reimb_from, reimb_amount, reimb_suggested, biz, biz_pct, biz_project, biz_tax, biz_class, source, version, created_by, updated_by, updated_at FROM transactions ORDER BY date DESC, id DESC').all(),
+    transactions: db.prepare('SELECT id, date, description, amount, kind, category_id, note, account, reimb_from, reimb_amount, reimb_suggested, biz, biz_entity, biz_pct, biz_project, biz_tax, biz_class, source, version, created_by, updated_by, updated_at FROM transactions ORDER BY date DESC, id DESC').all(),
     receipts: R.list(db),
     documents: DOC.list(db),
+    entities: db.prepare('SELECT * FROM biz_entities ORDER BY sort, name').all(),
     buckets: R.buckets(db),
     imports: db.prepare('SELECT i.*, u.display_name by_name FROM imports i LEFT JOIN users u ON u.id = i.by_user ORDER BY i.id DESC LIMIT 50').all(),
   };
@@ -103,6 +105,10 @@ function cleanTx(b, partial) {
   if ('biz_pct' in b) { const v = b.biz_pct === '' || b.biz_pct == null ? null : Number(b.biz_pct); if (v != null && !(v > 0 && v <= 100)) throw bad('Business use must be between 1 and 100%'); t.biz_pct = v; }
   if ('biz_project' in b) t.biz_project = b.biz_project ? String(b.biz_project).trim().slice(0, 80) : null;
   if ('biz_tax' in b) { const v = b.biz_tax === '' || b.biz_tax == null ? null : Math.round(Number(b.biz_tax) * 100) / 100; if (v != null && !Number.isFinite(v)) throw bad('GST/HST must be a number'); t.biz_tax = v; }
+  if ('biz_entity' in b) {
+    t.biz_entity = b.biz_entity == null || b.biz_entity === '' ? null : Number(b.biz_entity);
+    if (t.biz_entity != null && !db.prepare('SELECT 1 FROM biz_entities WHERE id = ?').get(t.biz_entity)) throw bad('That business no longer exists');
+  }
   if ('biz_class' in b) t.biz_class = b.biz_class ? String(b.biz_class).slice(0, 10) : null;
   return t;
 }
@@ -193,7 +199,7 @@ function csvCommit(body, user) {
     }
     db.prepare('UPDATE imports SET added = ?, skipped = ? WHERE id = ?').run(added, skipped, imp);
     D.audit(db, user.id, 'import-csv', { filename: body.filename, account, added, skipped });
-    return { added, skipped };
+    return { added, skipped, receiptsMatched: added ? R.autoLink(db, user.id) : 0 };
   });
 }
 
@@ -214,6 +220,7 @@ async function api(req, res, p, user) {
     const b = await json(req);
     const id = D.insertTx(db, cleanTx(b, false), user.id);
     D.audit(db, user.id, 'add', { id });
+    R.autoLink(db, user.id);
     return send(res, 200, { ok: true, id });
   }
   if (p === '/api/transactions/bulk' && m === 'POST') {
@@ -258,8 +265,10 @@ async function api(req, res, p, user) {
       budget: 'budget' in b ? (b.budget === '' || b.budget == null ? null : Math.max(0, Number(b.budget) || 0)) : c.budget,
       archived: 'archived' in b ? (b.archived ? 1 : 0) : c.archived,
       business: 'business' in b ? (b.business ? 1 : 0) : c.business,
+      entity: 'entity' in b ? (b.entity ? Number(b.entity) : null) : c.entity,
     };
-    db.prepare('UPDATE categories SET name = ?, role = ?, budget = ?, archived = ?, business = ? WHERE id = ?').run(next.name, next.role, next.budget, next.archived, next.business, c.id);
+    if ('entity' in b) next.business = next.entity ? 1 : 0;
+    db.prepare('UPDATE categories SET name = ?, role = ?, budget = ?, archived = ?, business = ?, entity = ? WHERE id = ?').run(next.name, next.role, next.budget, next.archived, next.business, next.entity, c.id);
     D.audit(db, user.id, 'category', { id: c.id, ...next });
     return send(res, 200, { ok: true });
   }
@@ -287,6 +296,64 @@ async function api(req, res, p, user) {
   mm = p.match(/^\/api\/buckets\/(\d+)$/);
   if (mm && m === 'PATCH') { R.updateBucket(db, +mm[1], await json(req), user.id); return send(res, 200, { ok: true }); }
   if (mm && m === 'DELETE') { R.deleteBucket(db, +mm[1], user.id); return send(res, 200, { ok: true }); }
+  // businesses / entities
+  if (p === '/api/entities' && m === 'POST') {
+    const b = await json(req);
+    const name = String(b.name || '').trim().slice(0, 60);
+    if (!name) throw bad('Give the business a name');
+    if (db.prepare('SELECT 1 FROM biz_entities WHERE name = ?').get(name)) throw bad('There is already one with that name');
+    const owner = b.owner ? Number(b.owner) : user.id;
+    const id = Number(db.prepare('INSERT INTO biz_entities (name, owner, sort) VALUES (?, ?, (SELECT COALESCE(MAX(sort), 0) + 1 FROM biz_entities))').run(name, owner).lastInsertRowid);
+    D.audit(db, user.id, 'entity add', { id });
+    return send(res, 200, { id });
+  }
+  mm = p.match(/^\/api\/entities\/(\d+)$/);
+  if (mm && m === 'PATCH') {
+    const b = await json(req), id = +mm[1];
+    if (!db.prepare('SELECT 1 FROM biz_entities WHERE id = ?').get(id)) throw bad('Not found', 404);
+    if ('name' in b) {
+      const name = String(b.name || '').trim().slice(0, 60);
+      if (!name) throw bad('Give the business a name');
+      if (db.prepare('SELECT 1 FROM biz_entities WHERE name = ? AND id != ?').get(name, id)) throw bad('There is already one with that name');
+      db.prepare('UPDATE biz_entities SET name = ? WHERE id = ?').run(name, id);
+    }
+    if ('owner' in b) db.prepare('UPDATE biz_entities SET owner = ? WHERE id = ?').run(b.owner ? Number(b.owner) : null, id);
+    D.audit(db, user.id, 'entity edit', { id });
+    return send(res, 200, { ok: true });
+  }
+  if (mm && m === 'DELETE') {
+    const id = +mm[1];
+    D.tx(db, () => {
+      db.prepare('UPDATE transactions SET biz_entity = NULL WHERE biz_entity = ?').run(id);
+      db.prepare('UPDATE categories SET entity = NULL, business = 0 WHERE entity = ?').run(id);
+      db.prepare('UPDATE receipts SET biz_entity = NULL WHERE biz_entity = ?').run(id);
+      db.prepare('DELETE FROM biz_shares WHERE entity = ?').run(id);
+      db.prepare('DELETE FROM biz_entities WHERE id = ?').run(id);
+    });
+    D.audit(db, user.id, 'entity delete', { id });
+    return send(res, 200, { ok: true });
+  }
+
+  // which province a person files in (sets the provincial form and sales tax notes)
+  if (p === '/api/me' && m === 'PATCH') {
+    const b = await json(req);
+    if ('province' in b) { if (b.province && !['BC', 'AB'].includes(b.province)) throw bad('Only BC and Alberta for now'); db.prepare('UPDATE users SET province = ? WHERE id = ?').run(b.province || null, user.id); }
+    return send(res, 200, { ok: true });
+  }
+  // part of a whole category counted as a business cost
+  if (p === '/api/shares' && m === 'POST') {
+    const b = await json(req);
+    const pct = Number(b.pct), cat = Number(b.category_id), entity = b.entity ? Number(b.entity) : null;
+    if (!(pct > 0 && pct <= 100)) throw bad('The business share must be between 1 and 100%');
+    if (!db.prepare("SELECT 1 FROM categories WHERE id = ? AND kind = 'expense'").get(cat)) throw bad('Pick an expense category');
+    if (!/^\d{4}$/.test(String(b.line || ''))) throw bad('Pick where it goes');
+    db.prepare('INSERT INTO biz_shares (entity, category_id, pct, line) VALUES (?, ?, ?, ?) ON CONFLICT(entity, category_id) DO UPDATE SET pct = excluded.pct, line = excluded.line').run(entity, cat, pct, String(b.line));
+    D.audit(db, user.id, 'share set', { entity, cat, pct });
+    return send(res, 200, { ok: true });
+  }
+  mm = p.match(/^\/api\/shares\/(\d+)$/);
+  if (mm && m === 'DELETE') { db.prepare('DELETE FROM biz_shares WHERE id = ?').run(+mm[1]); D.audit(db, user.id, 'share delete', { id: +mm[1] }); return send(res, 200, { ok: true }); }
+
   // documents: the file is the raw request body, its details go in the X-Meta header (JSON, URI-encoded)
   if (p === '/api/documents' && m === 'POST') {
     let meta;
@@ -305,6 +372,8 @@ async function api(req, res, p, user) {
 
   if (p === '/api/receipts' && m === 'GET') return send(res, 200, R.list(db).slice(0, 100));
   if (p === '/api/receipts' && m === 'POST') return send(res, 200, R.create(db, RECEIPT_DIR, await json(req, 25e6), user.id));
+  mm = p.match(/^\/api\/receipts\/(\d+)\/cash$/);
+  if (mm && m === 'POST') return send(res, 200, R.markCash(db, +mm[1], user.id));
   mm = p.match(/^\/api\/receipts\/(\d+)(\/image|\/candidates)?$/);
   if (mm && m === 'GET' && mm[2] === '/image') {
     const f = R.imagePath(db, RECEIPT_DIR, +mm[1]);

@@ -153,3 +153,39 @@ test('documents: upload, link, download, refuse other files, delete', async () =
   assert.equal((await req(`/api/documents/${up.body.id}`, { method: 'DELETE' })).status, 200);
   assert.equal((await fetch(`${base}/api/documents/${up.body.id}/file`, { headers: { Cookie: cookie } })).status, 404);
 });
+
+test('businesses, province, part-business shares', async () => {
+  const e = await req('/api/entities', { method: 'POST', body: { name: 'Contracting' } });
+  assert.equal(e.status, 200);
+  assert.equal((await req('/api/entities', { method: 'POST', body: { name: 'contracting' } })).status, 400);
+  const cat = await req('/api/categories', { method: 'POST', body: { kind: 'expense', name: 'Rent' } });
+  const t = await req('/api/transactions', { method: 'POST', body: { date: '2026-08-01', description: 'Desk', amount: 200, kind: 'expense', biz: 'capital', biz_class: '8', biz_entity: e.body.id } });
+  assert.equal((await req('/api/transactions', { method: 'POST', body: { date: '2026-08-01', description: 'X', amount: 1, kind: 'expense', biz: 'expense', biz_entity: 9999 } })).status, 400);
+  assert.equal((await req('/api/shares', { method: 'POST', body: { entity: e.body.id, category_id: cat.body.id, pct: 10, line: '9945' } })).status, 200);
+  assert.equal((await req('/api/shares', { method: 'POST', body: { entity: e.body.id, category_id: cat.body.id, pct: 12, line: '9945' } })).status, 200); // updates
+  assert.equal((await req('/api/shares', { method: 'POST', body: { category_id: cat.body.id, pct: 150, line: '9945' } })).status, 400);
+  assert.equal((await req('/api/me', { method: 'PATCH', body: { province: 'AB' } })).status, 200);
+  assert.equal((await req('/api/me', { method: 'PATCH', body: { province: 'ON' } })).status, 400);
+  let d = (await req('/api/data')).body;
+  assert.deepEqual(d.shares.map((s) => s.pct), [12]);
+  assert.equal(d.users[0].province, 'AB');
+  assert.equal(d.transactions.find((x) => x.id === t.body.id).biz_entity, e.body.id);
+  // deleting the business unhooks its purchases and shares
+  await req(`/api/entities/${e.body.id}`, { method: 'DELETE' });
+  d = (await req('/api/data')).body;
+  assert.equal(d.transactions.find((x) => x.id === t.body.id).biz_entity, null);
+  assert.equal(d.shares.length, 0);
+});
+
+test('a kept receipt is matched when its transaction arrives, or marked as cash', async () => {
+  const r = await req('/api/receipts', { method: 'POST', body: { store: 'HARDWARE HUT', date: '2026-09-03', total: 77.77, items: [{ name: 'HAMMER', amount: 77.77 }] } });
+  assert.equal(r.body.receipt.tx_id, null);
+  const t = await req('/api/transactions', { method: 'POST', body: { date: '2026-09-04', description: 'HARDWARE HUT #12', amount: 77.77, kind: 'expense' } });
+  assert.equal((await req(`/api/receipts/${r.body.receipt.id}`)).body.tx_id, t.body.id);
+  const c = await req('/api/receipts', { method: 'POST', body: { store: 'FARMERS MARKET', date: '2026-09-05', total: 12.5, items: [{ name: 'EGGS', amount: 12.5 }] } });
+  const cash = await req(`/api/receipts/${c.body.receipt.id}/cash`, { method: 'POST', body: {} });
+  assert.equal(cash.status, 200);
+  const ct = (await req('/api/data')).body.transactions.find((x) => x.id === cash.body.txId);
+  assert.deepEqual([ct.amount, ct.account, ct.date, ct.description], [12.5, 'Cash', '2026-09-05', 'FARMERS MARKET']);
+  assert.equal((await req(`/api/receipts/${c.body.receipt.id}/cash`, { method: 'POST', body: {} })).status, 409);
+});

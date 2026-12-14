@@ -17,6 +17,7 @@ struct HomeView: View {
     @State private var scannedPages: [UIImage] = []   // several pages: ask how to treat them
     @State private var askPages = false
     @State private var queue: [UIImage] = []           // separate receipts still to review
+    @State private var deleting: Receipt?
     @State private var picked: PhotosPickerItem?
     @State private var scan: Scan?
     @State private var reading = false
@@ -41,6 +42,8 @@ struct HomeView: View {
                     if receipts.isEmpty { Text("None yet.").foregroundStyle(.secondary) }
                     ForEach(receipts) { r in
                         Button { if r.tx_id == nil { matching = r } } label: { ReceiptRow(r: r, hide: hideAmounts) }.tint(.primary)
+                            .swipeActions { Button(role: .destructive) { deleting = r } label: { Label("Delete", systemImage: "trash") } }
+                            .contextMenu { Button(role: .destructive) { deleting = r } label: { Label("Delete receipt", systemImage: "trash") } }
                     }
                 }
             }
@@ -73,6 +76,12 @@ struct HomeView: View {
                 }
             }
             .sheet(item: $scan, onDismiss: { Task { await next() } }) { s in ReviewView(scan: s) { await load() } }
+            .confirmationDialog("Delete this receipt?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible, presenting: deleting) { r in
+                Button("Delete", role: .destructive) { Task {
+                    do { try await api.deleteReceipt(r.id); await load() } catch { self.error = error.localizedDescription }
+                    deleting = nil
+                } }
+            } message: { r in Text("\(r.store.isEmpty ? "This receipt" : r.store) and its photo are removed. Any matched transaction stays.") }
             .confirmationDialog("You scanned \(scannedPages.count) pages", isPresented: $askPages, titleVisibility: .visible) {
                 Button("\(scannedPages.count) separate receipts") { queue = scannedPages; scannedPages = []; Task { await next() } }
                 Button("One long receipt") { let pages = scannedPages; scannedPages = []; if let img = UIImage.stacked(pages) { Task { await read(img) } } }

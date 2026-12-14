@@ -117,6 +117,11 @@ final class Api: ObservableObject {
         _ = try await request("/api/receipts/\(id)/cash", method: "POST", json: [String: Any]())
     }
 
+    /// Deletes a receipt and its photo (the transaction it was matched to stays).
+    func deleteReceipt(_ id: Int) async throws {
+        _ = try await request("/api/receipts/\(id)", method: "DELETE")
+    }
+
     func link(receipt id: Int, to txId: Int?) async throws {
         _ = try await request("/api/receipts/\(id)", method: "PATCH", json: ["tx_id": txId.map { $0 as Any } ?? NSNull()])
     }

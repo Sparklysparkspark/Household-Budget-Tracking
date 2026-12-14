@@ -55,7 +55,7 @@ const setPrivate = (on) => {
   document.body.classList.toggle('private', on);
   localStorage.setItem('hf-private', on ? '1' : '');
   const b = document.getElementById('privacyBtn');
-  if (b) { b.setAttribute('aria-pressed', on); b.title = on ? 'Show amounts' : 'Hide amounts'; b.textContent = on ? '🙈' : '👁'; }
+  if (b) { b.setAttribute('aria-pressed', on); b.title = on ? 'Show amounts' : 'Hide amounts'; b.setAttribute('aria-label', b.title); }
 };
 // only look at what was just added, so big tables and chart tooltips stay fast
 new MutationObserver((muts) => {

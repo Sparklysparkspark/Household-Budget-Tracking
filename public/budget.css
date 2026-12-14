@@ -121,3 +121,20 @@ select.ibiz { max-width: 150px; }
 .chip:has(input:focus-visible) { outline: 2px solid var(--series-1); outline-offset: 2px; }
 .share-add { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 8px; }
 .cca td, .cca th { white-space: nowrap; }
+/* receipt editor: wide enough for the items table; full width when there's no photo */
+#receiptDialog { width: min(1180px, 96vw); }
+.receipt-layout { grid-template-columns: minmax(0, 260px) minmax(0, 1fr); }
+.receipt-layout:not(:has(.receipt-img)) { grid-template-columns: minmax(0, 1fr); }
+#rcForm { min-width: 0; }
+#rcForm .wide-select { width: 100%; }
+table.items { width: 100%; }
+table.items td:first-child input { min-width: 160px; }
+table.items select { width: 100%; }
+/* transactions: dates line up, checkboxes centred on the row */
+table.tx td:nth-child(2), table.tx th:nth-child(2) { text-align: left; }
+table.tx td.check input, table.tx th.check input { margin: 0; vertical-align: middle; }
+table.tx td { vertical-align: middle; }
+td.check, th.check { display: table-cell; vertical-align: middle; }
+#privacyBtn { display: inline-flex; align-items: center; justify-content: center; }
+#privacyBtn .i-eye-off, body.private #privacyBtn .i-eye { display: none; }
+body.private #privacyBtn .i-eye-off { display: block; }

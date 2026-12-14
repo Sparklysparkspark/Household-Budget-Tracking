@@ -1,0 +1,13 @@
+node_modules/
+data/
+*.xlsx
+*.xls
+*.csv
+*.db
+*.db-*
+.DS_Store
+dist/
+xcuserdata/
+DerivedData/
+*.xcuserstate
+ios/Local.xcconfig

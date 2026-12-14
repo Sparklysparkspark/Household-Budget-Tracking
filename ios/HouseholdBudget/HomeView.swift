@@ -1,0 +1,118 @@
+import SwiftUI
+import PhotosUI
+import VisionKit
+
+/// A photo taken or picked, read on the phone, waiting for review.
+struct Scan: Identifiable {
+    let id = UUID()
+    let image: UIImage
+    let lines: [String]
+    var parsed: ParsedReceipt
+}
+
+struct HomeView: View {
+    @EnvironmentObject var api: Api
+    @State private var receipts: [Receipt] = []
+    @State private var showScanner = false
+    @State private var picked: PhotosPickerItem?
+    @State private var scan: Scan?
+    @State private var reading = false
+    @State private var error: String?
+    @State private var matching: Receipt?
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    Button { showScanner = true } label: { Label("Scan a receipt", systemImage: "doc.viewfinder").font(.headline) }
+                        .disabled(!VNDocumentCameraViewController.isSupported)
+                    PhotosPicker(selection: $picked, matching: .images) { Label("Choose a photo", systemImage: "photo") }
+                    if reading { HStack { ProgressView(); Text("Reading the receipt…") } }
+                    if let error { Text(error).foregroundStyle(.red) }
+                } footer: {
+                    Text("The receipt is read on this phone, then sent to your budget and matched to the expense it belongs to.")
+                }
+                Section("Recent receipts") {
+                    if receipts.isEmpty { Text("None yet.").foregroundStyle(.secondary) }
+                    ForEach(receipts) { r in
+                        Button { if r.tx_id == nil { matching = r } } label: { ReceiptRow(r: r) }.tint(.primary)
+                    }
+                }
+            }
+            .navigationTitle("Receipts")
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu { Text("Signed in as \(api.userName ?? "")"); Button("Sign out", role: .destructive) { Task { await api.logout() } } }
+                    label: { Image(systemName: "person.crop.circle") }
+                }
+            }
+            .refreshable { await load() }
+            .task { await load() }
+            .fullScreenCover(isPresented: $showScanner) {
+                DocumentScanner { pages in
+                    showScanner = false
+                    if let img = UIImage.stacked(pages) { Task { await read(img) } }
+                } onCancel: { showScanner = false }
+                .ignoresSafeArea()
+            }
+            .onChange(of: picked) { _, item in
+                guard let item else { return }
+                Task {
+                    if let data = try? await item.loadTransferable(type: Data.self), let img = UIImage(data: data) { await read(img) }
+                    picked = nil
+                }
+            }
+            .sheet(item: $scan) { s in ReviewView(scan: s) { await load() } }
+            .sheet(item: $matching) { r in MatchView(receipt: r) { await load() } }
+        }
+    }
+
+    func load() async {
+        do { receipts = try await api.receipts(); error = nil } catch { self.error = error.localizedDescription }
+    }
+
+    func read(_ img: UIImage) async {
+        reading = true; defer { reading = false }
+        do {
+            let lines = try await OCR.lines(in: img)
+            scan = Scan(image: img, lines: lines, parsed: ReceiptParser.parse(lines: lines))
+        } catch { self.error = "Couldn't read that photo: \(error.localizedDescription)" }
+    }
+}
+
+struct ReceiptRow: View {
+    let r: Receipt
+    var body: some View {
+        HStack {
+            VStack(alignment: .leading) {
+                Text(r.store.isEmpty ? "Receipt" : r.store).font(.body.weight(.medium))
+                Text("\(r.date ?? "No date") · \(r.items.count) items").font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer()
+            VStack(alignment: .trailing) {
+                if let t = r.total { Text(t, format: .currency(code: "CAD")) }
+                Text(r.tx_id == nil ? "Needs a match" : "Matched").font(.caption).foregroundStyle(r.tx_id == nil ? .orange : .green)
+            }
+        }
+    }
+}
+
+/// VisionKit's document camera: finds the receipt edges and flattens it.
+struct DocumentScanner: UIViewControllerRepresentable {
+    var onScan: ([UIImage]) -> Void
+    var onCancel: () -> Void
+    func makeUIViewController(context: Context) -> VNDocumentCameraViewController {
+        let vc = VNDocumentCameraViewController(); vc.delegate = context.coordinator; return vc
+    }
+    func updateUIViewController(_ vc: VNDocumentCameraViewController, context: Context) {}
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+    final class Coordinator: NSObject, VNDocumentCameraViewControllerDelegate {
+        let parent: DocumentScanner
+        init(_ p: DocumentScanner) { parent = p }
+        func documentCameraViewController(_ c: VNDocumentCameraViewController, didFinishWith scan: VNDocumentCameraScan) {
+            parent.onScan((0..<scan.pageCount).map { scan.imageOfPage(at: $0) })
+        }
+        func documentCameraViewControllerDidCancel(_ c: VNDocumentCameraViewController) { parent.onCancel() }
+        func documentCameraViewController(_ c: VNDocumentCameraViewController, didFailWithError error: Error) { parent.onCancel() }
+    }
+}

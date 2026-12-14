@@ -1,0 +1,129 @@
+import SwiftUI
+
+/// Check and fix what was read, then send it.
+struct ReviewView: View {
+    @EnvironmentObject var api: Api
+    @Environment(\.dismiss) var dismiss
+    let scan: Scan
+    var onDone: () async -> Void
+    @State private var r: ParsedReceipt
+    @State private var hasDate: Bool
+    @State private var totalText: String
+    @State private var sending = false
+    @State private var error: String?
+    @State private var result: UploadResult?
+
+    init(scan: Scan, onDone: @escaping () async -> Void) {
+        self.scan = scan; self.onDone = onDone
+        _r = State(initialValue: scan.parsed)
+        _hasDate = State(initialValue: scan.parsed.date != nil)
+        _totalText = State(initialValue: scan.parsed.total.map { String(format: "%.2f", $0) } ?? "")
+    }
+
+    var itemsSum: Double { r.items.reduce(0) { $0 + $1.amount } }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Image(uiImage: scan.image).resizable().scaledToFit().frame(maxHeight: 220).frame(maxWidth: .infinity)
+                }
+                Section("Receipt") {
+                    TextField("Store", text: $r.store)
+                    Toggle("Has a date", isOn: $hasDate)
+                    if hasDate { DatePicker("Date", selection: Binding(get: { r.date ?? Date() }, set: { r.date = $0 }), displayedComponents: .date) }
+                    HStack { Text("Total"); Spacer(); TextField("0.00", text: $totalText).keyboardType(.decimalPad).multilineTextAlignment(.trailing) }
+                }
+                Section {
+                    ForEach($r.items) { $item in
+                        HStack {
+                            TextField("Item", text: $item.name)
+                            TextField("0.00", value: $item.amount, format: .number.precision(.fractionLength(2)))
+                                .keyboardType(.numbersAndPunctuation).multilineTextAlignment(.trailing).frame(width: 90)
+                        }
+                    }
+                    .onDelete { r.items.remove(atOffsets: $0) }
+                    Button("Add item") { r.items.append(ParsedItem(name: "", amount: 0)) }
+                } header: { Text("Items (\(r.items.count))") } footer: {
+                    if let t = Double(totalText) {
+                        Text("Items add up to \(itemsSum, format: .currency(code: "CAD")). The rest of the \(t, format: .currency(code: "CAD")) total is usually tax.")
+                    }
+                }
+                if let error { Section { Text(error).foregroundStyle(.red) } }
+            }
+            .navigationTitle("Check receipt")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) { Button(sending ? "Sending…" : "Send") { Task { await send() } }.disabled(sending) }
+            }
+            .sheet(item: Binding(get: { result.map { ResultBox(result: $0) } }, set: { if $0 == nil { result = nil } })) { box in
+                MatchView(receipt: box.result.receipt, initial: box.result.candidates, autoLinked: box.result.autoLinked) {
+                    await onDone(); dismiss()
+                }
+            }
+        }
+    }
+
+    func send() async {
+        sending = true; defer { sending = false }
+        var p = r
+        p.total = Double(totalText.replacingOccurrences(of: ",", with: "."))
+        if !hasDate { p.date = nil }
+        p.items = p.items.filter { !$0.name.trimmingCharacters(in: .whitespaces).isEmpty }
+        do { result = try await api.upload(image: scan.image.uploadJPEG(), parsed: p, ocrText: scan.lines.joined(separator: "\n")) }
+        catch { self.error = error.localizedDescription }
+    }
+}
+
+struct ResultBox: Identifiable { let result: UploadResult; var id: Int { result.receipt.id } }
+
+/// Shows which expense the receipt was matched to, or lets you pick one.
+struct MatchView: View {
+    @EnvironmentObject var api: Api
+    @Environment(\.dismiss) var dismiss
+    let receipt: Receipt
+    var initial: [Candidate]? = nil
+    var autoLinked = false
+    var onDone: () async -> Void
+    @State private var cands: [Candidate] = []
+    @State private var linked: Int?
+    @State private var error: String?
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if autoLinked, let c = cands.first(where: { $0.id == linked }) {
+                    Section { Label("Matched to \(c.description)", systemImage: "checkmark.circle.fill").foregroundStyle(.green) }
+                        footer: { Text("Wrong one? Pick another below.") }
+                } else if cands.isEmpty {
+                    Section { Text("No expense matches yet. The bank may not have posted it; you can match it later from Receipts.") }
+                }
+                Section("Expenses around that date") {
+                    ForEach(cands) { c in
+                        Button {
+                            Task {
+                                do { try await api.link(receipt: receipt.id, to: c.id); linked = c.id } catch { self.error = error.localizedDescription }
+                            }
+                        } label: {
+                            HStack {
+                                VStack(alignment: .leading) { Text(c.description).lineLimit(1); Text(c.date).font(.caption).foregroundStyle(.secondary) }
+                                Spacer()
+                                Text(c.amount, format: .currency(code: "CAD"))
+                                if c.id == linked { Image(systemName: "checkmark").foregroundStyle(.green) }
+                            }
+                        }.tint(.primary)
+                    }
+                }
+                if let error { Section { Text(error).foregroundStyle(.red) } }
+            }
+            .navigationTitle(receipt.store.isEmpty ? "Receipt" : receipt.store)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { Task { await onDone(); dismiss() } } } }
+            .task {
+                linked = receipt.tx_id
+                if let initial { cands = initial } else { cands = (try? await api.candidates(receipt: receipt.id)) ?? [] }
+            }
+        }
+    }
+}

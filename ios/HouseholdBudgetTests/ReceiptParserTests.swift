@@ -1,0 +1,47 @@
+import XCTest
+@testable import HouseholdBudget
+
+@MainActor
+final class ReceiptParserTests: XCTestCase {
+    func day(_ d: Date?) -> String? { d.map { Api.day.string(from: $0) } }
+
+    func testCostcoStyleLines() {
+        let r = ReceiptParser.parse(lines: [
+            "COSTCO WHOLESALE", "Springfield #158", "11/02/2026 14:32",
+            "1234567 ORG BANANAS  2.49", "889911 KS PAPER TOWEL  22.99", "445566 GRND BEEF 2.1KG  18.40",
+            "TPD/445566  3.00-", "SUBTOTAL  40.88", "GST  1.15", "**** TOTAL  42.03", "VISA  42.03", "THANK YOU!",
+        ])
+        XCTAssertEqual(r.store, "Costco")
+        XCTAssertEqual(day(r.date), "2026-11-02")
+        XCTAssertEqual(r.total, 42.03)
+        XCTAssertEqual(r.items.map(\.name), ["ORG BANANAS", "KS PAPER TOWEL", "GRND BEEF 2.1KG"])
+        XCTAssertEqual(r.items.map(\.amount), [2.49, 22.99, 15.40]) // $3 instant savings taken off the beef
+    }
+
+    func testWeighedItemOnTwoLines() {
+        let r = ReceiptParser.parse(lines: ["SAVE ON FOODS", "BANANAS", "1.20 kg @ $1.52/kg  1.82", "TOTAL  1.82"])
+        XCTAssertEqual(r.items, [ParsedItem(name: "BANANAS", amount: 1.82)])
+    }
+
+    func testDates() {
+        XCTAssertEqual(day(ReceiptParser.date(in: "2026-11-03 10:15")), "2026-11-03")
+        XCTAssertEqual(day(ReceiptParser.date(in: "25/10/26")), "2026-10-25")
+        XCTAssertEqual(day(ReceiptParser.date(in: "Nov 3, 2026")), "2026-11-03")
+        XCTAssertEqual(day(ReceiptParser.date(in: "03 NOV 2026")), "2026-11-03")
+        XCTAssertNil(ReceiptParser.date(in: "TOTAL 42.03"))
+    }
+
+    /// Real on-device text recognition on a sample receipt image.
+    func testReadsSampleReceiptImage() async throws {
+        let url = Bundle(for: Self.self).url(forResource: "sample-receipt", withExtension: "png")!
+        let img = UIImage(contentsOfFile: url.path)!
+        let lines = try await OCR.lines(in: img)
+        let r = ReceiptParser.parse(lines: lines)
+        print("OCR lines:\n" + lines.joined(separator: "\n"))
+        XCTAssertEqual(r.store, "Costco")
+        XCTAssertEqual(day(r.date), "2026-11-02")
+        XCTAssertEqual(r.total, 74.18)
+        XCTAssertEqual(r.items.count, 6)
+        XCTAssertEqual(r.items.reduce(0) { $0 + $1.amount }, 72.65, accuracy: 0.001)
+    }
+}

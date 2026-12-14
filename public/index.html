@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#111111">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Budget">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/icon.png">
+  <link rel="icon" href="/icon.png">
+  <title>Household Budget</title>
+  <link rel="stylesheet" href="/styles.css?v=1">
+  <link rel="stylesheet" href="/budget.css?v=2">
+</head>
+<body>
+  <div id="auth" class="auth" hidden>
+    <form id="authForm" class="auth-card" autocomplete="on">
+      <h1 id="authTitle">Sign in</h1>
+      <p class="meta" id="authHelp"></p>
+      <label class="field" id="setupCodeField" hidden>Setup code<input name="setupCode" autocomplete="off" spellcheck="false"></label>
+      <label class="field" id="nameField" hidden>Your name<input name="displayName" autocomplete="name"></label>
+      <label class="field">Username<input name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required></label>
+      <label class="field">Password<input name="password" type="password" autocomplete="current-password" required minlength="10"></label>
+      <p class="error" id="authError" role="alert" hidden></p>
+      <button class="btn primary" type="submit" id="authBtn">Sign in</button>
+    </form>
+  </div>
+
+  <div id="app" hidden>
+    <header class="topbar">
+      <div class="brand">
+        <img src="/icon.png" alt="" class="logo">
+        <div>
+          <h1>Household Budget</h1>
+          <p class="meta" id="meta"></p>
+        </div>
+      </div>
+      <div class="controls">
+        <label class="field-inline">Year <select id="yearSelect" aria-label="Year"></select></label>
+        <button type="button" class="btn" id="addBtn">+ Add</button>
+        <button type="button" class="btn ghost" id="logoutBtn" title="Sign out">Sign out</button>
+      </div>
+    </header>
+    <nav class="tabs" id="tabs" aria-label="Sections">
+      <a href="#overview" data-tab="overview">Overview</a>
+      <a href="#transactions" data-tab="transactions">Transactions</a>
+      <a href="#reimbursements" data-tab="reimbursements">Paid back</a>
+      <a href="#receipts" data-tab="receipts">Receipts</a>
+      <a href="#insights" data-tab="insights">Suggestions</a>
+      <a href="#import" data-tab="import">Import</a>
+      <a href="#settings" data-tab="settings">Settings</a>
+    </nav>
+    <main>
+      <section id="tab-overview" data-page="overview"></section>
+      <section id="tab-transactions" data-page="transactions" hidden></section>
+      <section id="tab-reimbursements" data-page="reimbursements" hidden></section>
+      <section id="tab-receipts" data-page="receipts" hidden></section>
+      <section id="tab-insights" data-page="insights" hidden></section>
+      <section id="tab-import" data-page="import" hidden></section>
+      <section id="tab-settings" data-page="settings" hidden></section>
+    </main>
+  </div>
+
+  <dialog id="txDialog" class="sheet"><form method="dialog" id="txForm"></form></dialog>
+  <dialog id="receiptDialog" class="sheet"><div id="receiptBody"></div></dialog>
+  <div id="toast" class="toast" role="status" hidden></div>
+  <div id="tooltip" class="tooltip" role="tooltip" hidden></div>
+
+  <script src="/vendor/chart.js"></script>
+  <script type="module" src="/app.js?v=2"></script>
+</body>
+</html>

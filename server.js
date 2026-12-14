@@ -1,0 +1,393 @@
+'use strict';
+// Household Finance server. Runs on the NAS (or any computer) and serves the
+// app to browsers on your Tailscale network. Data: DATA_DIR/finance.db
+
+const http = require('http');
+const fs = require('fs');
+const fsp = fs.promises;
+const path = require('path');
+const crypto = require('crypto');
+const D = require('./lib/db');
+const I = require('./lib/importers');
+const R = require('./lib/receipts');
+
+const PORT = +process.env.PORT || 8080;
+const HOST = process.env.HOST || '0.0.0.0';
+const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
+const ROOT = __dirname;
+const db = D.open(DATA_DIR);
+const VERSION = require('./package.json').version;
+const RECEIPT_DIR = R.init(db, DATA_DIR);
+
+// First-run code: needed to create the first account, shown in the app's logs.
+let setupCode = null;
+function refreshSetupCode() {
+  const users = db.prepare('SELECT COUNT(*) n FROM users').get().n;
+  if (users === 0 && !setupCode) {
+    setupCode = crypto.randomBytes(4).toString('hex').toUpperCase();
+    console.log(`\n  No accounts yet. Open the app and use this setup code to create the first one: ${setupCode}\n`);
+  }
+  if (users > 0) setupCode = null;
+}
+refreshSetupCode();
+
+// ---------- helpers ----------
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json', '.webmanifest': 'application/manifest+json' };
+const SEC_HEADERS = {
+  'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+  'X-Content-Type-Options': 'nosniff',
+  'Referrer-Policy': 'no-referrer',
+  'X-Frame-Options': 'DENY',
+  'Cross-Origin-Opener-Policy': 'same-origin',
+};
+
+function send(res, status, body, type = 'application/json', extra = {}) {
+  const data = type === 'application/json' ? JSON.stringify(body) : body;
+  res.writeHead(status, { 'Content-Type': type, 'Cache-Control': 'no-store', ...SEC_HEADERS, ...extra });
+  res.end(data);
+}
+function readBody(req, limit) {
+  return new Promise((resolve, reject) => {
+    const chunks = []; let size = 0;
+    req.on('data', (c) => { size += c.length; if (size > limit) { reject(Object.assign(new Error('Too large'), { status: 413 })); req.destroy(); } else chunks.push(c); });
+    req.on('end', () => resolve(Buffer.concat(chunks)));
+    req.on('error', reject);
+  });
+}
+const json = async (req, limit = 2e6) => { const b = await readBody(req, limit); try { return JSON.parse(b.toString('utf8') || '{}'); } catch { throw Object.assign(new Error('Bad JSON'), { status: 400 }); } };
+const cookies = (req) => Object.fromEntries((req.headers.cookie || '').split(';').map((c) => c.trim().split('=')).filter((p) => p[0]).map(([k, ...v]) => [k, decodeURIComponent(v.join('='))]));
+const isHttps = (req) => req.socket.encrypted || req.headers['x-forwarded-proto'] === 'https';
+const sessionCookie = (req, token, maxAge) => `hf_session=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${maxAge}${isHttps(req) ? '; Secure' : ''}`;
+const bad = (msg, status = 400) => Object.assign(new Error(msg), { status });
+
+// Login throttling: 8 failures per 15 minutes per address and per username.
+const fails = new Map();
+function throttled(key) { const f = fails.get(key); return f && f.n >= 8 && Date.now() - f.t < 15 * 60e3; }
+function noteFail(key) { const f = fails.get(key); if (!f || Date.now() - f.t > 15 * 60e3) fails.set(key, { n: 1, t: Date.now() }); else f.n++; }
+
+const validPassword = (pw) => typeof pw === 'string' && pw.length >= 10 && pw.length <= 200;
+
+// ---------- data ----------
+function loadAll(user) {
+  return {
+    me: user,
+    version: VERSION,
+    users: db.prepare('SELECT id, username, display_name FROM users ORDER BY id').all(),
+    settings: D.getSettings(db),
+    categories: db.prepare('SELECT * FROM categories ORDER BY kind, sort, name').all(),
+    transactions: db.prepare('SELECT id, date, description, amount, kind, category_id, note, account, reimb_from, reimb_amount, reimb_suggested, source, version, created_by, updated_by, updated_at FROM transactions ORDER BY date DESC, id DESC').all(),
+    receipts: R.list(db),
+    subcategories: R.SUBCAT_NAMES,
+    imports: db.prepare('SELECT i.*, u.display_name by_name FROM imports i LEFT JOIN users u ON u.id = i.by_user ORDER BY i.id DESC LIMIT 50').all(),
+  };
+}
+
+function cleanTx(b, partial) {
+  const t = {};
+  if (!partial || 'date' in b) { if (!/^\d{4}-\d{2}-\d{2}$/.test(b.date || '')) throw bad('Date must be YYYY-MM-DD'); t.date = b.date; }
+  if (!partial || 'description' in b) { t.description = String(b.description || '').trim().slice(0, 300); if (!t.description) throw bad('Description is required'); }
+  if (!partial || 'amount' in b) { t.amount = Math.round(Number(b.amount) * 100) / 100; if (!Number.isFinite(t.amount)) throw bad('Amount must be a number'); }
+  if (!partial || 'kind' in b) { if (!['expense', 'income', 'transfer'].includes(b.kind)) throw bad('Kind must be expense, income or transfer'); t.kind = b.kind; }
+  if ('category_id' in b) t.category_id = b.category_id == null || b.category_id === '' ? null : Number(b.category_id);
+  if ('note' in b) t.note = String(b.note || '').slice(0, 500);
+  if ('account' in b) t.account = String(b.account || '').slice(0, 60);
+  if ('reimb_from' in b) t.reimb_from = b.reimb_from ? String(b.reimb_from).trim().slice(0, 60) : null;
+  if ('reimb_amount' in b) t.reimb_amount = b.reimb_amount == null || b.reimb_amount === '' ? null : Math.round(Number(b.reimb_amount) * 100) / 100;
+  if ('reimb_suggested' in b) t.reimb_suggested = b.reimb_suggested ? String(b.reimb_suggested).slice(0, 60) : null;
+  return t;
+}
+
+// fingerprint with an occurrence counter so two identical coffees on one day both import once
+function withOccurrence(rows) {
+  const seen = new Map();
+  for (const r of rows) {
+    const base = D.fingerprint(r);
+    const k = seen.get(base) || 0; seen.set(base, k + 1);
+    r.fingerprint = k ? `${base}#${k}` : base;
+  }
+  return rows;
+}
+const fpExists = db.prepare('SELECT 1 FROM transactions WHERE fingerprint = ? LIMIT 1');
+
+async function importWorkbook(buf, filename, user) {
+  const wb = await I.readBudgetWorkbook(buf);
+  return D.tx(db, () => {
+    const catId = {};
+    for (const name of wb.categories.expense) catId[`expense|${name}`] = D.ensureCategory(db, name, 'expense', 'spending');
+    for (const name of wb.categories.income) catId[`income|${name}`] = D.ensureCategory(db, name, 'income', I.INCOME_ROLE(name));
+    D.ensureCategory(db, 'Tithe', 'expense', 'giving');
+    for (const [name, b] of Object.entries(wb.budgets)) db.prepare('UPDATE categories SET budget = ? WHERE name = ? AND kind = ? AND budget IS NULL').run(b, name, 'expense');
+
+    const imp = Number(db.prepare('INSERT INTO imports (filename, kind, added, skipped, by_user, at) VALUES (?, ?, 0, 0, ?, ?)').run(filename, 'workbook', user.id, D.now()).lastInsertRowid);
+    let added = 0, skipped = 0, flagged = 0, suggested = 0;
+    const rows = withOccurrence([...wb.expenses, ...wb.income]);
+    const people = new Set();
+    for (const r of wb.expenses) { const f = I.detectFlowThrough(r); r._flow = f; if (f && f.from !== 'Unknown') people.add(f.from); }
+    for (const r of rows) {
+      if (fpExists.get(r.fingerprint)) { skipped++; continue; }
+      const kind = r.kind;
+      const cid = r.category ? (catId[`${kind}|${r.category}`] || D.ensureCategory(db, r.category, kind, kind === 'income' ? I.INCOME_ROLE(r.category) : 'spending')) : null;
+      const t = { date: r.date, description: r.description, amount: r.amount, kind, category_id: cid, note: r.note, source: 'workbook', import_id: imp, fingerprint: r.fingerprint };
+      if (kind === 'expense' && r._flow) {
+        if (r._flow.sure) { t.reimb_from = r._flow.from; t.reimb_amount = r._flow.amount; flagged++; } else { t.reimb_suggested = r._flow.from; suggested++; }
+      }
+      if (kind === 'income' && /reimburs/i.test(r.category)) {
+        t.reimb_from = I.matchPerson(r.note, [...people]) || I.matchPerson(r.description, [...people]) || I.personFrom(r.note) || 'Unknown';
+      }
+      D.insertTx(db, t, user.id); added++;
+    }
+    db.prepare('UPDATE imports SET added = ?, skipped = ? WHERE id = ?').run(added, skipped, imp);
+    D.audit(db, user.id, 'import-workbook', { filename, added, skipped });
+    return { added, skipped, flagged, suggested };
+  });
+}
+
+function csvPreview(body) {
+  const rows = I.parseCSV(body.text || '');
+  if (!rows.length) throw bad('That file has no rows.');
+  const signature = I.signatureOf(rows);
+  const saved = db.prepare('SELECT mapping FROM csv_mappings WHERE signature = ?').get(signature);
+  const guessed = I.guessMapping(rows);
+  const mapping = body.mapping || (saved ? { ...guessed, ...JSON.parse(saved.mapping), headers: guessed.headers } : guessed);
+  const { rows: parsed, errors } = I.applyMapping(rows, mapping);
+  const history = db.prepare('SELECT kind, description, category_id FROM transactions WHERE category_id IS NOT NULL').all();
+  const suggest = I.categorySuggester(history);
+  const near = db.prepare(`SELECT id, date, description, amount FROM transactions WHERE kind = ? AND ABS(amount - ?) < 0.005 AND date BETWEEN date(?, '-3 day') AND date(?, '+3 day') LIMIT 1`);
+  const out = withOccurrence(parsed.map((r) => ({ ...r, kind: r.amount < 0 ? 'expense' : 'income', amount: Math.abs(r.amount) })));
+  for (const r of out) {
+    if (I.TRANSFER_RE.test(r.description)) r.kind = 'transfer';
+    r.category_id = r.kind === 'transfer' ? null : suggest(r.kind, r.description);
+    r.exact = !!fpExists.get(r.fingerprint);
+    const n = !r.exact && r.kind !== 'transfer' ? near.get(r.kind, r.amount, r.date, r.date) : null;
+    r.possibleDuplicate = n ? `${n.date} ${n.description}` : null;
+    r.include = !r.exact && !r.possibleDuplicate;
+  }
+  return { signature, savedMapping: !!saved, mapping, headers: mapping.headers, sample: rows.slice(0, 6), rows: out, errors };
+}
+
+function csvCommit(body, user) {
+  const rows = Array.isArray(body.rows) ? body.rows.filter((r) => r.include) : [];
+  const account = String(body.account || '').slice(0, 60);
+  return D.tx(db, () => {
+    if (body.signature && body.mapping) {
+      const { headers, ...m } = body.mapping;
+      db.prepare('INSERT INTO csv_mappings (signature, mapping) VALUES (?, ?) ON CONFLICT(signature) DO UPDATE SET mapping = excluded.mapping').run(String(body.signature), JSON.stringify(m));
+    }
+    const imp = Number(db.prepare('INSERT INTO imports (filename, account, kind, added, skipped, by_user, at) VALUES (?, ?, ?, 0, 0, ?, ?)').run(String(body.filename || 'bank.csv').slice(0, 200), account, 'csv', user.id, D.now()).lastInsertRowid);
+    let added = 0, skipped = 0;
+    for (const r of rows) {
+      const t = cleanTx({ ...r, account }, false);
+      t.fingerprint = typeof r.fingerprint === 'string' ? r.fingerprint.slice(0, 40) : D.fingerprint(t);
+      if (fpExists.get(t.fingerprint)) { skipped++; continue; }
+      D.insertTx(db, { ...t, source: 'csv', import_id: imp }, user.id); added++;
+    }
+    db.prepare('UPDATE imports SET added = ?, skipped = ? WHERE id = ?').run(added, skipped, imp);
+    D.audit(db, user.id, 'import-csv', { filename: body.filename, account, added, skipped });
+    return { added, skipped };
+  });
+}
+
+function exportCSV() {
+  const cats = new Map(db.prepare('SELECT id, name FROM categories').all().map((c) => [c.id, c.name]));
+  const q = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  const lines = ['date,kind,description,amount,category,note,account,paid_back_by,paid_back_amount'];
+  for (const t of db.prepare('SELECT * FROM transactions ORDER BY date, id').all()) lines.push([t.date, t.kind, q(t.description), t.amount, q(cats.get(t.category_id)), q(t.note), q(t.account), q(t.reimb_from), t.reimb_amount ?? ''].join(','));
+  return lines.join('\n');
+}
+
+// ---------- routes ----------
+async function api(req, res, p, user) {
+  const m = req.method;
+  if (p === '/api/data' && m === 'GET') return send(res, 200, loadAll(user));
+
+  if (p === '/api/transactions' && m === 'POST') {
+    const b = await json(req);
+    const id = D.insertTx(db, cleanTx(b, false), user.id);
+    D.audit(db, user.id, 'add', { id });
+    return send(res, 200, { ok: true, id });
+  }
+  if (p === '/api/transactions/bulk' && m === 'POST') {
+    const b = await json(req);
+    const ids = (b.ids || []).map(Number).filter(Boolean).slice(0, 5000);
+    const patch = cleanTx(b.patch || {}, true);
+    D.tx(db, () => { for (const id of ids) D.updateTx(db, id, patch, null, user.id); });
+    D.audit(db, user.id, 'bulk-edit', { ids: ids.length, fields: Object.keys(patch) });
+    return send(res, 200, { ok: true, count: ids.length });
+  }
+  let mm = p.match(/^\/api\/transactions\/(\d+)$/);
+  if (mm && m === 'PATCH') {
+    const b = await json(req);
+    const row = D.updateTx(db, +mm[1], cleanTx(b.patch || {}, true), b.version ?? null, user.id);
+    D.audit(db, user.id, 'edit', { id: +mm[1], fields: Object.keys(b.patch || {}) });
+    return send(res, 200, { ok: true, version: row.version });
+  }
+  if (mm && m === 'DELETE') {
+    const t = db.prepare('SELECT date, description, amount FROM transactions WHERE id = ?').get(+mm[1]);
+    db.prepare('DELETE FROM transactions WHERE id = ?').run(+mm[1]);
+    D.audit(db, user.id, 'delete', { id: +mm[1], ...t });
+    return send(res, 200, { ok: true });
+  }
+
+  if (p === '/api/categories' && m === 'POST') {
+    const b = await json(req);
+    if (!['expense', 'income'].includes(b.kind)) throw bad('Kind must be expense or income');
+    const role = b.kind === 'expense' ? (b.role === 'giving' ? 'giving' : 'spending') : (['earned', 'reimbursement', 'other'].includes(b.role) ? b.role : 'earned');
+    const id = D.ensureCategory(db, String(b.name || '').slice(0, 60), b.kind, role);
+    if (!id) throw bad('Name is required');
+    return send(res, 200, { ok: true, id });
+  }
+  mm = p.match(/^\/api\/categories\/(\d+)$/);
+  if (mm && m === 'PATCH') {
+    const b = await json(req);
+    const c = db.prepare('SELECT * FROM categories WHERE id = ?').get(+mm[1]);
+    if (!c) throw bad('Not found', 404);
+    const roles = c.kind === 'expense' ? ['spending', 'giving'] : ['earned', 'reimbursement', 'other'];
+    const next = {
+      name: 'name' in b ? String(b.name || '').trim().slice(0, 60) || c.name : c.name,
+      role: 'role' in b && roles.includes(b.role) ? b.role : c.role,
+      budget: 'budget' in b ? (b.budget === '' || b.budget == null ? null : Math.max(0, Number(b.budget) || 0)) : c.budget,
+      archived: 'archived' in b ? (b.archived ? 1 : 0) : c.archived,
+    };
+    db.prepare('UPDATE categories SET name = ?, role = ?, budget = ?, archived = ? WHERE id = ?').run(next.name, next.role, next.budget, next.archived, c.id);
+    D.audit(db, user.id, 'category', { id: c.id, ...next });
+    return send(res, 200, { ok: true });
+  }
+
+  if (p === '/api/settings' && m === 'POST') {
+    const b = await json(req);
+    if ('tithePct' in b) { const v = Number(b.tithePct); if (!(v >= 0 && v <= 1)) throw bad('Tithe must be between 0 and 100%'); D.setSetting(db, 'tithePct', v); }
+    if ('dismissed' in b && Array.isArray(b.dismissed)) D.setSetting(db, 'dismissed', b.dismissed.map(String).slice(0, 2000));
+    D.audit(db, user.id, 'settings', Object.keys(b));
+    return send(res, 200, { ok: true });
+  }
+
+  if (p === '/api/import/workbook' && m === 'POST') {
+    const buf = await readBody(req, 40e6);
+    const name = decodeURIComponent(req.headers['x-filename'] || 'budget.xlsx').slice(0, 200);
+    return send(res, 200, await importWorkbook(buf, name, user));
+  }
+  if (p === '/api/import/csv/preview' && m === 'POST') return send(res, 200, csvPreview(await json(req, 20e6)));
+  if (p === '/api/import/csv/commit' && m === 'POST') return send(res, 200, csvCommit(await json(req, 20e6), user));
+
+  if (p === '/api/receipts' && m === 'GET') return send(res, 200, R.list(db).slice(0, 100));
+  if (p === '/api/receipts' && m === 'POST') return send(res, 200, R.create(db, RECEIPT_DIR, await json(req, 25e6), user.id));
+  mm = p.match(/^\/api\/receipts\/(\d+)(\/image|\/candidates)?$/);
+  if (mm && m === 'GET' && mm[2] === '/image') {
+    const f = R.imagePath(db, RECEIPT_DIR, +mm[1]);
+    if (!f || !fs.existsSync(f)) return send(res, 404, { error: 'No photo' });
+    const ext = path.extname(f).slice(1);
+    return send(res, 200, await fsp.readFile(f), ext === 'png' ? 'image/png' : ext === 'heic' ? 'image/heic' : 'image/jpeg', { 'Cache-Control': 'private, max-age=86400' });
+  }
+  if (mm && m === 'GET' && mm[2] === '/candidates') { const r = R.get(db, +mm[1]); if (!r) throw bad('Not found', 404); return send(res, 200, R.candidates(db, r, 8)); }
+  if (mm && !mm[2] && m === 'GET') { const r = R.get(db, +mm[1]); if (!r) throw bad('Not found', 404); return send(res, 200, r); }
+  if (mm && !mm[2] && m === 'PATCH') return send(res, 200, R.update(db, +mm[1], await json(req), user.id));
+  if (mm && !mm[2] && m === 'DELETE') { R.remove(db, RECEIPT_DIR, +mm[1], user.id); return send(res, 200, { ok: true }); }
+
+  if (p === '/api/export.csv' && m === 'GET') return send(res, 200, exportCSV(), 'text/csv; charset=utf-8', { 'Content-Disposition': 'attachment; filename="household-finance-export.csv"' });
+  if (p === '/api/audit' && m === 'GET') return send(res, 200, db.prepare('SELECT a.at, a.action, a.detail, u.display_name who FROM audit a LEFT JOIN users u ON u.id = a.user_id ORDER BY a.id DESC LIMIT 200').all());
+
+  if (p === '/api/users' && m === 'POST') {
+    const b = await json(req);
+    const username = String(b.username || '').trim().toLowerCase();
+    if (!/^[a-z0-9._-]{2,40}$/.test(username)) throw bad('Username: 2 to 40 letters, numbers, dots, dashes');
+    if (!validPassword(b.password)) throw bad('Password must be at least 10 characters');
+    try {
+      db.prepare('INSERT INTO users (username, display_name, pw_hash, created_at) VALUES (?, ?, ?, ?)').run(username, String(b.displayName || username).slice(0, 60), D.hashPassword(b.password), D.now());
+    } catch { throw bad('That username is taken'); }
+    D.audit(db, user.id, 'add-user', username);
+    return send(res, 200, { ok: true });
+  }
+  if (p === '/api/password' && m === 'POST') {
+    const b = await json(req);
+    const row = db.prepare('SELECT pw_hash FROM users WHERE id = ?').get(user.id);
+    if (!D.checkPassword(String(b.current || ''), row.pw_hash)) throw bad('Current password is wrong');
+    if (!validPassword(b.next)) throw bad('New password must be at least 10 characters');
+    db.prepare('UPDATE users SET pw_hash = ? WHERE id = ?').run(D.hashPassword(b.next), user.id);
+    db.prepare('DELETE FROM sessions WHERE user_id = ?').run(user.id);
+    D.audit(db, user.id, 'password', '');
+    const token = D.createSession(db, user.id);
+    return send(res, 200, { ok: true }, 'application/json', { 'Set-Cookie': sessionCookie(req, token, 30 * 86400) });
+  }
+  return send(res, 404, { error: 'Not found' });
+}
+
+async function serveStatic(res, p) {
+  let file;
+  if (p === '/vendor/chart.js') file = path.join(path.dirname(require.resolve('chart.js')), 'chart.umd.js');
+  else {
+    const rel = p === '/' ? 'index.html' : decodeURIComponent(p.slice(1));
+    file = path.join(ROOT, 'public', rel);
+    if (!file.startsWith(path.join(ROOT, 'public') + path.sep)) return send(res, 403, 'Forbidden', 'text/plain');
+  }
+  try { send(res, 200, await fsp.readFile(file), MIME[path.extname(file)] || 'application/octet-stream'); }
+  catch { send(res, 404, 'Not found', 'text/plain'); }
+}
+
+const server = http.createServer(async (req, res) => {
+  const url = new URL(req.url, 'http://x');
+  const p = url.pathname;
+  try {
+    if (p === '/healthz') return send(res, 200, { ok: true });
+    if (!p.startsWith('/api/')) return serveStatic(res, p);
+
+    // Writes must come from this app's own page (blocks cross-site requests).
+    if (req.method !== 'GET') {
+      if (req.headers['x-requested-with'] !== 'hf') return send(res, 403, { error: 'Forbidden' });
+      const origin = req.headers.origin;
+      if (origin && new URL(origin).host !== req.headers.host) return send(res, 403, { error: 'Forbidden' });
+    }
+    const token = cookies(req).hf_session;
+    const ip = req.socket.remoteAddress;
+
+    if (p === '/api/session' && req.method === 'GET') {
+      refreshSetupCode();
+      return send(res, 200, { user: D.sessionUser(db, token), needsSetup: !!setupCode });
+    }
+    if (p === '/api/setup' && req.method === 'POST') {
+      refreshSetupCode();
+      const b = await json(req);
+      if (!setupCode) throw bad('Setup is already done.', 403);
+      if (throttled(`ip:${ip}`)) throw bad('Too many tries. Wait 15 minutes.', 429);
+      const given = String(b.setupCode || '').trim().toUpperCase();
+      if (given.length !== setupCode.length || !crypto.timingSafeEqual(Buffer.from(given), Buffer.from(setupCode))) { noteFail(`ip:${ip}`); throw bad('Setup code is wrong. It is printed in the app\'s logs.', 403); }
+      const username = String(b.username || '').trim().toLowerCase();
+      if (!/^[a-z0-9._-]{2,40}$/.test(username)) throw bad('Username: 2 to 40 letters, numbers, dots, dashes');
+      if (!validPassword(b.password)) throw bad('Password must be at least 10 characters');
+      const id = Number(db.prepare('INSERT INTO users (username, display_name, pw_hash, created_at) VALUES (?, ?, ?, ?)').run(username, String(b.displayName || username).slice(0, 60), D.hashPassword(b.password), D.now()).lastInsertRowid);
+      setupCode = null;
+      D.audit(db, id, 'setup', username);
+      return send(res, 200, { ok: true }, 'application/json', { 'Set-Cookie': sessionCookie(req, D.createSession(db, id), 30 * 86400) });
+    }
+    if (p === '/api/login' && req.method === 'POST') {
+      const b = await json(req);
+      const username = String(b.username || '').trim().toLowerCase();
+      if (throttled(`ip:${ip}`) || throttled(`u:${username}`)) throw bad('Too many tries. Wait 15 minutes.', 429);
+      const u = db.prepare('SELECT * FROM users WHERE username = ?').get(username);
+      const ok = u ? D.checkPassword(String(b.password || ''), u.pw_hash) : (D.checkPassword('x', D.hashPassword('y')), false);
+      if (!ok) { noteFail(`ip:${ip}`); noteFail(`u:${username}`); throw bad('Wrong username or password', 401); }
+      fails.delete(`u:${username}`);
+      D.audit(db, u.id, 'login', ip);
+      return send(res, 200, { ok: true }, 'application/json', { 'Set-Cookie': sessionCookie(req, D.createSession(db, u.id), 30 * 86400) });
+    }
+    if (p === '/api/logout' && req.method === 'POST') {
+      D.endSession(db, token);
+      return send(res, 200, { ok: true }, 'application/json', { 'Set-Cookie': sessionCookie(req, '', 0) });
+    }
+
+    const user = D.sessionUser(db, token);
+    if (!user) return send(res, 401, { error: 'Please sign in' });
+    return await api(req, res, p, user);
+  } catch (e) {
+    const status = e.status || 500;
+    if (status === 500) console.error(e);
+    return send(res, status, { error: status === 500 ? 'Something went wrong on the server.' : e.message });
+  }
+});
+
+if (require.main === module) {
+  server.listen(PORT, HOST, () => console.log(`Household Finance listening on http://${HOST}:${PORT} (data in ${DATA_DIR})`));
+  const stop = () => { server.close(); db.close(); process.exit(0); };
+  process.on('SIGTERM', stop); process.on('SIGINT', stop);
+}
+
+module.exports = { server, db, _setupCode: () => setupCode };

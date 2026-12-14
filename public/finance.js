@@ -1,0 +1,238 @@
+// All the money math. Pure functions so they can be tested in Node.
+//
+// Key rules:
+// - "Your spending" leaves out the part of a purchase someone pays you back
+//   for (reimb_amount), so flow-through purchases never inflate averages.
+// - Reimbursement deposits are not income; transfers are ignored.
+// - Tithe is a percentage of earned income (categories with role "earned").
+
+export const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const sum = (xs, f = (x) => x) => xs.reduce((s, x) => s + (f(x) || 0), 0);
+const r2 = (n) => Math.round(n * 100) / 100;
+export const monthKey = (d) => d.slice(0, 7);
+function addMonths(key, n) { const [y, m] = key.split('-').map(Number); const d = new Date(Date.UTC(y, m - 1 + n, 1)); return d.toISOString().slice(0, 7); }
+const median = (xs) => { if (!xs.length) return 0; const s = [...xs].sort((a, b) => a - b); const h = s.length >> 1; return s.length % 2 ? s[h] : (s[h - 1] + s[h]) / 2; };
+
+export function vendorKey(desc) {
+  return String(desc || '').toUpperCase()
+    .replace(/^(DP|CONTACTLESS INTERAC PURCHASE|INTERAC PURCHASE|DEBIT MASTERCARD PURCHASE|POS PURCHASE|POINT OF SALE PURCHASE|VISA DEBIT PURCHASE|SQ \*|SP |PAYPAL \*|TST\*)\s*-?\s*/g, '')
+    .split(/\s+/).filter((w) => !/\d/.test(w)).join(' ') // store numbers, order codes
+    .replace(/[#*]+/g, ' ').replace(/\b(AB|BC|ON|CA|CANADA|INC)\b/g, ' ')
+    .replace(/[^A-Z ]+/g, ' ').replace(/\s+/g, ' ').trim().split(' ').slice(0, 2).join(' ');
+}
+
+// The part of an expense that is someone else's (paid back to you).
+export const flowPart = (t) => (t.kind === 'expense' && t.reimb_from ? (t.reimb_amount ?? t.amount) : 0);
+
+export function enrich(data) {
+  const cats = new Map(data.categories.map((c) => [c.id, c]));
+  return data.transactions.map((t) => {
+    const c = cats.get(t.category_id) || null;
+    const role = t.kind === 'transfer' ? 'transfer' : c ? c.role : t.kind === 'expense' ? 'spending' : 'other';
+    const flow = flowPart(t);
+    return {
+      ...t, cat: c, role, month: monthKey(t.date),
+      own: t.kind === 'expense' && role === 'spending' ? t.amount - flow : 0, // your real spending
+      giving: t.kind === 'expense' && role === 'giving' ? t.amount : 0,
+      flowOut: flow,
+      earned: t.kind === 'income' && role === 'earned' ? t.amount : 0,
+      otherIn: t.kind === 'income' && role === 'other' ? t.amount : 0,
+      reimbIn: t.kind === 'income' && role === 'reimbursement' ? t.amount : 0,
+      gross: t.kind === 'expense' && role === 'spending' ? t.amount : 0, // what a plain spreadsheet would count (giving shown separately)
+    };
+  });
+}
+
+function monthTotals(txs) {
+  return {
+    earned: sum(txs, (t) => t.earned), otherIn: sum(txs, (t) => t.otherIn), reimbIn: sum(txs, (t) => t.reimbIn),
+    spending: sum(txs, (t) => t.own), giving: sum(txs, (t) => t.giving), flowOut: sum(txs, (t) => t.flowOut), gross: sum(txs, (t) => t.gross),
+  };
+}
+
+// Months that are over (before today's month), from the first month with data.
+function completeMonths(all, year, today) {
+  const cur = monthKey(today);
+  const first = all.length ? all.reduce((m, t) => (t.month < m ? t.month : m), '9999') : cur;
+  const out = [];
+  for (let m = 1; m <= 12; m++) { const k = `${year}-${String(m).padStart(2, '0')}`; if (k < cur && k >= first) out.push(k); }
+  return out;
+}
+
+export function buildModel(data, opts = {}) {
+  const today = opts.today || new Date().toISOString().slice(0, 10);
+  const all = enrich(data);
+  const years = [...new Set(all.map((t) => +t.date.slice(0, 4)))].sort();
+  const year = opts.year && years.includes(opts.year) ? opts.year : years.includes(+today.slice(0, 4)) ? +today.slice(0, 4) : years.at(-1) || +today.slice(0, 4);
+  const pct = data.settings?.tithePct ?? 0.1;
+  const inYear = all.filter((t) => t.date.startsWith(String(year)));
+  const done = completeMonths(all, year, today);
+  const curMonth = monthKey(today);
+
+  // ----- months -----
+  let cumOwed = 0, cumGiven = 0;
+  const months = MONTHS.map((name, i) => {
+    const key = `${year}-${String(i + 1).padStart(2, '0')}`;
+    const tx = inYear.filter((t) => t.month === key);
+    const m = monthTotals(tx);
+    const titheOwed = m.earned * pct;
+    cumOwed += titheOwed; cumGiven += m.giving;
+    return { key, name, ...m, saved: m.earned + m.otherIn - m.spending - m.giving, titheOwed, titheGiven: m.giving, cumOwed, cumGiven, complete: done.includes(key), current: key === curMonth, hasData: tx.length > 0 };
+  });
+  const ytd = monthTotals(inYear);
+  const doneTx = inYear.filter((t) => done.includes(t.month));
+  const doneTotals = monthTotals(doneTx);
+  const n = done.length || 1;
+  const avg = {
+    months: done.length,
+    earned: doneTotals.earned / n, income: (doneTotals.earned + doneTotals.otherIn) / n,
+    spending: doneTotals.spending / n, giving: doneTotals.giving / n,
+    gross: doneTotals.gross / n, flowOut: doneTotals.flowOut / n, reimbIn: doneTotals.reimbIn / n,
+  };
+  avg.saved = avg.income - avg.spending - avg.giving;
+  avg.savingsRate = avg.income ? avg.saved / avg.income : null;
+
+  // ----- tithe -----
+  const thisMonth = months.find((m) => m.current) || null;
+  const tithe = {
+    pct, owedYTD: ytd.earned * pct, givenYTD: ytd.giving, balance: ytd.earned * pct - ytd.giving,
+    thisMonthOwed: thisMonth ? thisMonth.titheOwed : null, thisMonthGiven: thisMonth ? thisMonth.titheGiven : null,
+    earnedYTD: ytd.earned, monthlyAvg: avg.earned * pct,
+    hasGivingCategory: data.categories.some((c) => c.kind === 'expense' && c.role === 'giving' && !c.archived),
+  };
+
+  // ----- categories (spending) -----
+  const last6 = Array.from({ length: 6 }, (_, i) => addMonths(curMonth, -6 + i)); // six complete months before this one
+  const firstMonth = all.length ? all.reduce((m, t) => (t.month < m ? t.month : m), '9999') : curMonth;
+  const last12 = Array.from({ length: 12 }, (_, i) => addMonths(curMonth, -12 + i)).filter((k) => k >= firstMonth);
+  const spendCats = data.categories.filter((c) => c.kind === 'expense' && c.role === 'spending');
+  const categories = spendCats.map((c) => {
+    const tx = all.filter((t) => t.category_id === c.id);
+    const byMonth = (k) => sum(tx.filter((t) => t.month === k), (t) => t.own);
+    const monthly = months.map((m) => byMonth(m.key));
+    const doneVals = done.map(byMonth);
+    const recent = last6.map(byMonth);
+    const year12 = last12.map(byMonth);
+    // trends ignore single big purchases (a trip, a laptop) so they show habits
+    const big = (t) => t.own >= 400;
+    // refunds can make a month negative; a month never counts as less than $0
+    const steady = (k) => Math.max(0, sum(tx.filter((t) => t.month === k && !big(t)), (t) => t.own));
+    const recentSteady = last6.map(steady);
+    const ownYTD = sum(tx.filter((t) => t.date.startsWith(String(year))), (t) => t.own);
+    const grossYTD = sum(tx.filter((t) => t.date.startsWith(String(year))), (t) => t.gross);
+    return {
+      id: c.id, name: c.name, budget: c.budget, archived: !!c.archived, monthly,
+      ytd: ownYTD, grossYTD, flowYTD: grossYTD - ownYTD,
+      avg: sum(doneVals) / n, typical: median(doneVals),
+      recentAvg: sum(recent) / 6, recentTypical: median(recent),
+      last3: sum(recentSteady.slice(3)) / 3, prev3: sum(recentSteady.slice(0, 3)) / 3,
+      avg12: last12.length ? sum(year12) / last12.length : 0, months12: last12.length,
+      thisMonth: byMonth(curMonth),
+      count: tx.length,
+    };
+  }).filter((c) => !c.archived || c.ytd);
+  categories.sort((a, b) => b.avg - a.avg);
+
+  // ----- reimbursements: who owes you -----
+  const people = new Map();
+  const person = (name) => { if (!people.has(name)) people.set(name, { name, items: [], received: [], owed: 0, paid: 0 }); return people.get(name); };
+  for (const t of all) {
+    if (t.kind === 'expense' && t.reimb_from) { const p = person(t.reimb_from); p.items.push(t); p.owed += t.flowOut; }
+    if (t.kind === 'income' && t.role === 'reimbursement') { const p = person(t.reimb_from || 'Unknown'); p.received.push(t); p.paid += t.amount; }
+  }
+  const ledger = [...people.values()].map((p) => ({ ...p, balance: r2(p.owed - p.paid), last: [...p.items, ...p.received].map((t) => t.date).sort().at(-1) || '' }))
+    .sort((a, b) => Math.abs(b.balance) - Math.abs(a.balance));
+  const dismissed = new Set(data.settings?.dismissed || []);
+  const suggestions = all.filter((t) => t.kind === 'expense' && t.reimb_suggested && !t.reimb_from && !dismissed.has(`flow:${t.id}`));
+
+  const model = {
+    year, years, today, curMonth, months, ytd, avg, done, tithe, categories, ledger, suggestions,
+    owedToYou: sum(ledger.filter((p) => p.balance > 0.005), (p) => p.balance),
+    flowYTD: ytd.flowOut, reimbYTD: ytd.reimbIn,
+    uncategorized: all.filter((t) => t.kind !== 'transfer' && !t.category_id).length,
+  };
+  model.insights = insights(model, all, data, last6, dismissed);
+  return model;
+}
+
+// ---------- suggestions ----------
+
+const ESSENTIAL = /rent|mortgage|debt|loan|insurance|utilit|phone|internet|tax|medical|groceries|gas|car maint|home maint|childcare|tuition/i;
+const roundUp = (x) => (x < 100 ? Math.ceil(x / 5) * 5 : x < 500 ? Math.ceil(x / 10) * 10 : Math.ceil(x / 25) * 25);
+
+export function recurring(all, curMonth) {
+  const window = Array.from({ length: 6 }, (_, i) => addMonths(curMonth, -6 + i));
+  const groups = new Map();
+  for (const t of all) {
+    if (t.kind !== 'expense' || t.own <= 0 || !window.includes(t.month)) continue;
+    const k = vendorKey(t.description) || t.description.toUpperCase().slice(0, 20);
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(t);
+  }
+  const out = [];
+  for (const [k, tx] of groups) {
+    const months = new Set(tx.map((t) => t.month));
+    if (months.size < 3) continue;
+    const amts = tx.map((t) => t.own);
+    const med = median(amts);
+    if (!(med > 0) || Math.max(...amts) / Math.min(...amts) > 1.6) continue; // same-ish amount each time
+    const perMonth = sum(amts) / 6;
+    out.push({ key: k, name: tx[0].description, category: tx[0].cat?.name || '', months: months.size, typical: med, monthly: perMonth, yearly: perMonth * 12, last: tx.map((t) => t.date).sort().at(-1) });
+  }
+  return out.sort((a, b) => b.yearly - a.yearly);
+}
+
+function insights(M, all, data, last6, dismissed) {
+  const out = [];
+  const add = (x) => { if (!dismissed.has(x.id)) out.push(x); };
+  const have6 = last6.filter((k) => all.some((t) => t.month === k)).length;
+
+  // Tithe behind
+  if (M.tithe.earnedYTD > 0) {
+    if (!M.tithe.hasGivingCategory) add({ id: 'tithe-cat', kind: 'tithe', title: 'Add a giving category to track tithe', detail: 'Tithe given is counted from expenses in a category marked "Giving" (Settings → Categories).', impact: 0 });
+    else if (M.tithe.balance > 1) add({ id: `tithe-${M.year}`, kind: 'tithe', label: 'to give', title: `Tithe: ${money(M.tithe.balance)} left to give for ${M.year}`, detail: `10% of ${money(M.tithe.earnedYTD)} earned is ${money(M.tithe.owedYTD)}; ${money(M.tithe.givenYTD)} given so far. About ${money(M.tithe.monthlyAvg)} a month at your usual income.`, impact: M.tithe.balance });
+  }
+
+  // Money owed back
+  const owing = M.ledger.filter((p) => p.balance > 5 && p.name !== 'Unknown');
+  if (owing.length) add({ id: `owed-${owing.map((p) => p.name).join(',')}-${Math.round(M.owedToYou)}`, kind: 'reimb', label: 'owed to you', title: `${money(M.owedToYou)} is still owed back to you`, detail: owing.slice(0, 6).map((p) => `${p.name} ${money(p.balance)}`).join(' · '), impact: M.owedToYou, link: '#reimbursements' });
+
+  if (have6 >= 3) {
+    for (const c of M.categories) {
+      if (c.recentAvg < 15 && !c.budget) continue;
+      const typical = c.recentTypical, avg = c.recentAvg;
+      if (c.budget && typical > c.budget * 1.25 && typical - c.budget > 20) {
+        add({ id: `budget-low-${c.id}-${roundUp(typical)}`, kind: 'budget', label: 'over budget a year', title: `${c.name}: budget of ${money(c.budget)} is below a typical month (${money(typical)})`, detail: `Over the last 6 months you averaged ${money(avg)}/month (typical month ${money(typical)}). Either raise the budget to about ${money(roundUp(typical))} or decide where to cut back.`, impact: (typical - c.budget) * 12, action: { categoryId: c.id, budget: roundUp(typical) } });
+      } else if (c.budget && c.months12 >= 6 && c.avg12 < c.budget * 0.6 && c.budget - c.avg12 > 20) {
+        const nb = roundUp(Math.max(c.avg12, typical));
+        add({ id: `budget-high-${c.id}-${nb}`, kind: 'budget', title: `${c.name}: you spend less than the ${money(c.budget)} budget`, detail: `The last ${c.months12} months averaged ${money(c.avg12)}/month. Lowering the budget to about ${money(nb)} frees ${money(c.budget - nb)} a month for savings or giving.`, impact: 0, label: '', action: { categoryId: c.id, budget: nb } });
+      } else if (!c.budget && avg >= 25) {
+        add({ id: `budget-none-${c.id}`, kind: 'budget', title: `${c.name} has no budget`, detail: `You've averaged ${money(avg)}/month over the last 6 months.`, impact: 0, action: { categoryId: c.id, budget: roundUp(Math.max(avg, typical)) } });
+      }
+      if (!/travel|vacation|holiday|trip/i.test(c.name) && c.last3 > c.prev3 * 1.3 && c.last3 - c.prev3 >= 75) {
+        const up = c.prev3 >= 50 ? `up ${Math.round((c.last3 / c.prev3 - 1) * 100)}%` : `up ${money(c.last3 - c.prev3)}/month`;
+        add({ id: `rising-${c.id}-${last6[5]}`, kind: 'trend', title: `${c.name} is ${up} lately`, detail: `${money(c.last3)}/month over the last 3 months vs ${money(c.prev3)}/month the 3 before (single purchases over $400 not counted).`, impact: (c.last3 - c.prev3) * 12, label: 'more a year' });
+      }
+    }
+  }
+
+  // Bank fees & interest
+  const yr = all.filter((t) => t.date.startsWith(String(M.year)) && t.kind === 'expense' && /\b(service fee|monthly fee|account fee|purchase interest|interest charge|cash advance interest|overdraft|nsf|annual fee|foreign transaction fee)\b/i.test(t.description));
+  if (yr.length) {
+    const tot = sum(yr, (t) => t.amount);
+    const interest = sum(yr.filter((t) => /interest/i.test(t.description)), (t) => t.amount);
+    add({ id: `fees-${M.year}-${Math.round(tot)}`, kind: 'fees', label: 'a year', title: `${money(tot)} in bank fees and interest this year`, detail: `${yr.length} charges${interest ? `, including ${money(interest)} credit card interest (pay the full balance each month to avoid it)` : ''}. A no-fee chequing account would save the monthly fees, about ${money((tot - interest) / Math.max(1, M.done.length) * 12)} a year.`, impact: tot / Math.max(1, M.done.length) * 12 });
+  }
+
+  // Subscriptions
+  const rec = recurring(all, M.curMonth).filter((r) => !ESSENTIAL.test(r.category) && r.monthly < 300);
+  if (rec.length) add({ id: `subs-${rec.length}-${Math.round(sum(rec, (r) => r.yearly))}`, kind: 'subs', label: 'a year', title: rec.length === 1 ? `${rec[0].name.slice(0, 40)} costs ${money(rec[0].yearly)} a year` : `${rec.length} repeating charges add up to ${money(sum(rec, (r) => r.yearly))} a year`, detail: rec.slice(0, 8).map((r) => `${r.name.slice(0, 32)} ~${money(r.typical)}`).join(' · ') + (rec.length === 1 ? '. Worth checking it\'s still used.' : '. Worth checking each one is still used.'), impact: sum(rec, (r) => r.yearly), link: '#insights' });
+
+  // Biggest flexible categories
+  const flex = M.categories.filter((c) => !ESSENTIAL.test(c.name) && c.recentAvg > 50).sort((a, b) => b.recentAvg - a.recentAvg).slice(0, 3);
+  if (flex.length) add({ id: `trim-${flex.map((c) => c.id).join('-')}`, kind: 'trim', label: 'could save a year', title: `Your biggest flexible categories: ${flex.map((c) => c.name).join(', ')}`, detail: flex.map((c) => `${c.name} ${money(c.recentAvg)}/mo (15% less saves ${money(c.recentAvg * 0.15 * 12)}/yr)`).join(' · '), impact: sum(flex, (c) => c.recentAvg * 0.15 * 12) });
+
+  return out.sort((a, b) => (b.impact || 0) - (a.impact || 0));
+}
+
+export const money = (n, d = 0) => (n == null || isNaN(n) ? '—' : (n < 0 ? '-$' : '$') + Math.abs(n).toLocaleString('en-CA', { minimumFractionDigits: d, maximumFractionDigits: d }));

@@ -1,0 +1,153 @@
+import Foundation
+
+/// What we could read off a receipt. Everything is editable before upload.
+struct ParsedReceipt: Equatable {
+    var store: String = ""
+    var date: Date? = nil
+    var total: Double? = nil
+    var items: [ParsedItem] = []
+}
+
+struct ParsedItem: Equatable, Identifiable {
+    var id = UUID()
+    var name: String
+    var amount: Double
+
+    static func == (a: ParsedItem, b: ParsedItem) -> Bool { a.name == b.name && abs(a.amount - b.amount) < 0.001 }
+}
+
+/// Turns receipt text lines (top to bottom) into store, date, total and items.
+/// Rules are deliberately simple and forgiving; the review screen fixes the rest.
+enum ReceiptParser {
+    static let knownStores: [(String, String)] = [
+        ("costco", "Costco"), ("walmart", "Walmart"), ("superstore", "Real Canadian Superstore"),
+        ("no frills", "No Frills"), ("nofrills", "No Frills"), ("save-on", "Save-On-Foods"), ("save on", "Save-On-Foods"),
+        ("safeway", "Safeway"), ("sobeys", "Sobeys"), ("t&t", "T&T Supermarket"), ("shoppers", "Shoppers Drug Mart"),
+        ("london drugs", "London Drugs"), ("canadian tire", "Canadian Tire"), ("dollarama", "Dollarama"),
+        ("wholesale club", "Wholesale Club"), ("co-op", "Co-op"), ("whole foods", "Whole Foods"), ("rexall", "Rexall"),
+        ("winners", "Winners"), ("home depot", "Home Depot"), ("ikea", "IKEA"), ("staples", "Staples"), ("best buy", "Best Buy"),
+    ]
+
+    /// Lines with these words are never items.
+    static let notItems = ["subtotal", "sub total", "sub-total", "total", "tax", "gst", "pst", "hst", "qst", "change due", "change",
+                           "cash", "visa", "mastercard", "master card", "debit", "credit", "amex", "balance", "tender", "payment",
+                           "approved", "auth", "card", "points", "rounding", "member", "account", "terminal", "invoice", "receipt",
+                           "thank you", "items sold", "number of items", "you saved", "total savings", "refund", "trans", "ref #",
+                           "aid:", "tvr", "pin verified", "customer copy", "merchant"]
+
+    static let priceAtEnd = try! NSRegularExpression(pattern: #"(-?)\$?\s?(\d{1,5}[.,]\d{2})\s*(-)?\s*(?:[A-Z*]{1,3})?\s*$"#)
+    static let weighLine = try! NSRegularExpression(pattern: #"(@|/\s?kg|/\s?lb|\bkg\b|\blb\b|^\s*\d+\s*[xX]\s)"#)
+
+    static func parse(lines raw: [String]) -> ParsedReceipt {
+        let lines = raw.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        var r = ParsedReceipt()
+        r.store = store(from: lines)
+        r.date = lines.lazy.compactMap { date(in: $0) }.first
+        r.total = total(from: lines)
+
+        var pendingName: String? = nil
+        for line in lines {
+            let low = line.lowercased()
+            if notItems.contains(where: { low.contains($0) }) { pendingName = nil; continue }
+            guard let (amount, rest) = price(in: line) else {
+                // a name on its own line; its price may be on the next (weighed items)
+                let letters = line.filter(\.isLetter).count
+                pendingName = letters >= 3 && line.filter(\.isNumber).count < letters ? cleanName(line) : nil
+                continue
+            }
+            // a discount line (e.g. Costco "TPD/445566 3.00-") comes right after the item it's for
+            if amount < 0, pendingName == nil, !r.items.isEmpty, r.items[r.items.count - 1].amount + amount >= 0 {
+                r.items[r.items.count - 1].amount = ((r.items[r.items.count - 1].amount + amount) * 100).rounded() / 100
+                continue
+            }
+            var name = cleanName(rest)
+            let isWeigh = weighLine.firstMatch(in: rest, range: NSRange(rest.startIndex..., in: rest)) != nil
+            if (name.filter(\.isLetter).count < 2 || isWeigh), let p = pendingName { name = p }
+            pendingName = nil
+            if name.filter(\.isLetter).count < 2 { continue }
+            r.items.append(ParsedItem(name: name, amount: amount))
+        }
+        // drop anything bigger than the total (usually a misread)
+        if let t = r.total { r.items.removeAll { $0.amount > t + 0.01 } }
+        return r
+    }
+
+    /// Price at the end of a line, and the text before it. "3.00-" and "-3.00" are negative.
+    static func price(in line: String) -> (Double, String)? {
+        let ns = line as NSString
+        guard let m = priceAtEnd.firstMatch(in: line, range: NSRange(location: 0, length: ns.length)) else { return nil }
+        let num = ns.substring(with: m.range(at: 2)).replacingOccurrences(of: ",", with: ".")
+        guard var v = Double(num) else { return nil }
+        let negBefore = m.range(at: 1).length > 0, negAfter = m.range(at: 3).location != NSNotFound && m.range(at: 3).length > 0
+        if negBefore || negAfter { v = -v }
+        let rest = ns.substring(to: m.range.location)
+        return (v, rest)
+    }
+
+    static func cleanName(_ s: String) -> String {
+        var t = s
+        // leading item numbers (Costco, Superstore) and stray symbols
+        t = t.replacingOccurrences(of: #"^\s*[E]?\s*\d{4,}\s*"#, with: "", options: .regularExpression)
+        t = t.replacingOccurrences(of: #"\s+\d+\s*@.*$"#, with: "", options: .regularExpression)
+        t = t.replacingOccurrences(of: #"[\$*]+"#, with: " ", options: .regularExpression)
+        t = t.replacingOccurrences(of: #"\s{2,}"#, with: " ", options: .regularExpression)
+        return t.trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
+    }
+
+    static func store(from lines: [String]) -> String {
+        let top = lines.prefix(8).map { $0.lowercased() }
+        for (key, name) in knownStores where top.contains(where: { $0.contains(key) }) { return name }
+        for line in lines.prefix(5) {
+            let letters = line.filter(\.isLetter).count
+            if letters >= 3 && Double(letters) / Double(max(1, line.count)) > 0.5 && !line.lowercased().contains("welcome") {
+                return line.capitalized
+            }
+        }
+        return ""
+    }
+
+    static func total(from lines: [String]) -> Double? {
+        // last line saying TOTAL (not subtotal / savings / items) wins
+        var found: Double? = nil
+        for line in lines {
+            let low = line.lowercased()
+            guard low.contains("total") || low.contains("balance due") || low.contains("amount due") else { continue }
+            if low.contains("sub") || low.contains("saving") || low.contains("items") || low.contains("tax") { continue }
+            if let (v, _) = price(in: line), v > 0 { found = v }
+        }
+        if found != nil { return found }
+        // otherwise: the amount charged to the card
+        for line in lines.reversed() {
+            let low = line.lowercased()
+            if ["visa", "mastercard", "debit", "amount", "interac"].contains(where: { low.contains($0) }), let (v, _) = price(in: line), v > 0 { return v }
+        }
+        return nil
+    }
+
+    static let monthNames = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
+
+    static func date(in line: String) -> Date? {
+        let s = line.lowercased()
+        func make(_ y: Int, _ m: Int, _ d: Int) -> Date? {
+            let year = y < 100 ? 2000 + y : y
+            guard (1...12).contains(m), (1...31).contains(d), (2000...2100).contains(year) else { return nil }
+            var c = DateComponents(); c.year = year; c.month = m; c.day = d; c.hour = 12
+            var cal = Calendar(identifier: .gregorian); cal.timeZone = TimeZone(identifier: "UTC")!
+            return cal.date(from: c)
+        }
+        func groups(_ pattern: String) -> [String]? {
+            guard let re = try? NSRegularExpression(pattern: pattern), let m = re.firstMatch(in: s, range: NSRange(s.startIndex..., in: s)) else { return nil }
+            return (1..<m.numberOfRanges).map { i in Range(m.range(at: i), in: s).map { String(s[$0]) } ?? "" }
+        }
+        if let g = groups(#"\b(20\d{2})[-/.](\d{1,2})[-/.](\d{1,2})\b"#) { return make(Int(g[0])!, Int(g[1])!, Int(g[2])!) }
+        if let g = groups(#"\b(\d{1,2})[-/.](\d{1,2})[-/.](\d{2,4})\b"#) {
+            let a = Int(g[0])!, b = Int(g[1])!, y = Int(g[2])!
+            return a > 12 ? make(y, b, a) : make(y, a, b) // month first unless the first number can't be a month
+        }
+        if let g = groups(#"\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s*(\d{1,2})\b,?\s*(20\d{2}|\d{2})\b"#),
+           let m = monthNames.firstIndex(of: g[0]) { return make(Int(g[2])!, m + 1, Int(g[1])!) }
+        if let g = groups(#"\b(\d{1,2})\s*(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?,?\s*(20\d{2}|\d{2})\b"#),
+           let m = monthNames.firstIndex(of: g[1]) { return make(Int(g[2])!, m + 1, Int(g[0])!) }
+        return nil
+    }
+}

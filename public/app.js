@@ -1,0 +1,652 @@
+import { buildModel, recurring, enrich, money, MONTHS, flowPart } from './finance.js?v=2';
+
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const css = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const m0 = (n) => money(n), m2 = (n) => money(n, 2);
+const pct = (n, d = 0) => (n == null || !isFinite(n) ? '—' : `${(n * 100).toFixed(d)}%`);
+const fmtDate = (d, o = { month: 'short', day: 'numeric', year: 'numeric' }) => (d ? new Date(`${d}T12:00:00Z`).toLocaleDateString('en-CA', { ...o, timeZone: 'UTC' }) : '');
+
+const state = {
+  data: null, model: null, tab: 'overview', charts: [],
+  year: +new URLSearchParams(location.search).get('year') || null,
+  tx: { q: '', month: '', cat: '', view: 'all', limit: 200 },
+  csv: null,
+};
+
+// ---------- api ----------
+async function api(path, opts = {}) {
+  const res = await fetch(path, { credentials: 'same-origin', ...opts, headers: { 'X-Requested-With': 'hf', ...(opts.body && typeof opts.body === 'string' ? { 'Content-Type': 'application/json' } : {}), ...(opts.headers || {}) } });
+  if (res.status === 401 && !path.startsWith('/api/login') && !path.startsWith('/api/setup')) { showAuth(); throw new Error('Please sign in'); }
+  const ct = res.headers.get('content-type') || '';
+  const body = ct.includes('json') ? await res.json() : await res.text();
+  if (!res.ok) throw new Error(body.error || `Request failed (${res.status})`);
+  return body;
+}
+const post = (p, b) => api(p, { method: 'POST', body: JSON.stringify(b) });
+const patch = (p, b) => api(p, { method: 'PATCH', body: JSON.stringify(b) });
+
+function toast(msg, ms = 2600) {
+  const t = $('#toast'); t.textContent = msg; t.hidden = false;
+  clearTimeout(toast.t); toast.t = setTimeout(() => (t.hidden = true), ms);
+}
+async function act(fn, okMsg) {
+  try { const r = await fn(); if (okMsg) toast(okMsg); return r; } catch (e) { toast(e.message, 5000); throw e; }
+}
+
+// ---------- auth ----------
+async function boot() {
+  const s = await api('/api/session');
+  if (!s.user) return showAuth(s.needsSetup);
+  state.me = s.user;
+  $('#auth').hidden = true; $('#app').hidden = false;
+  await reload();
+}
+function showAuth(setup = false) {
+  $('#app').hidden = true; $('#auth').hidden = false;
+  $('#authTitle').textContent = setup ? 'Create the first account' : 'Sign in';
+  $('#authHelp').textContent = setup ? 'Enter the setup code from the app\'s logs (TrueNAS: Apps → household-budget → Logs). You can add a second person in Settings afterwards.' : '';
+  $('#setupCodeField').hidden = !setup; $('#nameField').hidden = !setup;
+  $('#authBtn').textContent = setup ? 'Create account' : 'Sign in';
+  $('#authForm').dataset.mode = setup ? 'setup' : 'login';
+  $('[name=password]', $('#authForm')).autocomplete = setup ? 'new-password' : 'current-password';
+}
+$('#authForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const f = Object.fromEntries(new FormData(e.target));
+  const err = $('#authError'); err.hidden = true;
+  try {
+    await post(e.target.dataset.mode === 'setup' ? '/api/setup' : '/api/login', f);
+    e.target.reset(); boot();
+  } catch (x) { err.textContent = x.message; err.hidden = false; }
+});
+$('#logoutBtn').onclick = async () => { await post('/api/logout', {}); location.hash = ''; showAuth(); };
+
+// ---------- load & render ----------
+async function reload() {
+  state.data = await api('/api/data');
+  rebuild();
+}
+function rebuild() {
+  const d = state.data;
+  state.cats = new Map(d.categories.map((c) => [c.id, c]));
+  state.users = new Map(d.users.map((u) => [u.id, u.display_name]));
+  state.receiptByTx = new Map();
+  for (const r of d.receipts) if (r.tx_id) { if (!state.receiptByTx.has(r.tx_id)) state.receiptByTx.set(r.tx_id, []); state.receiptByTx.get(r.tx_id).push(r); }
+  state.model = buildModel(d, { year: state.year });
+  render();
+}
+
+function render() {
+  const M = state.model;
+  state.charts.forEach((c) => c.destroy()); state.charts = [];
+  $('#yearSelect').innerHTML = (M.years.length ? M.years : [M.year]).map((y) => `<option ${y === M.year ? 'selected' : ''}>${y}</option>`).join('');
+  const last = state.data.transactions[0];
+  $('#meta').textContent = `${state.me.display_name} · ${state.data.transactions.length.toLocaleString()} transactions${last ? ` · latest ${fmtDate(last.date)}` : ''}`;
+  const tab = (location.hash || '#overview').slice(1).split('?')[0];
+  state.tab = $(`[data-page="${tab}"]`) ? tab : 'overview';
+  $$('#tabs a').forEach((a) => a.setAttribute('aria-selected', String(a.dataset.tab === state.tab)));
+  $$('[data-page]').forEach((s) => (s.hidden = s.dataset.page !== state.tab));
+  if (!state.data.transactions.length && !['import', 'settings'].includes(state.tab)) return renderEmpty();
+  ({ overview: renderOverview, transactions: renderTransactions, reimbursements: renderReimb, receipts: renderReceipts, insights: renderInsights, import: renderImport, settings: renderSettings })[state.tab]();
+}
+function renderEmpty() {
+  $(`#tab-${state.tab}`).innerHTML = `<div class="card empty-state"><h2>No transactions yet</h2><p>Start by importing your budget spreadsheet (for history) or a CSV from your bank.</p><p><a class="btn primary" href="#import">Go to Import</a></p></div>`;
+}
+window.addEventListener('hashchange', () => state.data && render());
+$('#yearSelect').onchange = (e) => { state.year = +e.target.value; const u = new URL(location); u.searchParams.set('year', state.year); history.replaceState(null, '', u); rebuild(); };
+
+// ---------- charts ----------
+const chartMeta = new WeakMap();
+function htmlTooltip(ctx) {
+  const tip = $('#tooltip'), t = ctx.tooltip;
+  if (!t || t.opacity === 0) { tip.hidden = true; return; }
+  const meta = chartMeta.get(ctx.chart) || {};
+  const rows = (t.dataPoints || []).filter((p) => p.raw != null).map((p) => {
+    const c = p.dataset._swatch || p.dataset.borderColor || p.dataset.backgroundColor;
+    return `<div class="t-row"><span class="k"><i class="swatch" style="background:${c}"></i>${esc(p.dataset.label)}</span><span class="v">${m0(p.raw)}</span></div>`;
+  });
+  const idx = t.dataPoints?.[0]?.dataIndex;
+  tip.innerHTML = `<div class="t-title">${esc(t.title?.[0] || '')}</div>${rows.join('')}${meta.extra && idx != null ? meta.extra(idx) : ''}`;
+  tip.hidden = false;
+  const r = ctx.chart.canvas.getBoundingClientRect();
+  let x = r.left + t.caretX + 14, y = r.top + t.caretY - 10;
+  if (x + tip.offsetWidth > innerWidth - 8) x = r.left + t.caretX - tip.offsetWidth - 14;
+  if (y + tip.offsetHeight > innerHeight - 8) y = innerHeight - tip.offsetHeight - 8;
+  tip.style.left = `${Math.max(8, x)}px`; tip.style.top = `${Math.max(8, y)}px`;
+}
+function chartOpts(extra = {}) {
+  const t2 = css('--text-secondary');
+  return {
+    responsive: true, maintainAspectRatio: false, animation: false,
+    interaction: { mode: 'index', intersect: false },
+    plugins: { legend: { display: false }, tooltip: { enabled: false, external: htmlTooltip } },
+    scales: {
+      x: { grid: { display: false }, ticks: { color: t2 }, border: { color: css('--border') }, ...(extra.x || {}) },
+      y: { grid: { color: css('--grid') }, border: { display: false }, ticks: { color: t2, callback: (v) => (Math.abs(v) >= 1000 ? `$${Math.round(v / 1000)}k` : `$${v}`) }, ...(extra.y || {}) },
+    },
+    ...(extra.options || {}),
+  };
+}
+function makeChart(canvas, config, meta = {}) {
+  const c = new Chart(canvas, config); chartMeta.set(c, meta);
+  canvas.addEventListener('mouseleave', () => ($('#tooltip').hidden = true));
+  state.charts.push(c); return c;
+}
+const bar = (o) => ({ type: 'bar', borderRadius: 3, borderSkipped: 'start', borderWidth: 0, categoryPercentage: 0.72, barPercentage: 0.92, ...o });
+
+// ---------- overview ----------
+function renderOverview() {
+  const M = state.model, A = M.avg, T = M.tithe;
+  const el = $('#tab-overview');
+  const top = M.insights.slice(0, 3);
+  const catRows = M.categories.filter((c) => c.ytd || c.budget).map((c) => {
+    const ratio = c.budget ? c.avg / c.budget : null;
+    return `<tr data-cat="${c.id}" class="clickable">
+      <td>${esc(c.name)}</td>
+      <td>${c.budget ? m0(c.budget) : '<span class="muted">—</span>'}</td>
+      <td>${m0(c.thisMonth)}</td>
+      <td><b>${m0(c.avg)}</b></td>
+      <td>${m0(c.typical)}</td>
+      <td class="barcell">${c.budget ? `<div class="bar small" title="${pct(ratio)} of budget"><i style="width:${Math.min(100, ratio * 100)}%;background:${ratio > 1.1 ? 'var(--critical)' : ratio > 0.9 ? 'var(--warning)' : 'var(--good)'}"></i></div>` : ''}</td>
+      <td>${m0(c.ytd)}</td>
+      <td class="muted">${c.flowYTD > 0.5 ? m0(c.flowYTD) : ''}</td>
+    </tr>`;
+  }).join('');
+
+  el.innerHTML = `
+    ${M.uncategorized ? `<div class="banner">${M.uncategorized} transaction${M.uncategorized === 1 ? ' needs' : 's need'} a category. <a href="#transactions" data-view="uncat">Sort them →</a></div>` : ''}
+    <div class="group-label">${M.year} · monthly averages over ${A.months} finished month${A.months === 1 ? '' : 's'}</div>
+    <div class="kpis">
+      <div class="kpi"><div class="label">Earned income</div><div class="value">${m0(A.earned)}</div><div class="sub">a month · ${m0(M.ytd.earned)} so far this year</div></div>
+      <div class="kpi"><div class="label">Your spending</div><div class="value">${m0(A.spending)}</div><div class="sub">a month. Leaves out ${m0(A.flowOut)}/mo of purchases that were paid back (a plain total would say ${m0(A.gross)})</div></div>
+      <div class="kpi"><div class="label">Saved</div><div class="value">${m0(A.saved)}</div><div class="sub">a month · ${pct(A.savingsRate)} of income, after spending and giving</div></div>
+      <div class="kpi tithe"><div class="label">Tithe (${pct(T.pct)} of earned income)</div><div class="value">${m0(T.owedYTD)}</div>
+        <div class="sub">${T.hasGivingCategory ? `${m0(T.givenYTD)} given · <b class="${T.balance > 1 ? 'neg' : 'pos'}">${T.balance > 1 ? `${m0(T.balance)} left` : T.balance < -1 ? `${m0(-T.balance)} ahead` : 'all given'}</b>` : 'Add a "Giving" category in Settings to track what you give'}${T.thisMonthOwed != null ? `<br>This month: ${m0(T.thisMonthOwed)} on ${m0(T.thisMonthOwed / T.pct)} earned so far` : ''}</div></div>
+    </div>
+
+    <div class="card">
+      <div class="section-title"><div><h2>Month by month · ${M.year}</h2><p>Earned income, your own spending (paid-back purchases left out), and giving. Hover a month for details.</p></div></div>
+      <div class="chart-wrap"><canvas id="monthChart" aria-label="Income, spending and giving by month"></canvas></div>
+      <div class="legend"><span><i class="swatch" style="background:var(--series-1)"></i>Earned income</span><span><i class="swatch" style="background:var(--series-2)"></i>Your spending</span><span><i class="swatch" style="background:var(--series-3)"></i>Giving</span><span><i class="swatch line"></i>Tithe owed</span></div>
+    </div>
+
+    ${top.length ? `<div class="card"><div class="section-title"><div><h2>Top suggestions</h2><p>Biggest yearly impact first.</p></div><a href="#insights">All suggestions →</a></div>
+      <div class="insights">${top.map(insightCard).join('')}</div></div>` : ''}
+
+    <div class="card">
+      <div class="section-title"><div><h2>Spending by category</h2><p>Your own spending only. "Typical" is the middle month, so one big purchase doesn't skew it. Click a row to see its transactions.</p></div></div>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Category</th><th>Budget</th><th>This month</th><th>Avg / month</th><th>Typical</th><th class="barcell">vs budget</th><th>${M.year} total</th><th title="Paid back by someone else, not counted">Paid back</th></tr></thead>
+        <tbody>${catRows}</tbody>
+        <tfoot><tr class="total"><td>Total</td><td>${m0(M.categories.reduce((s, c) => s + (c.budget || 0), 0))}</td><td>${m0(M.categories.reduce((s, c) => s + c.thisMonth, 0))}</td><td><b>${m0(A.spending)}</b></td><td></td><td></td><td>${m0(M.ytd.spending)}</td><td class="muted">${m0(M.flowYTD)}</td></tr></tfoot>
+      </table></div>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <h2>Tithe · ${M.year}</h2>
+        <p>${pct(T.pct)} of earned income (${esc(earnedNames())}). Given = expenses in a "Giving" category.</p>
+        <div class="chart-wrap short"><canvas id="titheChart"></canvas></div>
+        <div class="legend"><span><i class="swatch line"></i>Owed (running total)</span><span><i class="swatch" style="background:var(--series-3)"></i>Given (running total)</span></div>
+      </div>
+      <div class="card">
+        <h2>Paid back</h2>
+        <p>Purchases made for others. They're kept out of spending, and the money back is kept out of income.</p>
+        <div class="kpis compact">
+          <div class="kpi"><div class="label">Paid for others (${M.year})</div><div class="value">${m0(M.flowYTD)}</div></div>
+          <div class="kpi"><div class="label">Paid back (${M.year})</div><div class="value">${m0(M.reimbYTD)}</div></div>
+          <div class="kpi"><div class="label">Still owed to you</div><div class="value">${m0(M.owedToYou)}</div></div>
+        </div>
+        <p style="margin-top:10px"><a href="#reimbursements">See who owes what →</a>${M.suggestions.length ? ` · <b>${M.suggestions.length}</b> purchases to check` : ''}</p>
+      </div>
+    </div>`;
+
+  const s1 = css('--series-1'), s2 = css('--series-2'), s3 = css('--series-3');
+  makeChart($('#monthChart'), {
+    data: {
+      labels: MONTHS,
+      datasets: [
+        { type: 'line', label: 'Tithe owed', data: M.months.map((m) => (m.hasData ? m.titheOwed : null)), borderColor: css('--target'), borderDash: [5, 4], borderWidth: 2, pointRadius: 0, pointHoverRadius: 4, order: 0 },
+        bar({ label: 'Earned income', data: M.months.map((m) => (m.hasData ? m.earned : null)), backgroundColor: s1, order: 1 }),
+        bar({ label: 'Your spending', data: M.months.map((m) => (m.hasData ? m.spending : null)), backgroundColor: s2, order: 1 }),
+        bar({ label: 'Giving', data: M.months.map((m) => (m.hasData ? m.giving : null)), backgroundColor: s3, order: 1 }),
+      ],
+    },
+    options: chartOpts(),
+  }, { extra: (i) => { const m = M.months[i]; return m.hasData ? `<div class="t-sep"></div><div class="t-row"><span class="k">Saved</span><span class="v">${m0(m.saved)}</span></div>${m.flowOut ? `<div class="t-row"><span class="k">Paid for others (left out)</span><span class="v">${m0(m.flowOut)}</span></div>` : ''}${m.reimbIn ? `<div class="t-row"><span class="k">Paid back to you (left out)</span><span class="v">${m0(m.reimbIn)}</span></div>` : ''}${m.otherIn ? `<div class="t-row"><span class="k">Other money in</span><span class="v">${m0(m.otherIn)}</span></div>` : ''}` : ''; } });
+  makeChart($('#titheChart'), {
+    type: 'line',
+    data: { labels: MONTHS, datasets: [
+      { label: 'Owed', data: M.months.map((m) => (m.hasData || m.complete ? m.cumOwed : null)), borderColor: css('--target'), borderDash: [5, 4], borderWidth: 2, pointRadius: 0, pointHoverRadius: 4 },
+      { label: 'Given', data: M.months.map((m) => (m.hasData || m.complete ? m.cumGiven : null)), borderColor: s3, backgroundColor: s3, borderWidth: 2, pointRadius: 0, pointHoverRadius: 4 },
+    ] },
+    options: chartOpts(),
+  });
+  $$('tr[data-cat]', el).forEach((tr) => (tr.onclick = () => { state.tx = { ...state.tx, cat: tr.dataset.cat, view: 'all', month: '' }; location.hash = 'transactions'; }));
+  bindInsightButtons(el);
+  bindViewLinks(el);
+}
+const earnedNames = () => state.data.categories.filter((c) => c.kind === 'income' && c.role === 'earned' && !c.archived).map((c) => c.name).join(', ') || 'none set';
+function bindViewLinks(el) { $$('[data-view]', el).forEach((a) => (a.onclick = () => { state.tx = { ...state.tx, view: a.dataset.view, cat: '', month: '' }; })); }
+
+// ---------- insights ----------
+const KIND_LABEL = { tithe: 'Tithe', reimb: 'Paid back', budget: 'Budget', trend: 'Trend', fees: 'Fees', subs: 'Subscriptions', trim: 'Save' };
+function insightCard(x) {
+  return `<div class="insight ${x.kind}">
+    <div class="insight-head"><span class="tag">${KIND_LABEL[x.kind] || ''}</span>${x.impact ? `<span class="impact">${m0(x.impact)} <span class="muted">${esc(x.label ?? '/yr')}</span></span>` : ''}</div>
+    <h3>${esc(x.title)}</h3><p>${esc(x.detail)}</p>
+    <div class="actions">${x.action ? `<button class="btn small primary" data-apply="${x.action.categoryId}" data-budget="${x.action.budget}">Set budget to ${m0(x.action.budget)}</button>` : ''}${x.link ? `<a class="btn small" href="${x.link}">Open</a>` : ''}<button class="btn small ghost" data-dismiss="${esc(x.id)}">Dismiss</button></div>
+  </div>`;
+}
+function bindInsightButtons(el) {
+  $$('[data-apply]', el).forEach((b) => (b.onclick = () => act(async () => { await patch(`/api/categories/${b.dataset.apply}`, { budget: +b.dataset.budget }); await reload(); }, 'Budget updated')));
+  $$('[data-dismiss]', el).forEach((b) => (b.onclick = () => act(async () => { const d = [...(state.data.settings.dismissed || []), b.dataset.dismiss]; await post('/api/settings', { dismissed: d }); state.data.settings.dismissed = d; rebuild(); }, 'Dismissed')));
+}
+function renderInsights() {
+  const M = state.model;
+  const all = enrich(state.data);
+  const rec = recurring(all, M.curMonth);
+  $('#tab-insights').innerHTML = `
+    <div class="card"><h2>Suggestions</h2><p>Places to save, budgets that don't match how you actually spend, and things to follow up. Based on your own spending (paid-back purchases left out), mostly over the last 6 finished months.</p>
+      <div class="insights" style="margin-top:12px">${M.insights.map(insightCard).join('') || '<p class="muted">Nothing to flag right now.</p>'}</div>
+      ${(state.data.settings.dismissed || []).length ? `<p class="meta" style="margin-top:10px">${state.data.settings.dismissed.length} dismissed · <a href="#" id="undismiss">show them again</a></p>` : ''}
+    </div>
+    <div class="card"><h2>Repeating charges</h2><p>Same place, similar amount, in at least 3 of the last 6 months.</p>
+      <div class="table-wrap"><table><thead><tr><th>Charge</th><th>Category</th><th>Months</th><th>Usual amount</th><th>Per month</th><th>Per year</th><th>Last</th></tr></thead>
+      <tbody>${rec.map((r) => `<tr><td>${esc(r.name.slice(0, 48))}</td><td>${esc(r.category)}</td><td>${r.months}/6</td><td>${m2(r.typical)}</td><td>${m0(r.monthly)}</td><td><b>${m0(r.yearly)}</b></td><td>${fmtDate(r.last)}</td></tr>`).join('') || '<tr><td colspan="7">None found yet.</td></tr>'}</tbody></table></div>
+    </div>`;
+  bindInsightButtons($('#tab-insights'));
+  const u = $('#undismiss'); if (u) u.onclick = (e) => { e.preventDefault(); act(async () => { await post('/api/settings', { dismissed: [] }); state.data.settings.dismissed = []; rebuild(); }); };
+}
+
+// ---------- transactions ----------
+function catOptions(kind, selected, { blank = 'Needs category' } = {}) {
+  const cs = state.data.categories.filter((c) => c.kind === kind && (!c.archived || c.id === selected));
+  return `<option value="">${blank}</option>${cs.map((c) => `<option value="${c.id}" ${c.id === selected ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}`;
+}
+function txMatches(t) {
+  const f = state.tx;
+  if (f.month && !t.date.startsWith(f.month)) return false;
+  if (!f.month && !t.date.startsWith(String(state.model.year))) return false;
+  if (f.cat && String(t.category_id) !== String(f.cat)) return false;
+  if (f.view === 'uncat' && (t.kind === 'transfer' || t.category_id)) return false;
+  if (f.view === 'expense' && t.kind !== 'expense') return false;
+  if (f.view === 'income' && t.kind !== 'income') return false;
+  if (f.view === 'flow' && !(t.reimb_from || (t.kind === 'income' && state.cats.get(t.category_id)?.role === 'reimbursement'))) return false;
+  if (f.view === 'receipt' && !state.receiptByTx.has(t.id)) return false;
+  if (f.view === 'transfer' && t.kind !== 'transfer') return false;
+  if (f.q) { const q = f.q.toLowerCase(); if (!`${t.description} ${t.note} ${t.account} ${t.amount} ${t.reimb_from || ''}`.toLowerCase().includes(q)) return false; }
+  return true;
+}
+function renderTransactions() {
+  const f = state.tx, M = state.model;
+  const rows = state.data.transactions.filter(txMatches);
+  const shown = rows.slice(0, f.limit);
+  const totalOut = rows.filter((t) => t.kind === 'expense').reduce((s, t) => s + t.amount - flowPart(t), 0);
+  const totalIn = rows.filter((t) => t.kind === 'income').reduce((s, t) => s + t.amount, 0);
+  const el = $('#tab-transactions');
+  el.innerHTML = `
+    <div class="card">
+      <div class="filters">
+        <input type="search" id="txQ" placeholder="Search description, note, amount…" value="${esc(f.q)}" aria-label="Search">
+        <select id="txMonth" aria-label="Month"><option value="">All of ${M.year}</option>${MONTHS.map((n, i) => { const k = `${M.year}-${String(i + 1).padStart(2, '0')}`; return `<option value="${k}" ${f.month === k ? 'selected' : ''}>${n} ${M.year}</option>`; }).join('')}</select>
+        <select id="txCat" aria-label="Category"><option value="">All categories</option>${state.data.categories.map((c) => `<option value="${c.id}" ${String(c.id) === String(f.cat) ? 'selected' : ''}>${esc(c.name)}${c.kind === 'income' ? ' (income)' : ''}</option>`).join('')}</select>
+        <select id="txView" aria-label="Show">${[['all', 'Everything'], ['expense', 'Expenses'], ['income', 'Income'], ['uncat', 'Needs category'], ['flow', 'Paid back'], ['receipt', 'Has receipt'], ['transfer', 'Transfers (ignored)']].map(([v, l]) => `<option value="${v}" ${f.view === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
+      </div>
+      <p class="meta" style="margin:8px 0">${rows.length.toLocaleString()} transactions · out ${m0(totalOut)} (your share) · in ${m0(totalIn)}</p>
+      <div class="bulk" id="bulk" hidden><span id="bulkCount"></span>
+        <select id="bulkCat" aria-label="Set category for selected"><option value="">Set category…</option>${state.data.categories.filter((c) => !c.archived).map((c) => `<option value="${c.id}">${esc(c.name)}${c.kind === 'income' ? ' (income)' : ''}</option>`).join('')}</select>
+        <button class="btn small" id="bulkTransfer">Mark as transfer</button></div>
+      <div class="table-wrap"><table class="tx">
+        <thead><tr><th class="check"><input type="checkbox" id="selAll" aria-label="Select all"></th><th>Date</th><th class="left">Description</th><th>Amount</th><th class="left">Category</th><th class="left">Note</th><th></th></tr></thead>
+        <tbody>${shown.map(txRow).join('') || '<tr><td colspan="7" class="left">Nothing matches.</td></tr>'}</tbody>
+      </table></div>
+      ${rows.length > shown.length ? `<p style="margin-top:10px"><button class="btn" id="more">Show more (${rows.length - shown.length} left)</button></p>` : ''}
+    </div>`;
+  const rerender = () => { f.limit = 200; renderTransactions(); };
+  $('#txQ').oninput = (e) => { f.q = e.target.value; clearTimeout(state.qT); state.qT = setTimeout(() => { rerender(); const q = $('#txQ'); q.focus(); q.setSelectionRange(q.value.length, q.value.length); }, 250); };
+  $('#txMonth').onchange = (e) => { f.month = e.target.value; rerender(); };
+  $('#txCat').onchange = (e) => { f.cat = e.target.value; rerender(); };
+  $('#txView').onchange = (e) => { f.view = e.target.value; rerender(); };
+  if ($('#more')) $('#more').onclick = () => { f.limit += 300; renderTransactions(); };
+  $$('select[data-catfor]', el).forEach((s) => (s.onchange = () => saveTx(+s.dataset.catfor, { category_id: s.value ? +s.value : null })));
+  $$('tr[data-tx] td.open', el).forEach((td) => (td.onclick = () => openTx(+td.parentElement.dataset.tx)));
+  const sel = () => $$('input[data-sel]:checked', el).map((c) => +c.dataset.sel);
+  const upd = () => { const n = sel().length; $('#bulk').hidden = !n; $('#bulkCount').textContent = `${n} selected`; };
+  $$('input[data-sel]', el).forEach((c) => (c.onchange = upd));
+  $('#selAll').onchange = (e) => { $$('input[data-sel]', el).forEach((c) => (c.checked = e.target.checked)); upd(); };
+  $('#bulkCat').onchange = (e) => e.target.value && act(async () => { await post('/api/transactions/bulk', { ids: sel(), patch: { category_id: +e.target.value } }); await reload(); }, 'Updated');
+  $('#bulkTransfer').onclick = () => act(async () => { await post('/api/transactions/bulk', { ids: sel(), patch: { kind: 'transfer', category_id: null } }); await reload(); }, 'Marked as transfers');
+}
+function txRow(t) {
+  const c = state.cats.get(t.category_id);
+  const flow = t.reimb_from ? `<span class="tag ok" title="Paid back by ${esc(t.reimb_from)}">${esc(t.reimb_from)} pays ${t.reimb_amount != null && t.reimb_amount !== t.amount ? m2(t.reimb_amount) : 'back'}</span>` : t.reimb_suggested ? `<span class="tag warn" title="Might be paid back">${esc(t.reimb_suggested)}?</span>` : '';
+  const rc = state.receiptByTx.get(t.id);
+  return `<tr data-tx="${t.id}" class="${t.kind}">
+    <td class="check"><input type="checkbox" data-sel="${t.id}" aria-label="Select"></td>
+    <td class="open nowrap">${fmtDate(t.date, { month: 'short', day: 'numeric' })}</td>
+    <td class="left open wrap">${esc(t.description)}${t.account ? ` <span class="muted">· ${esc(t.account)}</span>` : ''} ${flow}${rc ? ' <span class="tag" title="Receipt attached">🧾</span>' : ''}</td>
+    <td class="open ${t.kind === 'income' ? 'pos' : ''}">${t.kind === 'income' ? '+' : t.kind === 'transfer' ? '' : ''}${m2(t.amount)}</td>
+    <td class="left">${t.kind === 'transfer' ? '<span class="muted">Transfer</span>' : `<select data-catfor="${t.id}" aria-label="Category" class="${c ? '' : 'needs'}">${catOptions(t.kind, t.category_id)}</select>`}</td>
+    <td class="left open wrap muted">${esc(t.note)}</td>
+    <td class="open"><button class="btn small ghost" aria-label="Edit">Edit</button></td>
+  </tr>`;
+}
+async function saveTx(id, p, quiet) {
+  const t = state.data.transactions.find((x) => x.id === id);
+  const r = await act(() => patch(`/api/transactions/${id}`, { patch: p, version: t?.version }), quiet ? null : 'Saved');
+  Object.assign(t, p, { version: r.version });
+  rebuild();
+}
+
+// ---------- add / edit dialog ----------
+$('#addBtn').onclick = () => openTx(null);
+function openTx(id) {
+  const t = id ? state.data.transactions.find((x) => x.id === id) : { date: new Date().toISOString().slice(0, 10), description: '', amount: '', kind: 'expense', category_id: null, note: '', account: '' };
+  const people = [...new Set(state.data.transactions.map((x) => x.reimb_from).filter(Boolean))].sort();
+  const rc = id ? state.receiptByTx.get(id) || [] : [];
+  const by = id ? `Added by ${esc(state.users.get(t.created_by) || 'import')}${t.updated_by && t.updated_at ? ` · last changed by ${esc(state.users.get(t.updated_by) || '?')} ${fmtDate(t.updated_at.slice(0, 10))}` : ''}` : '';
+  const f = $('#txForm');
+  f.innerHTML = `
+    <h2>${id ? 'Edit transaction' : 'Add transaction'}</h2>
+    <div class="form-grid">
+      <label class="field">Date<input type="date" name="date" value="${t.date}" required></label>
+      <label class="field">Type<select name="kind">${['expense', 'income', 'transfer'].map((k) => `<option ${t.kind === k ? 'selected' : ''}>${k}</option>`).join('')}</select></label>
+      <label class="field wide">Description<input type="text" name="description" value="${esc(t.description)}" required></label>
+      <label class="field">Amount<input type="number" step="0.01" name="amount" value="${t.amount}" required><small>Money out for expenses, money in for income. A refund is a negative expense.</small></label>
+      <label class="field">Category<select name="category_id">${catOptions(t.kind === 'income' ? 'income' : 'expense', t.category_id)}</select></label>
+      <label class="field wide">Note<input type="text" name="note" value="${esc(t.note)}"></label>
+      <label class="field">Account<input type="text" name="account" value="${esc(t.account)}"></label>
+    </div>
+    <fieldset class="flow" ${t.kind === 'expense' ? '' : 'hidden'}>
+      <legend>Paid back by someone?</legend>
+      <p class="meta">If someone pays you back for this, it's left out of your spending (only the part they pay).</p>
+      <div class="form-grid">
+        <label class="field">Who<input type="text" name="reimb_from" list="peopleList" value="${esc(t.reimb_from || '')}" placeholder="${esc(t.reimb_suggested || 'Nobody')}"><datalist id="peopleList">${people.map((p) => `<option value="${esc(p)}">`).join('')}</datalist></label>
+        <label class="field">How much<input type="number" step="0.01" name="reimb_amount" value="${t.reimb_amount ?? ''}" placeholder="All of it"></label>
+      </div>
+    </fieldset>
+    ${rc.length ? `<div class="receipt-mini">${rc.map((r) => `<button type="button" class="btn small" data-receipt="${r.id}">🧾 Receipt: ${esc(r.store || 'receipt')} ${r.total != null ? m2(r.total) : ''} · ${r.items.length} items</button>`).join('')}</div>` : ''}
+    <p class="meta">${by}</p>
+    <div class="dialog-actions">
+      ${id ? '<button type="button" class="btn danger" id="txDelete">Delete</button>' : ''}
+      <span style="flex:1"></span>
+      <button type="button" class="btn" id="txCancel">Cancel</button>
+      <button type="submit" class="btn primary">Save</button>
+    </div>`;
+  const kindSel = $('[name=kind]', f);
+  kindSel.onchange = () => { $('[name=category_id]', f).innerHTML = catOptions(kindSel.value === 'income' ? 'income' : 'expense', null); $('.flow', f).hidden = kindSel.value !== 'expense'; };
+  $('#txCancel').onclick = () => $('#txDialog').close();
+  $$('[data-receipt]', f).forEach((b) => (b.onclick = () => { $('#txDialog').close(); openReceipt(+b.dataset.receipt); }));
+  if ($('#txDelete')) $('#txDelete').onclick = () => confirm('Delete this transaction?') && act(async () => { await api(`/api/transactions/${id}`, { method: 'DELETE' }); $('#txDialog').close(); await reload(); }, 'Deleted');
+  f.onsubmit = (e) => {
+    e.preventDefault();
+    const v = Object.fromEntries(new FormData(f));
+    const body = { date: v.date, kind: v.kind, description: v.description, amount: +v.amount, category_id: v.kind === 'transfer' || !v.category_id ? null : +v.category_id, note: v.note, account: v.account,
+      reimb_from: v.kind === 'expense' && v.reimb_from ? v.reimb_from : null, reimb_amount: v.kind === 'expense' && v.reimb_from && v.reimb_amount !== '' ? +v.reimb_amount : null };
+    if (body.reimb_from) body.reimb_suggested = null;
+    act(async () => {
+      if (id) await patch(`/api/transactions/${id}`, { patch: body, version: t.version }); else await post('/api/transactions', body);
+      $('#txDialog').close(); await reload();
+    }, 'Saved');
+  };
+  $('#txDialog').showModal();
+}
+
+// ---------- reimbursements ----------
+function renderReimb() {
+  const M = state.model;
+  const el = $('#tab-reimbursements');
+  const people = M.ledger.filter((p) => p.items.length || p.received.length);
+  const unknown = people.find((p) => p.name === 'Unknown');
+  el.innerHTML = `
+    <div class="card explain">
+      <h2>Purchases you were paid back for</h2>
+      <p>When you buy something for someone else (or for work) and they pay you back, it isn't really your spending. Mark it here and:</p>
+      <ul><li>the purchase (or just the part they pay) is <b>left out of your spending and averages</b>,</li><li>the money they send back is <b>left out of your income</b>,</li><li>and you can see who still owes you.</li></ul>
+      <p>To mark one, open the transaction and fill in "Paid back by". If they only pay part, enter how much.</p>
+    </div>
+    ${M.suggestions.length ? `<div class="card"><h2>Check these: paid back?</h2><p>Purchases whose note names someone. Confirm the ones that were (or will be) paid back.</p>
+      <div class="table-wrap"><table><thead><tr><th>Date</th><th class="left">Purchase</th><th>Amount</th><th class="left">Note</th><th class="left">Who</th><th></th></tr></thead><tbody>
+      ${M.suggestions.map((t) => `<tr><td>${fmtDate(t.date)}</td><td class="left wrap">${esc(t.description)}</td><td>${m2(t.amount)}</td><td class="left wrap">${esc(t.note)}</td><td class="left"><input type="text" value="${esc(t.reimb_suggested)}" data-who="${t.id}" aria-label="Who pays back" size="12"></td>
+        <td class="nowrap"><button class="btn small primary" data-yes="${t.id}">Paid back</button> <button class="btn small ghost" data-no="${t.id}">No</button></td></tr>`).join('')}
+      </tbody></table></div></div>` : ''}
+    <div class="card"><h2>Who owes what</h2><p>Positive = still owed to you. Negative = they sent more than the purchases marked for them. Find those purchases and mark them (usually under Electronics, Travel or Gifts).</p>
+      <div class="table-wrap"><table><thead><tr><th class="left">Person</th><th>Purchases</th><th>Paid for them</th><th>Paid back</th><th>Balance</th><th>Last</th></tr></thead><tbody>
+      ${people.map((p) => `<tr class="clickable" data-person="${esc(p.name)}"><td class="left"><b>${esc(p.name)}</b></td><td>${p.items.length}</td><td>${m2(p.owed)}</td><td>${m2(p.paid)}</td><td class="${p.balance > 0.005 ? 'neg' : p.balance < -0.005 ? 'warn-text' : 'pos'}"><b>${Math.abs(p.balance) < 0.005 ? 'Settled' : m2(p.balance)}</b></td><td>${fmtDate(p.last)}</td></tr>
+        <tr class="detail" data-detail="${esc(p.name)}" hidden><td colspan="6" class="left">${personDetail(p)}</td></tr>`).join('') || '<tr><td colspan="6">Nothing marked yet.</td></tr>'}
+      </tbody></table></div>
+      ${unknown ? '<p class="meta" style="margin-top:8px">"Unknown" means the note said it would be paid back but not by whom. Open each one and fill in the name.</p>' : ''}
+    </div>`;
+  $$('[data-yes]', el).forEach((b) => (b.onclick = () => { const who = $(`[data-who="${b.dataset.yes}"]`).value.trim() || 'Unknown'; saveTx(+b.dataset.yes, { reimb_from: who, reimb_suggested: null }); }));
+  $$('[data-no]', el).forEach((b) => (b.onclick = () => saveTx(+b.dataset.no, { reimb_suggested: null }, true)));
+  $$('tr[data-person]', el).forEach((tr) => (tr.onclick = () => { const d = $(`tr[data-detail="${CSS.escape(tr.dataset.person)}"]`, el); d.hidden = !d.hidden; }));
+  $$('[data-open]', el).forEach((a) => (a.onclick = (e) => { e.stopPropagation(); openTx(+a.dataset.open); }));
+}
+function personDetail(p) {
+  const rows = [...p.items.map((t) => ({ t, out: true })), ...p.received.map((t) => ({ t, out: false }))].sort((a, b) => a.t.date.localeCompare(b.t.date));
+  return `<table class="inner"><tbody>${rows.map(({ t, out }) => `<tr><td>${fmtDate(t.date)}</td><td class="left wrap"><a href="#reimbursements" data-open="${t.id}">${esc(t.description.slice(0, 50))}</a> <span class="muted">${esc(t.note)}</span></td><td class="${out ? '' : 'pos'}">${out ? `paid ${m2(t.flowOut)}${t.flowOut !== t.amount ? ` of ${m2(t.amount)}` : ''}` : `got back ${m2(t.amount)}`}</td></tr>`).join('')}</tbody></table>`;
+}
+
+// ---------- receipts ----------
+function renderReceipts() {
+  const d = state.data, M = state.model;
+  const el = $('#tab-receipts');
+  const txById = new Map(d.transactions.map((t) => [t.id, t]));
+  const unlinked = d.receipts.filter((r) => !r.tx_id);
+  // breakdown: receipts linked to expenses in a category this year
+  const catSel = state.receiptCat || (d.categories.find((c) => /grocer/i.test(c.name)) || {}).id;
+  const linked = d.receipts.filter((r) => r.tx_id && txById.get(r.tx_id)?.category_id === catSel && txById.get(r.tx_id).date.startsWith(String(M.year)));
+  const bySub = new Map();
+  for (const r of linked) for (const i of r.items) bySub.set(i.subcategory, (bySub.get(i.subcategory) || 0) + i.amount);
+  const subs = [...bySub.entries()].sort((a, b) => b[1] - a[1]);
+  const catTotal = (M.categories.find((c) => c.id === catSel) || {}).ytd || 0;
+  const covered = linked.reduce((s, r) => s + (txById.get(r.tx_id)?.amount || 0), 0);
+  el.innerHTML = `
+    <div class="card">
+      <div class="section-title"><div><h2>What the money went on</h2><p>Line items from receipts linked to expenses in this category, ${M.year}.</p></div>
+        <select id="rcCat" aria-label="Category">${d.categories.filter((c) => c.kind === 'expense').map((c) => `<option value="${c.id}" ${c.id === catSel ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></div>
+      ${subs.length ? `<div class="chart-wrap short"><canvas id="subChart"></canvas></div>
+        <p class="meta">Receipts cover ${m0(covered)} of ${m0(catTotal)} spent (${pct(catTotal ? covered / catTotal : 0)}). The more receipts you scan, the more complete this gets.</p>` : `<p class="muted" style="margin-top:8px">No receipts linked in this category yet. Scan receipts with the iPhone app, or add a photo below.</p>`}
+    </div>
+    ${unlinked.length ? `<div class="card"><h2>Receipts waiting for a match</h2><p>No single expense clearly matched these (the bank may not have posted it yet). Pick the right one.</p>
+      <div class="receipt-grid">${unlinked.map(receiptCard).join('')}</div></div>` : ''}
+    <div class="card"><div class="section-title"><div><h2>All receipts</h2><p>${d.receipts.length} receipt${d.receipts.length === 1 ? '' : 's'}.</p></div>
+      <label class="btn primary file-btn">Add a photo<input type="file" accept="image/*" capture="environment" id="rcFile" hidden></label></div>
+      <div class="receipt-grid">${d.receipts.filter((r) => r.tx_id).slice(0, 60).map(receiptCard).join('') || '<p class="muted">None yet.</p>'}</div>
+    </div>`;
+  $('#rcCat').onchange = (e) => { state.receiptCat = +e.target.value; renderReceipts(); };
+  $$('[data-rc]', el).forEach((b) => (b.onclick = () => openReceipt(+b.dataset.rc)));
+  $('#rcFile').onchange = async (e) => {
+    const file = e.target.files[0]; if (!file) return;
+    const image = await shrinkImage(file);
+    const r = await act(() => post('/api/receipts', { image }), 'Photo added');
+    await reload(); openReceipt(r.receipt.id);
+  };
+  if (subs.length) {
+    const palette = ['--series-1', '--series-2', '--series-3', '--series-4'].map(css);
+    makeChart($('#subChart'), { type: 'bar', data: { labels: subs.map((s) => s[0]), datasets: [bar({ label: 'Spent', data: subs.map((s) => s[1]), backgroundColor: palette[0] })] },
+      options: { ...chartOpts({ y: { grid: { display: false }, ticks: { color: css('--text-secondary') } }, x: { grid: { color: css('--grid') }, ticks: { color: css('--text-secondary'), callback: (v) => `$${v}` } } }), indexAxis: 'y' } });
+  }
+}
+function receiptCard(r) {
+  const t = r.tx_id && state.data.transactions.find((x) => x.id === r.tx_id);
+  return `<button type="button" class="receipt-card" data-rc="${r.id}">
+    ${r.has_image ? `<img src="/api/receipts/${r.id}/image" alt="" loading="lazy">` : '<div class="noimg">🧾</div>'}
+    <div><b>${esc(r.store || 'Receipt')}</b> ${r.total != null ? m2(r.total) : ''}<br><span class="meta">${fmtDate(r.date)} · ${r.items.length} items</span>
+    ${t ? `<br><span class="tag ok">${esc(t.description.slice(0, 26))}</span>` : '<br><span class="tag warn">Not matched</span>'}</div></button>`;
+}
+// Downscale photos taken in the browser before upload (phones take huge photos).
+async function shrinkImage(file, max = 2000) {
+  const img = await createImageBitmap(file);
+  const s = Math.min(1, max / Math.max(img.width, img.height));
+  const c = document.createElement('canvas'); c.width = Math.round(img.width * s); c.height = Math.round(img.height * s);
+  c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+  return c.toDataURL('image/jpeg', 0.85);
+}
+async function openReceipt(id) {
+  const r = await api(`/api/receipts/${id}`);
+  const cands = await api(`/api/receipts/${id}/candidates`);
+  const t = r.tx_id && state.data.transactions.find((x) => x.id === r.tx_id);
+  const subs = state.data.subcategories;
+  const body = $('#receiptBody');
+  body.innerHTML = `
+    <div class="receipt-layout">
+      ${r.has_image ? `<a href="/api/receipts/${r.id}/image" target="_blank" class="receipt-img"><img src="/api/receipts/${r.id}/image" alt="Receipt photo"></a>` : ''}
+      <form id="rcForm">
+        <h2>Receipt</h2>
+        <div class="form-grid">
+          <label class="field">Store<input name="store" value="${esc(r.store)}"></label>
+          <label class="field">Date<input type="date" name="date" value="${r.date || ''}"></label>
+          <label class="field">Total<input type="number" step="0.01" name="total" value="${r.total ?? ''}"></label>
+        </div>
+        <h3 style="margin-top:12px">Matches expense</h3>
+        <select name="tx_id" class="wide-select"><option value="">Not matched yet</option>
+          ${t && !cands.some((c) => c.id === t.id) ? `<option value="${t.id}" selected>${fmtDate(t.date)} · ${esc(t.description.slice(0, 40))} · ${m2(t.amount)}</option>` : ''}
+          ${cands.map((c) => `<option value="${c.id}" ${c.id === r.tx_id ? 'selected' : ''}>${fmtDate(c.date)} · ${esc(c.description.slice(0, 40))} · ${m2(c.amount)}${c.has_receipt ? ' (has a receipt)' : ''}</option>`).join('')}
+        </select>
+        <h3 style="margin-top:12px">Items</h3>
+        <table class="items"><thead><tr><th class="left">Item</th><th>Amount</th><th class="left">Kind</th><th></th></tr></thead><tbody id="rcItems">
+          ${r.items.map((i) => itemRow(i, subs)).join('')}
+        </tbody></table>
+        <p><button type="button" class="btn small" id="rcAddItem">+ Item</button> <span class="meta" id="rcSum"></span></p>
+        <div class="dialog-actions"><button type="button" class="btn danger" id="rcDelete">Delete</button><span style="flex:1"></span><button type="button" class="btn" id="rcClose">Close</button><button type="submit" class="btn primary">Save</button></div>
+      </form>
+    </div>`;
+  const sumUp = () => { const s = $$('#rcItems [name=iamount]').reduce((a, i) => a + (+i.value || 0), 0); $('#rcSum').textContent = `Items add up to ${m2(s)}`; };
+  sumUp(); $('#rcItems').oninput = sumUp;
+  $('#rcAddItem').onclick = () => { $('#rcItems').insertAdjacentHTML('beforeend', itemRow({ name: '', amount: '', subcategory: 'Other' }, subs)); };
+  $('#rcItems').onclick = (e) => { if (e.target.matches('[data-rm]')) { e.target.closest('tr').remove(); sumUp(); } };
+  $('#rcClose').onclick = () => $('#receiptDialog').close();
+  $('#rcDelete').onclick = () => confirm('Delete this receipt and its photo?') && act(async () => { await api(`/api/receipts/${id}`, { method: 'DELETE' }); $('#receiptDialog').close(); await reload(); }, 'Deleted');
+  $('#rcForm').onsubmit = (e) => {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    const items = $$('#rcItems tr').map((tr) => ({ name: $('[name=iname]', tr).value, amount: +$('[name=iamount]', tr).value, subcategory: $('[name=isub]', tr).value })).filter((i) => i.name);
+    act(async () => { await patch(`/api/receipts/${id}`, { store: f.get('store'), date: f.get('date'), total: f.get('total'), tx_id: f.get('tx_id') ? +f.get('tx_id') : null, items }); $('#receiptDialog').close(); await reload(); }, 'Receipt saved');
+  };
+  $('#receiptDialog').showModal();
+}
+const itemRow = (i, subs) => `<tr><td class="left"><input name="iname" value="${esc(i.name)}" aria-label="Item"></td><td><input name="iamount" type="number" step="0.01" value="${i.amount}" aria-label="Amount" class="amt"></td>
+  <td class="left"><select name="isub" aria-label="Kind">${[...new Set([...subs, i.subcategory])].map((s) => `<option ${s === i.subcategory ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select></td><td><button type="button" class="btn small ghost" data-rm aria-label="Remove">×</button></td></tr>`;
+
+// ---------- import ----------
+function renderImport() {
+  const d = state.data;
+  const el = $('#tab-import');
+  el.innerHTML = `
+    <div class="card"><h2>Bank CSV</h2>
+      <p>Download transactions from your bank as CSV (Comma Separated Values) and pick the file. The app works out the columns, suggests categories from what you chose before, and skips anything already imported.</p>
+      <div class="form-grid" style="margin-top:10px">
+        <label class="field">Account name<input id="csvAccount" placeholder="e.g. Chequing, Visa" value="${esc(state.csv?.account || '')}"><small>Shown next to each transaction.</small></label>
+        <label class="field">CSV file<input type="file" id="csvFile" accept=".csv,text/csv"></label>
+      </div>
+      <div id="csvPreview"></div>
+    </div>
+    <div class="card"><h2>Budget spreadsheet</h2>
+      <p>Import the "Household Budget" workbook (.xlsx) once to bring in its history, categories and budgets. Importing it again only adds rows that aren't already here.</p>
+      <p style="margin-top:10px"><input type="file" id="xlsxFile" accept=".xlsx"></p>
+    </div>
+    <div class="card"><h2>Import history</h2><div class="table-wrap"><table><thead><tr><th class="left">When</th><th class="left">File</th><th class="left">Account</th><th>Added</th><th>Skipped</th><th class="left">By</th></tr></thead>
+      <tbody>${d.imports.map((i) => `<tr><td class="left">${fmtDate(i.at.slice(0, 10))}</td><td class="left">${esc(i.filename)}</td><td class="left">${esc(i.account)}</td><td>${i.added}</td><td>${i.skipped}</td><td class="left">${esc(i.by_name || '')}</td></tr>`).join('') || '<tr><td colspan="6">Nothing imported yet.</td></tr>'}</tbody></table></div></div>`;
+  $('#xlsxFile').onchange = async (e) => {
+    const f = e.target.files[0]; if (!f) return;
+    const r = await act(() => api('/api/import/workbook', { method: 'POST', body: f, headers: { 'X-Filename': encodeURIComponent(f.name) } }));
+    toast(`Added ${r.added}, skipped ${r.skipped} already here. ${r.flagged} marked as paid back, ${r.suggested} to check.`, 7000);
+    await reload();
+  };
+  $('#csvFile').onchange = async (e) => {
+    const f = e.target.files[0]; if (!f) return;
+    state.csv = { filename: f.name, text: await f.text(), account: $('#csvAccount').value };
+    await csvPreview();
+  };
+  if (state.csv?.preview) drawCsvPreview();
+}
+async function csvPreview(mapping) {
+  state.csv.preview = await act(() => post('/api/import/csv/preview', { filename: state.csv.filename, text: state.csv.text, account: state.csv.account, mapping }));
+  drawCsvPreview();
+}
+function drawCsvPreview() {
+  const P = state.csv.preview, m = P.mapping;
+  const col = (name, val, allowNone) => `<select data-map="${name}">${allowNone ? `<option value="-1" ${val < 0 ? 'selected' : ''}>(none)</option>` : ''}${P.headers.map((h, i) => `<option value="${i}" ${val === i ? 'selected' : ''}>${esc(h)}</option>`).join('')}</select>`;
+  const inc = P.rows.filter((r) => r.include).length;
+  $('#csvPreview').innerHTML = `
+    <h3 style="margin-top:14px">Columns ${P.savedMapping ? '<span class="tag ok">remembered from last time</span>' : ''}</h3>
+    <div class="form-grid">
+      <label class="field">Date${col('date', m.date)}</label>
+      <label class="field">Date format<select data-map="dateFormat">${[['mdy', 'Month/Day/Year'], ['dmy', 'Day/Month/Year'], ['ymd', 'Year-Month-Day']].map(([v, l]) => `<option value="${v}" ${m.dateFormat === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+      <label class="field">Description${col('description', m.description)}</label>
+      <label class="field">Amount (one column)${col('amount', m.amount, true)}</label>
+      <label class="field">Money out column${col('debit', m.debit, true)}</label>
+      <label class="field">Money in column${col('credit', m.credit, true)}</label>
+      <label class="field">In the amount column<select data-map="negativeIsOut"><option value="1" ${m.negativeIsOut ? 'selected' : ''}>negative = money out</option><option value="0" ${!m.negativeIsOut ? 'selected' : ''}>positive = money out (credit cards)</option></select></label>
+    </div>
+    ${P.errors.length ? `<p class="error">${P.errors.length} line(s) couldn't be read, e.g. line ${P.errors[0].line}: ${esc(P.errors[0].reason)}.</p>` : ''}
+    <h3 style="margin-top:14px">${P.rows.length} transactions · ${inc} to import</h3>
+    <p class="meta">Already-imported rows are unticked. "Possible duplicate" means the same amount within 3 days is already here (e.g. from the spreadsheet).</p>
+    <div class="table-wrap scroll-y"><table><thead><tr><th class="check">Import</th><th>Date</th><th class="left">Description</th><th>Amount</th><th class="left">Type</th><th class="left">Category</th><th class="left"></th></tr></thead><tbody>
+      ${P.rows.map((r, i) => `<tr class="${r.include ? '' : 'future'}"><td class="check"><input type="checkbox" data-inc="${i}" ${r.include ? 'checked' : ''} aria-label="Import"></td><td class="nowrap">${r.date}</td><td class="left wrap">${esc(r.description)}</td><td class="${r.kind === 'income' ? 'pos' : ''}">${m2(r.amount)}</td>
+        <td class="left"><select data-kind="${i}">${['expense', 'income', 'transfer'].map((k) => `<option ${r.kind === k ? 'selected' : ''}>${k}</option>`).join('')}</select></td>
+        <td class="left">${r.kind === 'transfer' ? '' : `<select data-rcat="${i}" class="${r.category_id ? '' : 'needs'}">${catOptions(r.kind, r.category_id)}</select>`}</td>
+        <td class="left meta">${r.exact ? 'already imported' : r.possibleDuplicate ? `possible duplicate of ${esc(r.possibleDuplicate.slice(0, 40))}` : ''}</td></tr>`).join('')}
+    </tbody></table></div>
+    <p style="margin-top:12px"><button class="btn primary" id="csvGo">Import ${inc} transactions</button> <button class="btn" id="csvCancel">Cancel</button></p>`;
+  $$('[data-map]').forEach((s) => (s.onchange = () => {
+    const next = { ...m };
+    for (const x of $$('[data-map]')) next[x.dataset.map] = x.dataset.map === 'dateFormat' ? x.value : x.dataset.map === 'negativeIsOut' ? x.value === '1' : +x.value;
+    if (s.dataset.map === 'amount' && next.amount >= 0) { next.debit = -1; next.credit = -1; }
+    if ((s.dataset.map === 'debit' || s.dataset.map === 'credit') && +s.value >= 0) next.amount = -1;
+    csvPreview(next);
+  }));
+  $$('[data-inc]').forEach((c) => (c.onchange = () => { P.rows[+c.dataset.inc].include = c.checked; drawCsvPreview(); }));
+  $$('[data-kind]').forEach((s) => (s.onchange = () => { const r = P.rows[+s.dataset.kind]; r.kind = s.value; r.category_id = null; drawCsvPreview(); }));
+  $$('[data-rcat]').forEach((s) => (s.onchange = () => { P.rows[+s.dataset.rcat].category_id = s.value ? +s.value : null; }));
+  $('#csvCancel').onclick = () => { state.csv = null; renderImport(); };
+  $('#csvGo').onclick = () => act(async () => {
+    const r = await post('/api/import/csv/commit', { filename: state.csv.filename, account: $('#csvAccount').value, signature: P.signature, mapping: P.mapping, rows: P.rows });
+    state.csv = null; toast(`Imported ${r.added}${r.skipped ? `, skipped ${r.skipped} already here` : ''}.`, 5000); await reload();
+  });
+}
+
+// ---------- settings ----------
+function renderSettings() {
+  const d = state.data, S = d.settings;
+  const roleOpts = (c) => (c.kind === 'expense' ? [['spending', 'Spending'], ['giving', 'Giving (counts as tithe given)']] : [['earned', 'Earned (tithe applies)'], ['reimbursement', 'Paid back to you (not income)'], ['other', 'Other money in (no tithe)']]).map(([v, l]) => `<option value="${v}" ${c.role === v ? 'selected' : ''}>${l}</option>`).join('');
+  const catTable = (kind) => `<div class="table-wrap"><table class="cats"><thead><tr><th class="left">Name</th><th class="left">Counts as</th>${kind === 'expense' ? '<th>Monthly budget</th>' : ''}<th>Hidden</th></tr></thead><tbody>
+    ${d.categories.filter((c) => c.kind === kind).map((c) => `<tr data-catid="${c.id}"><td class="left"><input value="${esc(c.name)}" data-f="name" aria-label="Name"></td><td class="left"><select data-f="role" aria-label="Counts as">${roleOpts(c)}</select></td>${kind === 'expense' ? `<td><input type="number" step="5" min="0" value="${c.budget ?? ''}" data-f="budget" placeholder="none" aria-label="Budget" class="amt"></td>` : ''}<td><input type="checkbox" data-f="archived" ${c.archived ? 'checked' : ''} aria-label="Hidden"></td></tr>`).join('')}
+    </tbody></table></div>
+    <p style="margin-top:8px"><input id="new-${kind}" placeholder="New ${kind} category" aria-label="New category"> <button class="btn small" data-newcat="${kind}">Add</button></p>`;
+  $('#tab-settings').innerHTML = `
+    <div class="grid-2">
+      <div class="card"><h2>Tithe</h2><p>Worked out on income in categories marked "Earned". Giving = expenses in categories marked "Giving".</p>
+        <div class="form-grid" style="margin-top:10px"><label class="field">Tithe %<input type="number" step="0.5" min="0" max="100" id="tithePct" value="${(S.tithePct * 100).toFixed(1).replace(/\.0$/, '')}"></label></div></div>
+      <div class="card"><h2>People</h2>
+        <div class="table-wrap"><table><tbody>${d.users.map((u) => `<tr><td class="left">${esc(u.display_name)}</td><td class="left muted">${esc(u.username)}</td></tr>`).join('')}</tbody></table></div>
+        <details style="margin-top:10px"><summary>Add a person</summary><form id="addUser" class="form-grid">
+          <label class="field">Name<input name="displayName" required></label><label class="field">Username<input name="username" autocapitalize="none" required></label>
+          <label class="field">Password<input name="password" type="password" minlength="10" autocomplete="new-password" required><small>At least 10 characters. They can change it later.</small></label>
+          <p><button class="btn primary">Add</button></p></form></details>
+        <details style="margin-top:8px"><summary>Change my password</summary><form id="chPw" class="form-grid">
+          <label class="field">Current<input name="current" type="password" autocomplete="current-password" required></label><label class="field">New<input name="next" type="password" minlength="10" autocomplete="new-password" required></label>
+          <p><button class="btn primary">Change</button></p></form></details>
+      </div>
+    </div>
+    <div class="card"><h2>Expense categories</h2><p>Set a monthly budget to get "over budget" warnings and suggestions.</p>${catTable('expense')}</div>
+    <div class="card"><h2>Income categories</h2><p>"Earned" counts toward tithe. "Paid back to you" is left out of income (it covers purchases you made for others).</p>${catTable('income')}</div>
+    <div class="card"><h2>Your data</h2><p>App version ${esc(d.version || '')}. Everything is stored on your NAS in one database file. <a href="/api/export.csv">Download all transactions (CSV)</a></p>
+      <h3 style="margin-top:12px">Recent changes</h3><div id="auditList" class="meta">Loading…</div></div>`;
+  $('#tithePct').onchange = (e) => act(async () => { await post('/api/settings', { tithePct: +e.target.value / 100 }); await reload(); }, 'Saved');
+  $$('tr[data-catid] [data-f]').forEach((inp) => (inp.onchange = () => {
+    const id = inp.closest('tr').dataset.catid, f = inp.dataset.f;
+    const v = f === 'archived' ? inp.checked : f === 'budget' ? (inp.value === '' ? null : +inp.value) : inp.value;
+    act(async () => { await patch(`/api/categories/${id}`, { [f]: v }); await reload(); }, 'Saved');
+  }));
+  $$('[data-newcat]').forEach((b) => (b.onclick = () => { const kind = b.dataset.newcat, name = $(`#new-${kind}`).value.trim(); if (name) act(async () => { await post('/api/categories', { kind, name }); await reload(); }, 'Added'); }));
+  $('#addUser').onsubmit = (e) => { e.preventDefault(); act(async () => { await post('/api/users', Object.fromEntries(new FormData(e.target))); await reload(); }, 'Person added'); };
+  $('#chPw').onsubmit = (e) => { e.preventDefault(); act(async () => { await post('/api/password', Object.fromEntries(new FormData(e.target))); e.target.reset(); }, 'Password changed'); };
+  api('/api/audit').then((rows) => { $('#auditList').innerHTML = rows.slice(0, 40).map((a) => `${fmtDate(a.at.slice(0, 10))} · ${esc(a.who || 'system')} · ${esc(a.action)}`).join('<br>') || 'Nothing yet.'; });
+}
+
+boot();

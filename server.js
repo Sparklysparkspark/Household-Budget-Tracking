@@ -16,7 +16,8 @@ const HOST = process.env.HOST || '0.0.0.0';
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
 const ROOT = __dirname;
 const db = D.open(DATA_DIR);
-const VERSION = require('./package.json').version;
+// e.g. "1.1.0 · 2026-12-14 · 0927e89" (build date and code version are filled in by the GitHub build)
+const VERSION = [require('./package.json').version, (process.env.BUILD_DATE || '').slice(0, 10), (process.env.BUILD_SHA || '').slice(0, 7)].filter(Boolean).join(' · ');
 const RECEIPT_DIR = R.init(db, DATA_DIR);
 
 // First-run code: needed to create the first account, shown in the app's logs.

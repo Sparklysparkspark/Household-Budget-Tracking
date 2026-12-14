@@ -57,9 +57,9 @@ It then opens full-screen like an app.
 
 Every push to GitHub builds a new version automatically (the **Actions** tab
 on GitHub shows it). To install it: **Apps** → **Installed** →
-**household-budget** → **Update** if offered, otherwise **Edit** → tick
-**Pull images** (or similar) → **Save**. **Settings** in the app shows the
-version number.
+**household-budget** → **Edit** → **Save** (no changes needed). Because the
+YAML has `pull_policy: always`, saving downloads the newest version. A plain
+restart does not. **Settings** in the app shows the version and build date.
 
 No internet on the NAS? `./scripts/build-nas-image.sh` makes a file you can
 load by hand with `sudo docker load -i household-budget.tar.gz`; then use

@@ -5,7 +5,9 @@ RUN npm ci --omit=dev && npm cache clean --force
 COPY server.js ./
 COPY lib ./lib
 COPY public ./public
-ENV NODE_ENV=production DATA_DIR=/data PORT=8080
+ARG BUILD_DATE=
+ARG BUILD_SHA=
+ENV NODE_ENV=production DATA_DIR=/data PORT=8080 BUILD_DATE=$BUILD_DATE BUILD_SHA=$BUILD_SHA
 EXPOSE 8080
 # runs as a normal user, never root; the /data folder must be writable by it
 USER node

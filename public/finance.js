@@ -455,6 +455,24 @@ export const classLabel = (c) => (CCA_CLASSES.find((x) => x[0] === c) || [c, c ?
  * marked as business, plus single items marked on receipts (when the whole
  * transaction isn't marked). Optional `project` filter (client / project).
  */
+/**
+ * A prepaid service plan (extended warranty, AppleCare+...) on the equipment list: an ordinary expense
+ * (line 9270), claimed in the years it covers, by days. Days before its first claimed year are left
+ * out (they belonged on an earlier return). Returns the row for the part inside [from, to], or null.
+ */
+const DAY = 86400000;
+const dayNum = (s) => Date.UTC(+s.slice(0, 4), +s.slice(5, 7) - 1, +s.slice(8, 10)) / DAY;
+const dayStr = (n) => new Date(n * DAY).toISOString().slice(0, 10);
+export function planShare(a, from, to) {
+  if (!(a.months > 0)) return null;
+  const start = dayNum(a.date), d = new Date(start * DAY);
+  const end = Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + a.months, d.getUTCDate()) / DAY; // first day not covered
+  const lo = Math.max(start, a.claim_from ? dayNum(`${a.claim_from}-01-01`) : start, dayNum(from)), hi = Math.min(end, dayNum(to) + 1);
+  if (hi <= lo) return null;
+  const share = (hi - lo) / (end - start);
+  return { date: dayStr(lo), vendor: 'Equipment list', what: `${a.name} (${Math.round(share * 1000) / 10}% of a ${a.months}-month plan)`, type: 'expense', line: '9270', cls: null,
+    project: '', amount: Math.round(a.cost * share * 100) / 100, pct: a.pct, deductible: Math.round(a.cost * share * a.pct) / 100, tax: null, txId: null, receiptId: null, assetId: a.id, docId: a.doc_id ?? null };
+}
 export function businessReport({ transactions, receipts = [], from, to, project = '', entity = null, person = null, entities = [], shares = [], categories = [], assets = [] }) {
   const owner = new Map(entities.map((e) => [e.id, e.owner]));
   const onlyEnt = entities.length === 1 ? entities[0].id : null;
@@ -504,6 +522,7 @@ export function businessReport({ transactions, receipts = [], from, to, project 
   }
   // equipment from the equipment list (bought before you tracked it here, or before you started claiming)
   if (!proj) for (const a of assets) {
+    if (a.cls === 'plan') { const r = planShare(a, from, to); if (r && keep(a.entity ?? onlyEnt)) rows.push({ entity: a.entity ?? onlyEnt, ...r }); continue; }
     if (!inRange(a.date) || !keep(a.entity ?? onlyEnt)) continue;
     rows.push({ entity: a.entity ?? onlyEnt, date: a.date, vendor: 'Equipment list', what: a.name, type: 'capital', line: null, cls: a.cls,
       project: '', amount: a.cost, pct: a.pct, deductible: Math.round(a.cost * a.pct) / 100, tax: null, txId: null, receiptId: null, assetId: a.id, docId: a.doc_id ?? null, claimFrom: a.claim_from ?? null });

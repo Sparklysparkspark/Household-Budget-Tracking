@@ -94,7 +94,7 @@ function cleanTaxItem(b) {
   if (person != null && !db.prepare('SELECT 1 FROM users WHERE id = ?').get(person)) throw bad('Pick who it belongs to');
   return { person, year, kind, amount, date, province, km, rate, tx_id, doc_id, note: String(b.note || '').slice(0, 1000) };
 }
-const ASSET_CLASSES = ['50', '8', '12', '10', '46'];
+const ASSET_CLASSES = ['50', '8', '12', '10', '46', 'plan'];
 function cleanAsset(b) {
   const name = String(b.name || '').trim().slice(0, 160);
   if (!name) throw bad('Say what it is');
@@ -106,6 +106,8 @@ function cleanAsset(b) {
   if (!(pct > 0 && pct <= 100)) throw bad('The business share must be between 1 and 100%');
   const cls = String(b.cls || '');
   if (!ASSET_CLASSES.includes(cls)) throw bad('Pick a CCA class');
+  const months = cls === 'plan' ? Number(b.months) : null;
+  if (cls === 'plan' && !(Number.isInteger(months) && months >= 1 && months <= 120)) throw bad('Enter how many months the plan covers');
   const bought = +date.slice(0, 4);
   const claim_from = b.claim_from == null || b.claim_from === '' ? null : Number(b.claim_from);
   if (claim_from != null && !(Number.isInteger(claim_from) && claim_from >= bought && claim_from <= bought + 50)) throw bad("The first year claimed can't be before the year it was bought");
@@ -113,7 +115,7 @@ function cleanAsset(b) {
   if (entity != null && !db.prepare('SELECT 1 FROM biz_entities WHERE id = ?').get(entity)) throw bad('That business no longer exists');
   const doc_id = b.doc_id == null || b.doc_id === '' ? null : Number(b.doc_id);
   if (doc_id != null && !db.prepare('SELECT 1 FROM documents WHERE id = ?').get(doc_id)) throw bad('That document no longer exists');
-  return { name, date, cost, pct, cls, claim_from: claim_from === bought ? null : claim_from, entity, doc_id, note: String(b.note || '').slice(0, 1000) };
+  return { name, date, cost, pct, cls, months, claim_from: claim_from === bought ? null : claim_from, entity, doc_id, note: String(b.note || '').slice(0, 1000) };
 }
 
 // ---------- data ----------
@@ -460,8 +462,8 @@ async function api(req, res, p, user) {
   // the equipment list: capital purchases entered directly, with the first year CCA is claimed on each
   if (p === '/api/assets' && m === 'POST') {
     const a = cleanAsset(await json(req));
-    const r = db.prepare('INSERT INTO biz_assets (entity, name, date, cost, pct, cls, claim_from, doc_id, note, updated_by, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(a.entity, a.name, a.date, a.cost, a.pct, a.cls, a.claim_from, a.doc_id, a.note, user.id, new Date().toISOString());
+    const r = db.prepare('INSERT INTO biz_assets (entity, name, date, cost, pct, cls, months, claim_from, doc_id, note, updated_by, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(a.entity, a.name, a.date, a.cost, a.pct, a.cls, a.months, a.claim_from, a.doc_id, a.note, user.id, new Date().toISOString());
     D.audit(db, user.id, 'asset add', { id: Number(r.lastInsertRowid), name: a.name });
     return send(res, 200, db.prepare('SELECT * FROM biz_assets WHERE id = ?').get(r.lastInsertRowid));
   }
@@ -470,8 +472,8 @@ async function api(req, res, p, user) {
     const id = +mm[1], cur = db.prepare('SELECT * FROM biz_assets WHERE id = ?').get(id);
     if (!cur) throw bad('Not found', 404);
     const a = cleanAsset({ ...cur, ...(await json(req)) });
-    db.prepare('UPDATE biz_assets SET entity = ?, name = ?, date = ?, cost = ?, pct = ?, cls = ?, claim_from = ?, doc_id = ?, note = ?, updated_by = ?, updated_at = ? WHERE id = ?')
-      .run(a.entity, a.name, a.date, a.cost, a.pct, a.cls, a.claim_from, a.doc_id, a.note, user.id, new Date().toISOString(), id);
+    db.prepare('UPDATE biz_assets SET entity = ?, name = ?, date = ?, cost = ?, pct = ?, cls = ?, months = ?, claim_from = ?, doc_id = ?, note = ?, updated_by = ?, updated_at = ? WHERE id = ?')
+      .run(a.entity, a.name, a.date, a.cost, a.pct, a.cls, a.months, a.claim_from, a.doc_id, a.note, user.id, new Date().toISOString(), id);
     D.audit(db, user.id, 'asset edit', { id });
     return send(res, 200, db.prepare('SELECT * FROM biz_assets WHERE id = ?').get(id));
   }

@@ -1,4 +1,4 @@
-import { lifeOf, guessLife, shopName, localDay, addDay, formsFor, PROVINCES, businessReport, taxSummary, personalTax, TAX_ITEM_KINDS, taxKindLabel, T2125_LINES, CCA_CLASSES, lineLabel, classLabel, splitGroceryBudget, buildModel, recurring, enrich, money, MONTHS, flowPart } from './finance.js?v=18';
+import { lifeOf, guessLife, shopName, localDay, addDay, formsFor, PROVINCES, businessReport, taxSummary, personalTax, TAX_ITEM_KINDS, taxKindLabel, T2125_LINES, CCA_CLASSES, lineLabel, classLabel, splitGroceryBudget, buildModel, recurring, enrich, money, MONTHS, flowPart } from './finance.js?v=19';
 import { priceObservations, priceBook, overpaid, storeSavings, unitShow, parseSize, prefKey, STAPLES, WEIGHED } from './prices.js?v=1';
 import { taxPlan } from './tax.js?v=3';
 import { incomeByYear, yearOverYear, LADDERS, percentileOf, describePercentile } from './compare.js?v=1';
@@ -1477,7 +1477,7 @@ function equipmentCard(entity) {
   return `<div class="card no-print-controls" id="bzEquip">
       <div class="section-title"><div><h2>Equipment list</h2><p>Business equipment that isn't a transaction here: things bought before you tracked them in this app, paid in cash, or brought into the business later. Each one is written off over the years in the tax summary below, starting in its first claimed year.</p></div></div>
       ${list.length ? `<div class="table-wrap"><table><thead><tr><th class="left">Item</th>${entity == null && ents.length > 1 ? '<th class="left">Business</th>' : ''}<th class="left">Bought</th><th>Cost</th><th>Business %</th><th class="left">Class</th><th class="left">First claimed</th><th class="left">Receipt</th><th></th></tr></thead><tbody>
-        ${list.map((a) => { const doc = a.doc_id ? docName(a.doc_id) : null; return `<tr><td class="left wrap">${esc(a.name)}${a.note ? `<div class="muted">${esc(a.note)}</div>` : ''}</td>${entity == null && ents.length > 1 ? `<td class="left">${esc(entName(a.entity)) || '<span class="muted">none</span>'}</td>` : ''}<td class="left nowrap">${fmtDate(a.date)}</td><td>${m2(a.cost)}</td><td>${a.pct}%</td><td class="left" title="${esc(classLabel(a.cls))}">Class ${esc(a.cls)}</td><td class="left">${claimed(a)}</td><td class="left">${doc ? (doc.has_file ? `<a href="/api/documents/${doc.id}/file" target="_blank" rel="noopener">${esc(doc.title)}</a>` : esc(doc.title)) : '<span class="muted">none</span>'}</td><td class="nowrap"><button class="btn small ghost" data-asedit="${a.id}">Edit</button><button class="btn small ghost" data-asdel="${a.id}" aria-label="Remove">×</button></td></tr>`; }).join('')}
+        ${list.map((a) => { const doc = a.doc_id ? docName(a.doc_id) : null; return `<tr><td class="left wrap">${esc(a.name)}${a.note ? `<div class="muted">${esc(a.note)}</div>` : ''}</td>${entity == null && ents.length > 1 ? `<td class="left">${esc(entName(a.entity)) || '<span class="muted">none</span>'}</td>` : ''}<td class="left nowrap">${fmtDate(a.date)}</td><td>${m2(a.cost)}</td><td>${a.pct}%</td><td class="left" title="${esc(a.cls === 'plan' ? 'Claimed as an expense over the months it covers' : classLabel(a.cls))}">${a.cls === 'plan' ? `Service plan, ${a.months} months` : `Class ${esc(a.cls)}`}</td><td class="left">${claimed(a)}</td><td class="left">${doc ? (doc.has_file ? `<a href="/api/documents/${doc.id}/file" target="_blank" rel="noopener">${esc(doc.title)}</a>` : esc(doc.title)) : '<span class="muted">none</span>'}</td><td class="nowrap"><button class="btn small ghost" data-asedit="${a.id}">Edit</button><button class="btn small ghost" data-asdel="${a.id}" aria-label="Remove">×</button></td></tr>`; }).join('')}
         <tr class="total"><td class="left">Total</td>${entity == null && ents.length > 1 ? '<td></td>' : ''}<td></td><td>${m2(list.reduce((s, a) => s + a.cost, 0))}</td><td colspan="5"></td></tr>
         </tbody></table></div>` : '<p class="muted">Nothing on the list yet.</p>'}
       <h3 style="margin-top:12px">${ed ? `Edit: ${esc(ed.name)}` : 'Add equipment'}</h3>
@@ -1487,13 +1487,14 @@ function equipmentCard(entity) {
         <label class="field">Bought on<input type="date" id="asDate" value="${ed?.date || ''}"></label>
         <label class="field">Cost (with tax)<input type="number" id="asCost" min="0" step="0.01" value="${ed?.cost ?? ''}"></label>
         <label class="field">Business %<input type="number" id="asPct" min="1" max="100" step="1" value="${ed?.pct ?? 100}"></label>
-        <label class="field">CCA class<select id="asCls">${CCA_CLASSES.map(([c, l]) => `<option value="${c}" ${(ed?.cls || '8') === c ? 'selected' : ''}>Class ${c}: ${esc(l)}</option>`).join('')}</select></label>
+        <label class="field">CCA class<select id="asCls">${CCA_CLASSES.map(([c, l]) => `<option value="${c}" ${(ed?.cls || '8') === c ? 'selected' : ''}>Class ${c}: ${esc(l)}</option>`).join('')}<option value="plan" ${ed?.cls === 'plan' ? 'selected' : ''}>Service plan or extended warranty (claimed over the months it covers)</option></select></label>
+        <label class="field" id="asMonthsF" ${ed?.cls === 'plan' ? '' : 'hidden'}>Months covered<input type="number" id="asMonths" min="1" max="120" step="1" value="${ed?.months ?? 36}"></label>
         <label class="field">First year claimed<input type="number" id="asFrom" min="1990" max="2100" step="1" value="${ed ? claimed(ed) : claimDefault()}"></label>
         <label class="field">Receipt on file<select id="asDoc"><option value="">None</option>${docs.map((x) => `<option value="${x.id}" ${ed?.doc_id === x.id ? 'selected' : ''}>${esc(x.title)}${x.date ? ` (${fmtDate(x.date)})` : ''}</option>`).join('')}</select></label>
         <label class="field">Note<input id="asNote" value="${esc(ed?.note || '')}" placeholder="optional"></label>
         <p><button type="button" class="btn primary" id="asSave">${ed ? 'Save' : 'Add to the list'}</button>${ed ? ' <button type="button" class="btn ghost" id="asCancel">Cancel</button>' : ''}</p>
       </div>
-      <p class="meta">"First year claimed" is the first tax year you write it off. If you didn't claim it on earlier returns, set it to the year you start (it then counts at its full cost from that year). If it's the year you bought it, the normal first-year rule applies.</p>
+      <p class="meta">"First year claimed" is the first tax year you write it off. If you didn't claim it on earlier returns, set it to the year you start (it then counts at its full cost from that year). If it's the year you bought it, the normal first-year rule applies. A service plan isn't equipment: each year gets the share of its cost for the months it covers that year, as an ordinary expense.</p>
     </div>`;
 }
 function bindEquipment(entity) {
@@ -1501,8 +1502,9 @@ function bindEquipment(entity) {
   $$('[data-asedit]').forEach((b) => (b.onclick = () => { state.assetEdit = +b.dataset.asedit; renderBusiness(); $('#asName')?.focus(); }));
   $$('[data-asdel]').forEach((b) => (b.onclick = () => confirm('Remove this from the equipment list?') && act(async () => { await api(`/api/assets/${b.dataset.asdel}`, { method: 'DELETE' }); if (state.assetEdit === +b.dataset.asdel) state.assetEdit = null; await reload(); }, 'Removed')));
   if ($('#asCancel')) $('#asCancel').onclick = () => { state.assetEdit = null; renderBusiness(); };
+  $('#asCls').onchange = () => { $('#asMonthsF').hidden = $('#asCls').value !== 'plan'; };
   $('#asSave').onclick = () => {
-    const body = { name: $('#asName').value, date: $('#asDate').value, cost: $('#asCost').value, pct: $('#asPct').value, cls: $('#asCls').value,
+    const body = { name: $('#asName').value, date: $('#asDate').value, cost: $('#asCost').value, pct: $('#asPct').value, cls: $('#asCls').value, months: $('#asCls').value === 'plan' ? +$('#asMonths').value : null,
       claim_from: $('#asFrom').value ? +$('#asFrom').value : null, doc_id: $('#asDoc').value ? +$('#asDoc').value : null, note: $('#asNote').value,
       entity: $('#asEnt') ? +$('#asEnt').value : entity ?? (d.entities || [])[0]?.id ?? null };
     const id = state.assetEdit;

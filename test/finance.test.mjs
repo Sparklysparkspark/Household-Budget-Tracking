@@ -275,6 +275,31 @@ test('equipment from earlier years waits until its first claimed year, then carr
   assert.equal(taxSummary({ ...base, year: 2024 }).capital.reduce((s, c) => s + c.amount, 0), 1650);
 });
 
+test('a prepaid service plan is an expense spread over the months it covers', async () => {
+  const { taxSummary, planShare } = await import('../public/finance.js');
+  const ents = [{ id: 1, name: 'Contracting', owner: 1 }];
+  // 36 months from 2025-07-01: half a year in 2025, full years 2026 and 2027, half in 2028
+  const plan = { id: 9, entity: 1, name: 'Warranty', date: '2025-07-01', cost: 360, pct: 50, cls: 'plan', months: 36, claim_from: null };
+  const yr = (a, y) => planShare(a, `${y}-01-01`, `${y}-12-31`);
+  assert.ok(Math.abs(yr(plan, 2025).amount - 360 * 184 / 1096) < 0.01);
+  assert.ok(Math.abs(yr(plan, 2026).deductible - 360 * 365 / 1096 * 0.5) < 0.01);
+  assert.equal(yr(plan, 2029), null);
+  assert.equal(yr(plan, 2024), null);
+  // not claimed in 2025: that part is dropped, later years unchanged
+  const late = { ...plan, claim_from: 2026 };
+  assert.equal(yr(late, 2025), null);
+  assert.equal(yr(late, 2026).deductible, yr(plan, 2026).deductible);
+  // every year together is the whole cost
+  const all = [2025, 2026, 2027, 2028].reduce((s, y) => s + yr(plan, y).amount, 0);
+  assert.ok(Math.abs(all - 360) < 0.02);
+  // through the tax summary: an ordinary expense on line 9270, not capital
+  const S = taxSummary({ transactions: [], categories: [], entities: ents, assets: [plan], year: 2026 });
+  assert.equal(S.ccaTotal, 0);
+  assert.equal(S.rows.length, 1);
+  assert.deepEqual([S.rows[0].type, S.rows[0].line], ['expense', '9270']);
+  assert.equal(S.expenses, S.rows[0].deductible);
+});
+
 test('personal tax items: totals, moving costs and the province split', async () => {
   const { personalTax } = await import('../public/finance.js');
   const items = [

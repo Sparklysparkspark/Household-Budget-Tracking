@@ -378,6 +378,10 @@ test('the equipment list: add, check, edit, remove', async () => {
   assert.equal((await add({ date: 'last year' })).status, 400);
   assert.equal((await add({ doc_id: 99999 })).status, 400);
   assert.equal((await add({ claim_from: 2025 })).body.claim_from, null); // same year as bought: the normal rule
+  assert.equal((await add({ cls: 'plan' })).status, 400); // a service plan needs its months
+  const plan = await add({ cls: 'plan', months: 36 });
+  assert.deepEqual([plan.body.cls, plan.body.months], ['plan', 36]);
+  assert.equal((await add({ months: 36 })).body.months, null); // only plans keep months
   const p = await req(`/api/assets/${r.body.id}`, { method: 'PATCH', body: { pct: 90, note: 'Office chair' } });
   assert.deepEqual([p.body.pct, p.body.note, p.body.name], [90, 'Office chair', 'Chair']);
   assert.ok((await req('/api/data')).body.assets.some((a) => a.id === r.body.id));

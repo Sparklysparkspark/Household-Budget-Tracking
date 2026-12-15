@@ -341,3 +341,17 @@ test('tax plan: projects a part year and sets the set-aside rate', async () => {
   assert.ok(taxPlan(data, { person: 1, year: 2027, asOf: '2027-02-01' }) === null);   // no income that year
   assert.ok(taxPlan({ ...data, taxItems: [] }, { person: 1, year: 2026, asOf: '2027-02-01' }).missingTuition);
 });
+
+test('tithe is on earned income after the tax set aside on business income', () => {
+  const data = {
+    settings: { tithePct: 0.1 }, receipts: [], users: [],
+    categories: [{ id: 1, name: 'Client', kind: 'income', role: 'earned', archived: 0 }, { id: 2, name: 'Church', kind: 'expense', role: 'giving', archived: 0 }],
+    transactions: [{ id: 1, date: '2026-03-10', amount: 10000, kind: 'income', category_id: 1, description: 'PAY' }],
+  };
+  const plain = buildModel(data, { year: 2026, today: '2026-06-01' });
+  assert.equal(plain.tithe.owedYTD, 1000);
+  const taxed = buildModel(data, { year: 2026, today: '2026-06-01', taxFor: (y) => (y === 2026 ? new Map([['2026-03', 2500]]) : null) });
+  assert.equal(taxed.tithe.owedYTD, 750);
+  assert.equal(taxed.months[2].titheOwed, 750);
+  assert.ok(taxed.tithe.afterTax);
+});

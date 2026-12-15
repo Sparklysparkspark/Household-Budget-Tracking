@@ -4,7 +4,9 @@
 // - "Your spending" leaves out the part of a purchase someone pays you back
 //   for (reimb_amount), so flow-through purchases never inflate averages.
 // - Reimbursement deposits are not income; transfers are ignored.
-// - Tithe is a percentage of earned income (categories with role "earned").
+// - Tithe is a percentage of earned income (categories with role "earned") after income tax. Pay with tax
+//   already taken off counts as is; business income has the estimated tax on it taken off first
+//   (opts.taxFor(year) gives a Map of month → tax to set aside).
 // - An allowance (role "allowance", e.g. a meal per diem) pays for one expense category;
 //   only what's left over after that spending is tithed, counted over the year.
 
@@ -87,6 +89,7 @@ export function buildModel(data, opts = {}) {
   const inYear = all.filter((t) => t.date.startsWith(String(year)));
   const done = completeMonths(all, year, today);
   const curMonth = monthKey(today);
+  const taxBy = opts.taxFor ? opts.taxFor(year) || new Map() : new Map();
 
   // ----- months -----
   let cumOwed = 0, cumGiven = 0, cumAllow = 0;
@@ -97,16 +100,19 @@ export function buildModel(data, opts = {}) {
     // allowance left over, counted over the year so a meal bought before the payment lands evens out
     const before = Math.max(0, cumAllow); cumAllow += m.allowIn - m.allowOut;
     m.allowExcess = Math.max(0, cumAllow) - before;
-    const titheOwed = (m.earned + m.allowExcess) * pct;
+    m.tax = taxBy.get(key) || 0;
+    const titheOwed = (m.earned - m.tax + m.allowExcess) * pct;
     cumOwed += titheOwed; cumGiven += m.giving;
     return { key, name, ...m, saved: m.earned + m.otherIn - m.spending - m.giving, titheOwed, titheGiven: m.giving, cumOwed, cumGiven, complete: done.includes(key), current: key === curMonth, hasData: tx.length > 0 };
   });
   const ytd = monthTotals(inYear);
   ytd.allowExcess = sum(months, (m) => m.allowExcess);
+  ytd.tax = sum(months, (m) => m.tax);
   const doneTx = inYear.filter((t) => done.includes(t.month));
   const doneTotals = monthTotals(doneTx);
   const n = done.length || 1;
   const doneExcess = sum(months.filter((m) => done.includes(m.key)), (m) => m.allowExcess);
+  const doneTax = sum(months.filter((m) => done.includes(m.key)), (m) => m.tax);
   const avg = {
     months: done.length,
     earned: doneTotals.earned / n, income: (doneTotals.earned + doneTotals.otherIn) / n,
@@ -119,10 +125,10 @@ export function buildModel(data, opts = {}) {
   // ----- tithe -----
   const thisMonth = months.find((m) => m.current) || null;
   const tithe = {
-    pct, owedYTD: (ytd.earned + ytd.allowExcess) * pct, givenYTD: ytd.giving, balance: (ytd.earned + ytd.allowExcess) * pct - ytd.giving,
+    pct, afterTax: ytd.tax > 0, owedYTD: (ytd.earned - ytd.tax + ytd.allowExcess) * pct, givenYTD: ytd.giving, balance: (ytd.earned - ytd.tax + ytd.allowExcess) * pct - ytd.giving,
     allowIn: ytd.allowIn, allowOut: ytd.allowOut, allowExcess: ytd.allowExcess,
     thisMonthOwed: thisMonth ? thisMonth.titheOwed : null, thisMonthGiven: thisMonth ? thisMonth.titheGiven : null,
-    earnedYTD: ytd.earned + ytd.allowExcess, monthlyAvg: (avg.earned + doneExcess / n) * pct,
+    earnedYTD: ytd.earned - ytd.tax + ytd.allowExcess, monthlyAvg: (avg.earned + (doneExcess - doneTax) / n) * pct,
     hasGivingCategory: data.categories.some((c) => c.kind === 'expense' && c.role === 'giving' && !c.archived),
   };
 
@@ -232,7 +238,7 @@ function insights(M, all, data, last6, dismissed) {
   // Tithe behind
   if (M.tithe.earnedYTD > 0) {
     if (!M.tithe.hasGivingCategory) add({ id: 'tithe-cat', kind: 'tithe', title: 'Add a giving category to track tithe', detail: 'Tithe given is counted from expenses in a category marked "Giving" (Settings → Categories).', impact: 0 });
-    else if (M.tithe.balance > 1) add({ id: `tithe-${M.year}`, kind: 'tithe', label: 'to give', title: `Tithe: ${money(M.tithe.balance)} left to give for ${M.year}`, detail: `10% of ${money(M.tithe.earnedYTD)} earned is ${money(M.tithe.owedYTD)}; ${money(M.tithe.givenYTD)} given so far. About ${money(M.tithe.monthlyAvg)} a month at your usual income.`, impact: M.tithe.balance });
+    else if (M.tithe.balance > 1) add({ id: `tithe-${M.year}`, kind: 'tithe', label: 'to give', title: `Tithe: ${money(M.tithe.balance)} left to give for ${M.year}`, detail: `${Math.round(M.tithe.pct * 100)}% of ${money(M.tithe.earnedYTD)} earned${M.tithe.afterTax ? ' after tax' : ''} is ${money(M.tithe.owedYTD)}; ${money(M.tithe.givenYTD)} given so far. About ${money(M.tithe.monthlyAvg)} a month at your usual income.`, impact: M.tithe.balance });
   }
 
   // Money owed back

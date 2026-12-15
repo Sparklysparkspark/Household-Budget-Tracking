@@ -115,7 +115,7 @@ function rebuild() {
   state.users = new Map(d.users.map((u) => [u.id, u.display_name]));
   state.receiptByTx = new Map();
   for (const r of d.receipts) if (r.tx_id) { if (!state.receiptByTx.has(r.tx_id)) state.receiptByTx.set(r.tx_id, []); state.receiptByTx.get(r.tx_id).push(r); }
-  state.model = buildModel(d, { year: state.year });
+  state.model = buildModel(d, { year: state.year, taxFor: taxByMonth });
   render();
 }
 
@@ -184,13 +184,19 @@ function taxPlans(year) {
   const owners = [...new Set((d.entities || []).map((e) => e.owner).filter(Boolean))];
   return owners.map((person) => taxPlan(d, { person, year, asOf })).filter(Boolean);
 }
+// tax to set aside on business income, by month, for everyone with a business (the tithe is on income after it)
+function taxByMonth(year) {
+  const out = new Map();
+  for (const p of taxPlans(year)) for (const [k, v] of p.byMonth) out.set(k, (out.get(k) || 0) + p.rate * v);
+  return out;
+}
 const afterTaxOn = () => localStorage.getItem('afterTax') !== '0';
 function renderOverview() {
   const M = state.model, T = M.tithe;
   const el = $('#tab-overview');
   // business income has no tax taken off: estimate it and, if asked, show income and savings after it
   const plans = taxPlans(M.year), AT = plans.length > 0 && afterTaxOn();
-  const taxIn = (key) => plans.reduce((a, p) => a + p.rate * (p.byMonth.get(key) || 0), 0);
+  const taxIn = (key) => M.months.find((m) => m.key === key)?.tax || 0;
   const doneTax = M.months.filter((m) => m.complete).reduce((a, m) => a + taxIn(m.key), 0) / (M.avg.months || 1);
   const A = AT ? { ...M.avg, earned: M.avg.earned - doneTax, income: M.avg.income - doneTax, saved: M.avg.saved - doneTax } : M.avg;
   if (AT) A.savingsRate = A.income ? A.saved / A.income : null;
@@ -217,7 +223,7 @@ function renderOverview() {
       <div class="kpi"><div class="label">Earned income${AT ? ' after tax' : ''}</div><div class="value">${m0(A.earned)}</div><div class="sub">a month · ${AT ? `${m0(M.avg.earned)} before tax · ` : ''}${m0(M.ytd.earned)} so far this year${AT ? ' before tax' : ''}</div></div>
       <div class="kpi"><div class="label">Your spending</div><div class="value">${m0(A.spending)}</div><div class="sub">a month. Leaves out ${m0(A.flowOut)}/mo of purchases that were paid back (a plain total would say ${m0(A.gross)})</div></div>
       <div class="kpi"><div class="label">Saved</div><div class="value">${m0(A.saved)}</div><div class="sub">a month · ${pct(A.savingsRate)} of income, after ${AT ? 'tax, ' : ''}spending and giving</div></div>
-      <div class="kpi tithe"><div class="label">Tithe (${pct(T.pct)} of earned income)</div><div class="value">${m0(T.owedYTD)}</div>
+      <div class="kpi tithe"><div class="label">Tithe (${pct(T.pct)} of earned income${T.afterTax ? ' after tax' : ''})</div><div class="value">${m0(T.owedYTD)}</div>
         <div class="sub">${T.hasGivingCategory ? `${m0(T.givenYTD)} given · <b class="${T.balance > 1 ? 'neg' : 'pos'}">${T.balance > 1 ? `${m0(T.balance)} left` : T.balance < -1 ? `${m0(-T.balance)} ahead` : 'all given'}</b>` : 'Add a "Giving" category in Settings to track what you give'}${T.thisMonthOwed != null ? `<br>This month: ${m0(T.thisMonthOwed)} on ${m0(T.thisMonthOwed / T.pct)} earned so far` : ''}</div></div>
       ${plans.length ? `<div class="kpi"><div class="label">Tax to set aside</div><div class="value">${m0(setAside)}</div>
         <div class="sub">${plans.map((p) => `${pct(p.rate, 1)} of ${esc(state.users.get(p.person) || '')}'s business income`).join(' · ')} so far this year<br>Estimated ${M.year} bill ${m0(bill)}${plans.some((p) => p.projected) ? ' (full year)' : ''}, due Apr 30, ${M.year + 1} · <a href="#business">details</a></div></div>` : ''}
@@ -244,7 +250,7 @@ function renderOverview() {
     <div class="grid-2">
       <div class="card">
         <h2>Tithe · ${M.year}</h2>
-        <p>${pct(T.pct)} of earned income (${esc(earnedNames())})${T.allowIn ? ', plus allowance left over' : ''}. Given = expenses in a "Giving" category.</p>
+        <p>${pct(T.pct)} of earned income (${esc(earnedNames())})${T.afterTax ? ', after the tax set aside on business income' : ''}${T.allowIn ? ', plus allowance left over' : ''}. Given = expenses in a "Giving" category.</p>
         ${T.allowIn || T.allowOut ? `<p class="meta allowance-line">${esc(allowNames())}: ${m0(T.allowIn)} received, ${m0(T.allowOut)} spent on ${esc(allowCovers())}, <b>${m0(T.allowExcess)} left over</b> (extra income; ${m0(T.allowExcess * T.pct)} of the tithe).</p>` : ''}
         <div class="chart-wrap short"><canvas id="titheChart"></canvas></div>
         <div class="legend"><span><i class="swatch line"></i>Owed (running total)</span><span><i class="swatch" style="background:var(--series-3)"></i>Given (running total)</span></div>

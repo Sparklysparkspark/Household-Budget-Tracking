@@ -11,7 +11,7 @@
   <link rel="icon" href="/icon.png">
   <title>Household Budget</title>
   <link rel="stylesheet" href="/styles.css?v=2">
-  <link rel="stylesheet" href="/budget.css?v=31">
+  <link rel="stylesheet" href="/budget.css?v=32">
 </head>
 <body>
   <div id="auth" class="auth" hidden>
@@ -46,6 +46,7 @@
     <nav class="tabs" id="tabs" aria-label="Sections">
       <a href="#overview" data-tab="overview">Overview</a>
       <a href="#transactions" data-tab="transactions">Transactions</a>
+      <a href="#wrapped" data-tab="wrapped">Wrapped</a>
       <a href="#reimbursements" data-tab="reimbursements">Paid back</a>
       <a href="#receipts" data-tab="receipts">Receipts</a>
       <a href="#insights" data-tab="insights">Suggestions</a>
@@ -62,6 +63,7 @@
       <section id="tab-reimbursements" data-page="reimbursements" hidden></section>
       <section id="tab-receipts" data-page="receipts" hidden></section>
       <section id="tab-insights" data-page="insights" hidden></section>
+      <section id="tab-wrapped" data-page="wrapped" hidden></section>
       <section id="tab-import" data-page="import" hidden></section>
       <section id="tab-settings" data-page="settings" hidden></section>
     </main>
@@ -74,6 +76,6 @@
   <div id="tooltip" class="tooltip" role="tooltip" hidden></div>
 
   <script src="/vendor/chart.js"></script>
-  <script type="module" src="/app.js?v=49"></script>
+  <script type="module" src="/app.js?v=50"></script>
 </body>
 </html>

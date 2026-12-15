@@ -387,6 +387,15 @@ async function api(req, res, p, user) {
       if (cur.from) all[person] = cur; else delete all[person];
       D.setSetting(db, 'gst', all);
     }
+    // your car, for how far the year's gas would take you
+    if ('car' in b) {
+      if (b.car === null) D.setSetting(db, 'car', null);
+      else {
+        const name = String(b.car?.name || '').trim().slice(0, 60), l100 = Number(b.car?.l100);
+        if (!(l100 > 0 && l100 < 40)) throw bad('Fuel use must be between 0 and 40 L per 100 km');
+        D.setSetting(db, 'car', { name, l100: Math.round(l100 * 10) / 10 });
+      }
+    }
     if ('dismissed' in b && Array.isArray(b.dismissed)) D.setSetting(db, 'dismissed', b.dismissed.map(String).slice(0, 2000));
     D.audit(db, user.id, 'settings', Object.keys(b));
     return send(res, 200, { ok: true });

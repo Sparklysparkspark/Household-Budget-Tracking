@@ -2,6 +2,8 @@ import { gstReturn, gstReg, ITC_RULES, lifeOf, guessLife, shopName, localDay, ad
 import { priceObservations, priceBook, overpaid, storeSavings, unitShow, parseSize, prefKey, STAPLES, WEIGHED } from './prices.js?v=1';
 import { taxPlan } from './tax.js?v=3';
 import { incomeByYear, yearOverYear, LADDERS, percentileOf, describePercentile } from './compare.js?v=1';
+import { wrapped } from './wrapped.js?v=1';
+import { showWrapped } from './wrapped-ui.js?v=1';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -133,7 +135,7 @@ function render() {
   $$('#tabs a').forEach((a) => a.setAttribute('aria-selected', String(a.dataset.tab === state.tab)));
   $$('[data-page]').forEach((s) => (s.hidden = s.dataset.page !== state.tab));
   if (!state.data.transactions.length && !['import', 'settings', 'business', 'documents'].includes(state.tab)) return renderEmpty();
-  ({ overview: renderOverview, transactions: renderTransactions, reimbursements: renderReimb, receipts: renderReceipts, business: renderBusiness, documents: renderDocuments, insights: renderInsights, import: renderImport, settings: renderSettings })[state.tab]();
+  ({ overview: renderOverview, transactions: renderTransactions, reimbursements: renderReimb, receipts: renderReceipts, business: renderBusiness, documents: renderDocuments, insights: renderInsights, wrapped: renderWrapped, import: renderImport, settings: renderSettings })[state.tab]();
 }
 function renderEmpty() {
   $(`#tab-${state.tab}`).innerHTML = `<div class="card empty-state"><h2>No transactions yet</h2><p>Start by importing your budget spreadsheet (for history) or a CSV from your bank.</p><p><a class="btn primary" href="#import">Go to Import</a></p></div>`;
@@ -497,6 +499,13 @@ function bindInsightButtons(el) {
   $$('[data-openx]', el).forEach((b) => (b.onclick = () => openTx(+b.dataset.openx)));
   $$('[data-dismiss]', el).forEach((b) => (b.onclick = () => act(async () => { const d = [...(state.data.settings.dismissed || []), b.dataset.dismiss]; await post('/api/settings', { dismissed: d }); state.data.settings.dismissed = d; rebuild(); }, 'Dismissed')));
 }
+// ---------- year in review ----------
+function renderWrapped() {
+  const M = state.model;
+  const w = wrapped(state.data, { year: M.year, today: M.today });
+  showWrapped($('#tab-wrapped'), w, { money: m0, view: state.wrView || 'story', onView: (v) => { state.wrView = v; renderWrapped(); } });
+}
+
 function renderInsights() {
   const M = state.model;
   const all = enrich(state.data);
@@ -1837,6 +1846,8 @@ function renderSettings() {
     <div class="grid-2">
       <div class="card"><h2>Tithe</h2><p>Worked out on income in categories marked "Earned". Giving = expenses in categories marked "Giving".</p>
         <div class="form-grid" style="margin-top:10px"><label class="field">Tithe %<input type="number" step="0.5" min="0" max="100" id="tithePct" value="${(S.tithePct * 100).toFixed(1).replace(/\.0$/, '')}"></label></div></div>
+      <div class="card"><h2>Your car</h2><p>For Wrapped: how far the year's gas would take you. The fuel use is the combined L/100 km on the car's rating.</p>
+        <div class="form-grid" style="margin-top:10px"><label class="field">Car<input id="carName" maxlength="60" placeholder="e.g. 2015 Honda Civic" value="${esc(S.car?.name || '')}"></label><label class="field">L/100 km<input type="number" step="0.1" min="1" max="40" id="carL100" placeholder="9" value="${S.car?.l100 ?? ''}"></label></div></div>
       <div class="card"><h2>People</h2>
         <div class="table-wrap"><table><tbody>${d.users.map((u) => `<tr><td class="left">${esc(u.display_name)}</td><td class="left muted">${esc(u.username)}</td></tr>`).join('')}</tbody></table></div>
         <details style="margin-top:10px"><summary>Add a person</summary><form id="addUser" class="form-grid">
@@ -1893,6 +1904,7 @@ function renderSettings() {
     <div class="card"><h2>Income categories</h2><p>"Earned" counts toward tithe. "Paid back to you" is left out of income (it covers purchases you made for others).</p>${catTable('income')}</div>
     <div class="card"><h2>Your data</h2><p>App version ${esc(d.version || '')}. Everything is stored on your NAS in one database file. <a href="/api/export.csv">Download all transactions (CSV)</a></p>
       <h3 style="margin-top:12px">Recent changes</h3><div id="auditList" class="meta">Loading…</div></div>`;
+  $('#carName').onchange = $('#carL100').onchange = () => { const l = $('#carL100').value; act(async () => { await post('/api/settings', { car: l === '' ? null : { name: $('#carName').value, l100: +l } }); await reload(); }, l === '' ? 'Saved (add the L/100 km to use it)' : 'Saved'); };
   $('#tithePct').onchange = (e) => act(async () => { await post('/api/settings', { tithePct: +e.target.value / 100 }); await reload(); }, 'Saved');
   $$('tr[data-catid] [data-f]').forEach((inp) => (inp.onchange = () => {
     const id = inp.closest('tr').dataset.catid, f = inp.dataset.f;

@@ -530,7 +530,7 @@ async function api(req, res, p, user) {
     const f = R.imagePath(db, RECEIPT_DIR, +mm[1]);
     if (!f || !fs.existsSync(f)) return send(res, 404, { error: 'No photo' });
     const ext = path.extname(f).slice(1);
-    return send(res, 200, await fsp.readFile(f), ext === 'png' ? 'image/png' : ext === 'heic' ? 'image/heic' : 'image/jpeg', { 'Cache-Control': 'private, max-age=86400' });
+    return send(res, 200, await fsp.readFile(f), DOC.TYPES.find(([e]) => e === ext)?.[1] || 'image/jpeg', { 'Cache-Control': 'private, max-age=86400' });
   }
   if (mm && m === 'GET' && mm[2] === '/candidates') { const r = R.get(db, +mm[1]); if (!r) throw bad('Not found', 404); return send(res, 200, R.candidates(db, r, 8)); }
   if (mm && !mm[2] && m === 'GET') { const r = R.get(db, +mm[1]); if (!r) throw bad('Not found', 404); return send(res, 200, r); }
@@ -582,7 +582,7 @@ const server = http.createServer(async (req, res) => {
   const p = url.pathname;
   try {
     if (p === '/healthz') return send(res, 200, { ok: true });
-    if (!p.startsWith('/api/')) return serveStatic(res, p);
+    if (!p.startsWith('/api/')) return await serveStatic(res, p); // await, so a bad address (e.g. /%E0) is caught below instead of killing the process
 
     // Writes must come from this app's own page (blocks cross-site requests).
     if (req.method !== 'GET') {

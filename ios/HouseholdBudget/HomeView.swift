@@ -45,7 +45,12 @@ struct HomeView: View {
                                 Spacer()
                                 if let t = p.total { Text(t, format: .currency(code: "CAD")).blur(radius: hideAmounts ? 6 : 0) }
                             }
-                            .swipeActions { Button(role: .destructive) { p.remove(); api.pending = PendingScan.all() } label: { Label("Delete", systemImage: "trash") } }
+                            .swipeActions {
+                                Button(role: .destructive) { p.remove(); api.pending = PendingScan.all() } label: { Label("Delete", systemImage: "trash") }
+                                if p.lastError?.contains("already saved") == true {
+                                    Button { Task { try? await api.sendAnyway(p) } } label: { Label("Save anyway", systemImage: "square.and.arrow.up") }.tint(.blue)
+                                }
+                            }
                         }
                         Button { Task { await load() } } label: { Label("Send now", systemImage: "arrow.up.circle") }
                     } header: { Text("Waiting to send (\(api.pending.count))") } footer: { Text("These go to your budget automatically once it can be reached.") }

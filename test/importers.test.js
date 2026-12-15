@@ -77,7 +77,7 @@ test('vendors are recognised past the bank label on chequing lines', () => {
   assert.equal(I.vendorKey('MISC PAYMENT · Wise'), 'WISE');
   assert.equal(I.vendorKey('BILL PAYMENT TELUS COMM'), I.vendorKey('BILL PAYMENT · Telus Comm'));
   assert.equal(I.vendorKey('C-IDP PURCHASE-5200 · SAVE ON FOODS #'), I.vendorKey('SAVE ON FOODS #123 SPRINGFIELD BC'));
-  assert.notEqual(I.vendorKey('MISC PAYMENT NSLSC'), I.vendorKey('MISC PAYMENT RESTORATION APP'));
+  assert.notEqual(I.vendorKey('MISC PAYMENT NSLSC'), I.vendorKey('MISC PAYMENT ACME PAYROLL'));
   assert.equal(I.vendorKey('E-TRF AUTODEPOSIT'), 'E TRF');                         // nothing after the label: keep it
 });
 

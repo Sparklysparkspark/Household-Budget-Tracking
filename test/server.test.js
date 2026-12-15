@@ -433,3 +433,35 @@ test('the same receipt saved twice is refused, unless asked for on purpose', asy
   assert.equal((await req('/api/receipts', { method: 'POST', body: { ...body, total: 232.48 } })).status, 200);   // a different total is a different receipt
   assert.equal((await req('/api/receipts', { method: 'POST', body: { ...body, allow_duplicate: true } })).status, 200);
 });
+
+test('deleting a split charge keeps the amount of a tax item linked to one of its parts', async () => {
+  const r = await req('/api/transactions', { method: 'POST', body: { date: '2026-06-01', description: 'BANK DEPOSIT', amount: 900, kind: 'expense' } });
+  const t = (await req('/api/data')).body.transactions.find((x) => x.id === r.body.id);
+  await req(`/api/transactions/${t.id}/split`, { method: 'POST', body: { parts: [{ amount: 500, note: 'RRSP' }], version: t.version } });
+  const part = (await req('/api/data')).body.transactions.find((x) => x.split_of === t.id);
+  const item = (await req('/api/tax-items', { method: 'POST', body: { kind: 'rrsp', date: '2026-06-01', amount: null, tx_id: part.id } })).body;
+  const fresh = (await req('/api/data')).body.transactions.find((x) => x.id === t.id);
+  assert.equal((await req(`/api/transactions/${t.id}?version=${fresh.version}`, { method: 'DELETE' })).status, 200);
+  const after = (await req('/api/data')).body.taxItems.find((x) => x.id === item.id);
+  assert.equal(after.amount, 500);
+  assert.equal(after.tx_id, null);
+});
+
+test('importing the same bank file twice adds nothing the second time; two identical coffees both count', async () => {
+  const csv = 'Date,Description,Amount\n2026-07-01,CORNER CAFE,-4.50\n2026-07-01,CORNER CAFE,-4.50\n2026-07-02,BOOKSHOP,-20.00\n';
+  const once = async () => { const p = (await req('/api/import/csv/preview', { method: 'POST', body: { text: csv } })).body;
+    return (await req('/api/import/csv/commit', { method: 'POST', body: { filename: 'x.csv', account: 'Test', signature: p.signature, mapping: p.mapping, rows: p.rows } })).body; };
+  assert.equal((await once()).added, 3);
+  const again = (await req('/api/import/csv/preview', { method: 'POST', body: { text: csv } })).body;
+  assert.ok(again.rows.every((r) => r.exact && !r.include));          // all three marked already imported
+  assert.equal((await once()).added, 0);
+});
+
+test('a retried upload of the same scan returns the receipt it already made', async () => {
+  const body = { store: 'Bakery', date: '2026-09-09', total: 7.25, client_id: 'scan-abc-123', items: [{ name: 'BREAD', amount: 7.25 }] };
+  const a = await req('/api/receipts', { method: 'POST', body });
+  const b = await req('/api/receipts', { method: 'POST', body });          // the reply to the first got lost, so the phone sends it again
+  assert.equal(b.status, 200);
+  assert.equal(b.body.receipt.id, a.body.receipt.id);
+  assert.equal((await req('/api/data')).body.receipts.filter((r) => r.store === 'Bakery').length, 1);
+});

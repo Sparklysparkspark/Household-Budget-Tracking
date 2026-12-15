@@ -1,5 +1,5 @@
-import { shopName, formsFor, PROVINCES, businessReport, taxSummary, personalTax, TAX_ITEM_KINDS, taxKindLabel, T2125_LINES, CCA_CLASSES, lineLabel, classLabel, splitGroceryBudget, buildModel, recurring, enrich, money, MONTHS, flowPart } from './finance.js?v=12';
-import { taxPlan } from './tax.js?v=2';
+import { shopName, localDay, addDay, formsFor, PROVINCES, businessReport, taxSummary, personalTax, TAX_ITEM_KINDS, taxKindLabel, T2125_LINES, CCA_CLASSES, lineLabel, classLabel, splitGroceryBudget, buildModel, recurring, enrich, money, MONTHS, flowPart } from './finance.js?v=13';
+import { taxPlan } from './tax.js?v=3';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -366,7 +366,7 @@ function txMatches(t) {
   const f = state.tx;
   if (f.ids) { if (!f.ids.includes(t.id)) return false; }
   else if (f.since) { if (t.date < f.since) return false; }
-  else if (f.week) { if (t.date < f.week || t.date > addDays(mondayOf(f.week), 6)) return false; }
+  else if (f.week) { if (t.date < f.week || t.date > addDay(mondayOf(f.week), 6)) return false; }
   else if (f.month && !t.date.startsWith(f.month)) return false;
   else if (!f.month && !t.date.startsWith(String(state.model.year))) return false;
   if (f.cat && String(t.category_id) !== String(f.cat)) return false;
@@ -379,8 +379,7 @@ function txMatches(t) {
   if (f.q) { const q = f.q.toLowerCase(); if (!`${shopOf(t)} ${t.description} ${t.note} ${t.account} ${t.amount} ${t.reimb_from || ''}`.toLowerCase().includes(q)) return false; }
   return true;
 }
-const addDays = (d, n) => { const x = new Date(`${d}T12:00:00Z`); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
-const mondayOf = (d) => { const x = new Date(`${d}T12:00:00Z`); return addDays(d, -((x.getUTCDay() + 6) % 7)); };
+const mondayOf = (d) => { const x = new Date(`${d}T12:00:00Z`); return addDay(d, -((x.getUTCDay() + 6) % 7)); };
 // the bars above the list: what the filtered transactions add up to, week by week or month by month, by category
 function txChartData(rows) {
   const f = state.tx, M = state.model, by = f.by || 'month';
@@ -389,14 +388,14 @@ function txChartData(rows) {
   // the period the list covers
   let lo, hi;
   if (f.ids || f.since) { const ds = money.map((x) => x.t.date).sort(); lo = ds[0]; hi = ds.at(-1); }
-  else if (f.week) { lo = f.week; hi = addDays(f.week, 6); }
+  else if (f.week) { lo = f.week; hi = addDay(f.week, 6); }
   else if (f.month) { lo = `${f.month}-01`; hi = new Date(Date.UTC(+f.month.slice(0, 4), +f.month.slice(5), 0)).toISOString().slice(0, 10); }
   else { lo = `${M.year}-01-01`; hi = `${M.year}-12-31`; }
   if (!lo) return null;
   const weekly = by === 'week' || ((f.month || f.week) && !f.ids && !f.since);
   const keys = [];
   // weeks start on Monday, except the first one, which starts on the first day shown (Mar 1, not Feb 23)
-  if (weekly) for (let d = lo; d <= hi; d = addDays(mondayOf(d), 7)) keys.push(d);
+  if (weekly) for (let d = lo; d <= hi; d = addDay(mondayOf(d), 7)) keys.push(d);
   else for (let m = lo.slice(0, 7); m <= hi.slice(0, 7); m = new Date(Date.UTC(+m.slice(0, 4), +m.slice(5), 1)).toISOString().slice(0, 7)) keys.push(m);
   const keyOf = (d) => (weekly ? (mondayOf(d) < lo ? lo : mondayOf(d)) : d.slice(0, 7));
   // biggest six categories get their own colour, the rest fold into Other
@@ -454,7 +453,7 @@ function renderTransactions() {
         <select id="txView" aria-label="Show">${[['all', 'Everything'], ['expense', 'Expenses'], ['income', 'Income'], ['uncat', 'Needs category'], ['flow', 'Paid back'], ['receipt', 'Has receipt'], ['transfer', 'Transfers (ignored)']].map(([v, l]) => `<option value="${v}" ${f.view === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
       </div>
       ${f.ids || f.since ? `<p class="banner" style="margin-top:10px">${f.ids ? (f.from && /^(imported|at )/.test(f.from) ? 'The transactions' : 'The charges behind the suggestion') : `Since ${fmtDate(f.since)}, the months the suggestion looked at`}${f.from ? `: ${esc(f.from)}` : ''}. <a href="#" id="txClearFrom">Show everything</a>${f.from && f.from.startsWith('imported') && rows.length ? `<br><button class="btn small primary" id="txStep" style="margin-top:8px">Step through them one by one</button> <span class="meta">Check each category, split mixed orders and attach receipts as you go. You can also drop a receipt file onto any row.</span>` : ''}</p>` : ''}
-      ${f.week ? `<p class="banner" style="margin-top:10px">${fmtDate(f.week)} to ${fmtDate(addDays(mondayOf(f.week), 6))}. <a href="#" id="txClearWeek">Show the whole ${f.month ? 'month' : 'year'}</a></p>` : ''}
+      ${f.week ? `<p class="banner" style="margin-top:10px">${fmtDate(f.week)} to ${fmtDate(addDay(mondayOf(f.week), 6))}. <a href="#" id="txClearWeek">Show the whole ${f.month ? 'month' : 'year'}</a></p>` : ''}
       <p class="meta" style="margin:8px 0">${rows.length.toLocaleString()} transactions · out ${m0(totalOut)} (your share) · in ${m0(totalIn)}</p>
       ${CD && CD.series.length ? `<div class="section-title" style="margin-top:6px"><div><h3 style="margin:0">${CD.income ? 'Money in' : 'Your spending'}, ${f.chart === 'pie' ? `share by ${f.group === 'shop' ? 'shop' : 'category'}` : f.chart === 'ranked' ? `by ${f.group === 'shop' ? 'shop' : 'category'}, biggest first` : CD.weekly ? 'week by week' : 'month by month'}</h3><p>Follows the filters above. ${f.chart === 'time' ? `Click a bar to list just that ${CD.weekly ? 'week' : 'month'}.` : `Click a ${f.chart === 'pie' ? 'slice' : 'bar'} to list just those transactions.`}</p></div>
         <div class="chart-controls"><select id="txChartKind" aria-label="Chart">${[['time', 'Over time'], ['pie', 'Pie'], ['ranked', 'Ranked']].map(([v, l]) => `<option value="${v}" ${f.chart === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
@@ -500,6 +499,7 @@ function renderTransactions() {
     makeChart($('#txChart'), {
       data: { labels: RANK.map((e) => e.name), datasets: [bar({ label: SH.income ? 'Money in' : 'Spent', data: RANK.map((e) => Math.round(e.total)), backgroundColor: RANK.map((e) => (grey(e) ? css('--text-tertiary') : css('--series-1'))), borderSkipped: 'start' })] },
       options: { ...chartOpts({ y: { grid: { display: false }, ticks: { color: css('--text-secondary'), autoSkip: false } }, x: { grid: { color: css('--grid') }, ticks: { color: css('--text-secondary'), callback: (v) => (Math.abs(v) >= 1000 ? `$${+(v / 1000).toFixed(v % 1000 ? 1 : 0)}k` : `$${v}`) } } }), indexAxis: 'y',
+        interaction: { mode: 'index', axis: 'y', intersect: false },
         onHover: (e, els) => { e.native.target.style.cursor = els.length ? 'pointer' : 'default'; }, onClick: (e, els) => els.length && pick(RANK[els[0].index]) },
     }, { extra: (i) => `<div class="t-row"><span class="k">Share</span><span class="v">${pct(RANK[i].total / SH.total)}</span></div>` });
   }
@@ -622,7 +622,7 @@ function bindSplit(t, f) {
 // ---------- add / edit dialog ----------
 $('#addBtn').onclick = () => openTx(null);
 function openTx(id) {
-  const t = id ? state.data.transactions.find((x) => x.id === id) : { date: new Date().toISOString().slice(0, 10), description: '', amount: '', kind: 'expense', category_id: null, note: '', account: '' };
+  const t = id ? state.data.transactions.find((x) => x.id === id) : { date: localDay(), description: '', amount: '', kind: 'expense', category_id: null, note: '', account: '' };
   const people = [...new Set(state.data.transactions.map((x) => x.reimb_from).filter(Boolean))].sort();
   const rc = id ? state.receiptByTx.get(id) || [] : [];
   const by = id ? `Added by ${esc(state.users.get(t.created_by) || 'import')}${t.updated_by && t.updated_at ? ` · last changed by ${esc(state.users.get(t.updated_by) || '?')} ${fmtDate(t.updated_at.slice(0, 10))}` : ''}` : '';
@@ -764,7 +764,7 @@ function renderReimb() {
 function personDetail(p) {
   const rows = [...p.items.map((t) => ({ t, out: true })), ...p.received.map((t) => ({ t, out: false }))].sort((a, b) => a.t.date.localeCompare(b.t.date));
   const done = (t) => p.settledThrough && t.date <= p.settledThrough;
-  const now = new Date(), today = new Date(now - now.getTimezoneOffset() * 60000).toISOString().slice(0, 10); // local date, not UTC
+  const today = localDay();
   const settleRow = `<p class="settle-row">Squared up with ${esc(p.name)}? Everything up to <input type="date" data-settle-date="${esc(p.name)}" value="${p.settledThrough || today}" aria-label="Settled up to"> counts as settled, and anything after it still counts.
     <button type="button" class="btn small" data-settle="${esc(p.name)}">Settle up</button>${p.settledThrough ? ` <button type="button" class="btn small ghost" data-unsettle="${esc(p.name)}">Undo</button>` : ''}</p>`;
   return `${settleRow}<table class="inner"><tbody>${rows.map(({ t, out }) => `<tr class="${done(t) ? 'muted' : ''}"><td>${fmtDate(t.date)}${done(t) ? ' <small>settled</small>' : ''}</td><td class="left wrap"><a href="#reimbursements" data-open="${t.id}">${esc(t.description.slice(0, 50))}</a> <span class="muted">${esc(t.note)}</span></td><td class="${out ? '' : 'pos'}">${out ? `paid ${m2(t.flowOut)}${t.flowOut !== t.amount ? ` of ${m2(t.amount)}` : ''}` : `got back ${m2(t.amount)}`}</td></tr>`).join('')}</tbody></table>`;
@@ -824,7 +824,9 @@ function renderReceipts() {
   const linked = d.receipts.filter((r) => r.tx_id && txById.get(r.tx_id)?.category_id === catSel && inPeriod(txById.get(r.tx_id).date.slice(0, 7)));
   const bySub = new Map();
   const subItems = new Map(); // bar -> the receipt items in it
-  for (const r of linked) for (const i of r.items) {
+  const copyKey = (r) => (r.date && r.total != null ? `${String(r.store || '').trim().toLowerCase()}|${r.date}|${r.total}` : `id${r.id}`);
+  const firstOf = new Map(); for (const r of linked) if (!firstOf.has(copyKey(r))) firstOf.set(copyKey(r), r.id);
+  for (const r of linked.filter((x) => firstOf.get(copyKey(x)) === x.id)) for (const i of r.items) { // a second copy of the same receipt isn't counted twice
     const k = i.category_id != null ? state.cats.get(i.category_id)?.name || i.subcategory : i.subcategory;
     bySub.set(k, (bySub.get(k) || 0) + i.amount);
     if (!subItems.has(k)) subItems.set(k, []); subItems.get(k).push({ r, i });
@@ -870,7 +872,7 @@ function renderReceipts() {
       <div class="section-title"><div><h2>What the money went on</h2><p>Buckets for receipts linked to expenses in this bank category, ${monthName(month)}. Change the period at the top of Grocery buckets.</p></div>
         <select id="rcCat" aria-label="Category">${d.categories.filter((c) => c.kind === 'expense').map((c) => `<option value="${c.id}" ${c.id === catSel ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></div>
       ${subs.length ? `<div class="chart-wrap" style="height:${Math.max(160, bars.length * 30 + 50)}px"><canvas id="subChart"></canvas></div>
-        ${covered > catTotal + 0.5 ? `<p class="banner warn">Receipts add up to more than was spent here. That usually means a receipt was saved twice or linked to the wrong charge${rcIssues.length ? ': see "Check these receipts" below' : ''}.</p>` : ''}
+        ${linked.reduce((a, r) => a + (r.total ?? txById.get(r.tx_id)?.amount ?? 0), 0) > catTotal + 0.5 ? `<p class="banner warn">Receipts add up to more than was spent here. That usually means a receipt was saved twice or linked to the wrong charge${rcIssues.length ? ': see "Check these receipts" below' : ''}.</p>` : ''}
         <p class="meta">Receipts cover ${m0(covered)} of ${m0(catTotal)} spent (${pct(catTotal ? covered / catTotal : 0)}). The grey bar is what was spent without a scanned receipt; the more receipts you scan, the smaller it gets. Click a bar to see what's in it.</p>
         <div id="subList"></div>` : `<p class="muted" style="margin-top:8px">No receipts linked in this category yet. Scan receipts with the iPhone app, or add a photo below.</p>`}
     </div>
@@ -878,9 +880,9 @@ function renderReceipts() {
       <div class="receipt-grid">${unlinked.map(receiptCard).join('')}</div>${unlinkedOther ? `<p class="meta" style="margin-top:8px">${unlinkedOther} more from other years. Pick that year at the top to see them.</p>` : ''}</div>` : ''}
     ${rcIssues.length ? `<div class="card"><h2>Check these receipts</h2><p>These look wrong. Open one to fix its date or total, or delete it if it's a copy.</p>
       <ul class="issue-list">${rcIssues.map((x) => `<li><button class="btn small" data-rc="${x.r.id}">🧾 ${esc(x.r.store || 'Receipt')} ${x.r.total != null ? m2(x.r.total) : ''}</button> <span>${x.why}</span></li>`).join('')}</ul></div>` : ''}
-    <div class="card"><div class="section-title"><div><h2>${state.rcAll ? 'All receipts' : `Receipts, ${esc(monthName(month))}`}</h2><p>${shownRc.length} receipt${shownRc.length === 1 ? '' : 's'}${state.rcAll ? '' : ` (by the date of the charge they're linked to)`}. <a href="#" id="rcAll">${state.rcAll ? 'Only show the period picked above' : `Show all ${linkedAll.length}`}</a></p></div>
+    <div class="card"><div class="section-title"><div><h2>${state.rcAll ? 'All receipts' : `Receipts, ${esc(monthName(month))}`}</h2><p>${shownRc.length} receipt${shownRc.length === 1 ? '' : 's'}${state.rcAll ? '' : ` (by the date of the charge they're linked to)`}${shownRc.length > 400 ? ', newest 400 shown' : ''}. <a href="#" id="rcAll">${state.rcAll ? 'Only show the period picked above' : `Show all ${linkedAll.length}`}</a></p></div>
       <label class="btn primary file-btn">Add a photo<input type="file" accept="image/*" capture="environment" id="rcFile" hidden></label></div>
-      <div class="receipt-grid">${shownRc.slice(0, state.rcAll ? 120 : 400).map(receiptCard).join('') || '<p class="muted">None in this period.</p>'}</div>
+      <div class="receipt-grid">${shownRc.slice(0, 400).map(receiptCard).join('') || '<p class="muted">None in this period.</p>'}</div>
     </div>`;
   $('#rcAll').onclick = (e) => { e.preventDefault(); state.rcAll = !state.rcAll; renderReceipts(); };
   $('#rcCat').onchange = (e) => { state.receiptCat = +e.target.value; state.subPick = null; renderReceipts(); };
@@ -1100,7 +1102,7 @@ const DOC_KINDS = [['donation', 'Donation tax receipt'], ['warranty', 'Warranty 
 const DOC_ICON = { donation: '💝', warranty: '🛡️', invoice: '📄', tax: '🏛️', receipt: '🧾', contract: '📝', other: '📁' };
 const docKind = (k) => (DOC_KINDS.find((x) => x[0] === k) || DOC_KINDS[DOC_KINDS.length - 1])[1];
 const docsFor = (txId) => (state.data.documents || []).filter((d) => d.tx_id === txId);
-const daysUntil = (iso) => Math.round((new Date(iso + 'T00:00:00') - new Date(new Date().toISOString().slice(0, 10) + 'T00:00:00')) / 864e5);
+const daysUntil = (iso) => Math.round((new Date(iso + 'T00:00:00') - new Date(localDay() + 'T00:00:00')) / 864e5);
 function warrantyTag(d) {
   if (d.kind === 'contract') return contractTag(d);
   if (!d.expires) return '';

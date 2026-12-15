@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildModel, vendorKey, recurring, enrich } from '../public/finance.js';
+import { buildModel, recurring, enrich } from '../public/finance.js';
 
 const cats = [
   { id: 1, name: 'Groceries', kind: 'expense', role: 'spending', budget: 400, archived: 0 },
@@ -52,17 +52,15 @@ test('ledger shows who still owes what', () => {
   assert.equal(M.owedToYou, 300);
 });
 
-test('vendor key ignores store numbers and order codes', () => {
-  assert.equal(vendorKey('DP Costco Wholesale W544 Springfield'), vendorKey('COSTCO WHOLESALE W158'));
-  assert.equal(vendorKey('Debit Mastercard Purchase Spotify P3ED1ABAD7'), vendorKey('Debit Mastercard Purchase Spotify P4766708AB'));
-});
-
 test('repeating charges are found', () => {
-  const t = ['06', '07', '08', '09', '10', '11'].map((m) => tx(`2026-${m}-03`, 13.32, 'expense', 2, { description: `Spotify P${m}X9` }));
+  const t = ['06', '07', '08', '09', '10', '11'].map((m) => tx(`2026-${m}-03`, 13.32, 'expense', 2, { description: `Spotify P${m}X9`, shop_key: 'SPOTIFY' }));
   const all = enrich({ categories: cats, transactions: t });
   const r = recurring(all, '2026-12');
   assert.equal(r.length, 1);
   assert.equal(Math.round(r[0].yearly), Math.round(13.32 * 12));
+  // three different bills paid from chequing are three shops, not one "MISC PAYMENT" subscription
+  const bills = ['06', '07', '08', '09', '10', '11'].flatMap((m) => ['BC HYDRO', 'NETFLIX', 'GYM'].map((s) => tx(`2026-${m}-05`, s === 'GYM' ? 40 : 25, 'expense', 2, { description: `MISC PAYMENT · ${s}`, shop_key: s })));
+  assert.equal(recurring(enrich({ categories: cats, transactions: bills }), '2026-12').length, 3);
 });
 
 test('a grocery budget is split with essentials first and treats capped', async () => {
@@ -366,4 +364,14 @@ test('shop names: your own name first, then the built-in list, else nothing', as
   assert.equal(shopName({ description: 'UBER CANADA/UBERTRIP TORONTO' }), 'Uber');
   assert.equal(shopName({ description: 'CORNER BAKERY' }), '');
   assert.equal(shopName({ description: 'MARSHELL FARMS' }), '');                         // no false "Shell"
+});
+
+test('a business expense with no business picked counts for the only business', async () => {
+  const { businessReport } = await import('../public/finance.js');
+  const transactions = [{ id: 1, date: '2026-03-01', description: 'Office chair', amount: 1000, kind: 'expense', category_id: null, note: '', biz: 'expense', biz_class: '8810' }];
+  const only = businessReport({ transactions, from: '2026-01-01', to: '2026-12-31', entity: 7, entities: [{ id: 7, owner: 1 }] });
+  assert.equal(only.length, 1);
+  assert.equal(only[0].entity, 7);
+  const two = businessReport({ transactions, from: '2026-01-01', to: '2026-12-31', entity: 7, entities: [{ id: 7, owner: 1 }, { id: 8, owner: 1 }] });
+  assert.equal(two.length, 0);                                    // with two businesses it has to be picked
 });

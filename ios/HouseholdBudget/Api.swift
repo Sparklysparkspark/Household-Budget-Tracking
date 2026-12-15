@@ -116,7 +116,8 @@ final class Api: ObservableObject {
         try JSONDecoder().decode([Receipt].self, from: try await cachedGet("/api/receipts", file: "receipts.json"))
     }
 
-    func upload(image: Data?, parsed: ParsedReceipt, ocrText: String) async throws -> UploadResult {
+    /// `allowDuplicate`: the person said this really is a second, different receipt with the same store, date and total.
+    func upload(image: Data?, parsed: ParsedReceipt, ocrText: String, allowDuplicate: Bool = false) async throws -> UploadResult {
         var body: [String: Any] = [
             "store": parsed.store,
             "items": parsed.items.map { i -> [String: Any] in
@@ -127,7 +128,9 @@ final class Api: ObservableObject {
                 return d
             },
             "ocr_text": ocrText,
+            "client_id": UUID().uuidString, // the same id on a retry, so a scan whose reply got lost isn't saved twice
         ]
+        if allowDuplicate { body["allow_duplicate"] = true }
         if let d = parsed.date { body["date"] = Self.day.string(from: d) }
         if let t = parsed.total { body["total"] = t }
         if let image { body["image"] = image.base64EncodedString() }
@@ -150,9 +153,16 @@ final class Api: ObservableObject {
             guard let body = p.body else { p.remove(); continue }
             do { _ = try await request("/api/receipts", method: "POST", body: body); p.remove() }
             catch where Self.isUnreachable(error) { return }
-            catch ApiError.server(let msg) where msg.contains("already saved") { p.remove() } // it got through last time: nothing left to send
             catch { p.noting(error.localizedDescription) } // the server refused it: keep it and show why
         }
+    }
+
+    /// A queued scan the server held back because one like it is already saved: send it anyway.
+    func sendAnyway(_ p: PendingScan) async throws {
+        guard let data = p.body, var body = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
+        body["allow_duplicate"] = true
+        _ = try await request("/api/receipts", method: "POST", body: try JSONSerialization.data(withJSONObject: body))
+        p.remove(); pending = PendingScan.all()
     }
 
     /// Refresh the copy of the budget kept for offline viewing.
@@ -209,6 +219,6 @@ final class Api: ObservableObject {
 
     static let day: DateFormatter = {
         let f = DateFormatter(); f.calendar = Calendar(identifier: .gregorian); f.locale = Locale(identifier: "en_US_POSIX")
-        f.timeZone = TimeZone(identifier: "UTC"); f.dateFormat = "yyyy-MM-dd"; return f
+        f.timeZone = .current; f.dateFormat = "yyyy-MM-dd"; return f
     }()
 }

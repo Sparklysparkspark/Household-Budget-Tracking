@@ -11,6 +11,7 @@ struct ReviewView: View {
     @State private var totalText: String
     @State private var sending = false
     @State private var error: String?
+    @State private var lookAlike: String? // the server says one like this is already saved
     @State private var result: UploadResult?
     @State private var buckets: [Bucket] = []
     @State private var categories: [SpendCategory] = []
@@ -78,6 +79,10 @@ struct ReviewView: View {
             }
             .task { await sortItems() }
             .navigationTitle("Check receipt")
+            .alert("Already saved?", isPresented: Binding(get: { lookAlike != nil }, set: { if !$0 { lookAlike = nil } })) {
+                Button("Save anyway") { Task { await send(anyway: true) } }
+                Button("Don't save", role: .cancel) {}
+            } message: { Text(lookAlike ?? "") }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
@@ -106,14 +111,15 @@ struct ReviewView: View {
         }
     }
 
-    func send() async {
+    func send(anyway: Bool = false) async {
         sending = true; defer { sending = false }
         var p = r
         p.total = Double(totalText.replacingOccurrences(of: ",", with: "."))
         if !hasDate { p.date = nil }
         p.items = p.items.filter { !$0.name.trimmingCharacters(in: .whitespaces).isEmpty }
-        do { result = try await api.upload(image: scan.image.uploadJPEG(), parsed: p, ocrText: scan.lines.joined(separator: "\n")) }
+        do { result = try await api.upload(image: scan.image.uploadJPEG(), parsed: p, ocrText: scan.lines.joined(separator: "\n"), allowDuplicate: anyway) }
         catch ApiError.queued { await onDone(); dismiss() } // kept on the phone; Receipts shows it under "Waiting to send"
+        catch ApiError.server(let msg) where msg.contains("already saved") { lookAlike = msg }
         catch { self.error = error.localizedDescription }
     }
 }

@@ -17,13 +17,9 @@ export const monthKey = (d) => d.slice(0, 7);
 function addMonths(key, n) { const [y, m] = key.split('-').map(Number); const d = new Date(Date.UTC(y, m - 1 + n, 1)); return d.toISOString().slice(0, 7); }
 const median = (xs) => { if (!xs.length) return 0; const s = [...xs].sort((a, b) => a - b); const h = s.length >> 1; return s.length % 2 ? s[h] : (s[h - 1] + s[h]) / 2; };
 
-export function vendorKey(desc) {
-  return String(desc || '').toUpperCase()
-    .replace(/^(DP|CONTACTLESS INTERAC PURCHASE|INTERAC PURCHASE|DEBIT MASTERCARD PURCHASE|POS PURCHASE|POINT OF SALE PURCHASE|VISA DEBIT PURCHASE|SQ \*|SP |PAYPAL \*|TST\*)\s*-?\s*/g, '')
-    .split(/\s+/).filter((w) => !/\d/.test(w)).join(' ') // store numbers, order codes
-    .replace(/[#*]+/g, ' ').replace(/\b(AB|BC|ON|CA|CANADA|INC)\b/g, ' ')
-    .replace(/[^A-Z ]+/g, ' ').replace(/\s+/g, ' ').trim().split(' ').slice(0, 2).join(' ');
-}
+// Today's date where the person is (not UTC: after 4pm in BC, UTC is already tomorrow).
+export const localDay = (d = new Date()) => new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+export function addDay(d, n) { const t = new Date(`${d}T12:00:00Z`); t.setUTCDate(t.getUTCDate() + n); return t.toISOString().slice(0, 10); }
 
 // The part of an expense that is someone else's (paid back to you).
 export const flowPart = (t) => (t.kind === 'expense' && t.reimb_from ? (t.reimb_amount ?? t.amount) : 0);
@@ -81,7 +77,7 @@ function completeMonths(all, year, today) {
 }
 
 export function buildModel(data, opts = {}) {
-  const today = opts.today || new Date().toISOString().slice(0, 10);
+  const today = opts.today || localDay();
   const all = enrich(data);
   const years = [...new Set(all.map((t) => +t.date.slice(0, 4)))].sort();
   const year = opts.year && years.includes(opts.year) ? opts.year : years.includes(+today.slice(0, 4)) ? +today.slice(0, 4) : years.at(-1) || +today.slice(0, 4);
@@ -213,7 +209,7 @@ export function recurring(all, curMonth) {
   const groups = new Map();
   for (const t of all) {
     if (t.kind !== 'expense' || t.own <= 0 || !window.includes(t.month)) continue;
-    const k = vendorKey(t.description) || t.description.toUpperCase().slice(0, 20);
+    const k = t.shop_key || t.description.toUpperCase().slice(0, 20); // the server's shop key, which skips bank labels like MISC PAYMENT
     if (!groups.has(k)) groups.set(k, []);
     groups.get(k).push(t);
   }
@@ -300,7 +296,7 @@ const TYPICAL_SHARE = { produce: 18, meat: 20, dairy: 12, bakery: 7, frozen: 7, 
  * show, trusting your receipts more the more of them there are.
  * Returns [{ id, name, priority, budget, share, basis }].
  */
-export function splitGroceryBudget({ total, treatPct = 0.1, buckets, receipts = [], today = new Date().toISOString().slice(0, 10) }) {
+export function splitGroceryBudget({ total, treatPct = 0.1, buckets, receipts = [], today = localDay() }) {
   if (!(total > 0) || !buckets.length) return [];
   const since = new Date(new Date(today + 'T12:00Z').getTime() - 182 * 864e5).toISOString().slice(0, 10);
   const spent = new Map();
@@ -404,6 +400,7 @@ export const classLabel = (c) => (CCA_CLASSES.find((x) => x[0] === c) || [c, c ?
  */
 export function businessReport({ transactions, receipts = [], from, to, project = '', entity = null, person = null, entities = [], shares = [], categories = [], assets = [] }) {
   const owner = new Map(entities.map((e) => [e.id, e.owner]));
+  const onlyEnt = entities.length === 1 ? entities[0].id : null;
   const keep = (ent) => (entity == null || ent === entity) && (person == null || (ent != null && owner.get(ent) === person));
   const inRange = (d) => d && d >= from && d <= to;
   const proj = project.trim().toLowerCase();
@@ -413,22 +410,23 @@ export function businessReport({ transactions, receipts = [], from, to, project 
   for (const t of transactions) {
     if (!t.biz || t.kind !== 'expense' || !inRange(t.date)) continue;
     if (proj && (t.biz_project || '').toLowerCase() !== proj) continue;
-    if (!keep(t.biz_entity ?? null)) continue;
+    const ent = t.biz_entity ?? onlyEnt; // no business picked: the only one, like receipts and equipment
+    if (!keep(ent)) continue;
     const pct = t.biz_pct ?? 100;
     const line = t.biz === 'expense' ? t.biz_class || '9270' : null;
     const share = (pct / 100) * (line === '8523' ? 0.5 : 1);
-    rows.push({ entity: t.biz_entity ?? null, date: t.date, vendor: t.description, what: t.note || '', type: t.biz, line, cls: t.biz === 'capital' ? t.biz_class || '' : null,
+    rows.push({ entity: ent, date: t.date, vendor: t.description, what: t.note || '', type: t.biz, line, cls: t.biz === 'capital' ? t.biz_class || '' : null,
       project: t.biz_project || '', amount: t.amount, pct, deductible: Math.round(t.amount * share * 100) / 100, tax: t.biz_tax ?? null, txId: t.id, receiptId: rcByTx.get(t.id)?.id ?? null });
   }
   // a share of whole categories (rent, internet…), for every purchase in them not already marked
   if (!proj) for (const sh of shares) {
-    if (!keep(sh.entity ?? (entities.length === 1 ? entities[0].id : null))) continue;
+    if (!keep(sh.entity ?? onlyEnt)) continue;
     const cname = categories.find((c) => c.id === sh.category_id)?.name || 'Category';
     for (const t of transactions) {
       if (t.kind !== 'expense' || t.category_id !== sh.category_id || t.biz || !inRange(t.date)) continue;
       if ((sh.from_date && t.date < sh.from_date) || (sh.to_date && t.date > sh.to_date)) continue;
       const home = sh.line === '9945';
-      rows.push({ entity: sh.entity ?? null, date: t.date, vendor: t.description, what: `${sh.pct}% of ${cname}${home ? ' (home office)' : ''}`, type: home ? 'home' : 'expense', line: sh.line, cls: null,
+      rows.push({ entity: sh.entity ?? onlyEnt, date: t.date, vendor: t.description, what: `${sh.pct}% of ${cname}${home ? ' (home office)' : ''}`, type: home ? 'home' : 'expense', line: sh.line, cls: null,
         project: '', amount: t.amount, pct: sh.pct, deductible: Math.round(t.amount * sh.pct) / 100, tax: null, txId: t.id, receiptId: rcByTx.get(t.id)?.id ?? null, share: true });
     }
   }
@@ -437,7 +435,7 @@ export function businessReport({ transactions, receipts = [], from, to, project 
     if (t && t.biz) continue; // whole purchase already counted
     const date = r.date || t?.date;
     if (!inRange(date)) continue;
-    const ent = r.biz_entity ?? t?.biz_entity ?? (entities.length === 1 ? entities[0].id : null);
+    const ent = r.biz_entity ?? t?.biz_entity ?? onlyEnt;
     if (!keep(ent)) continue;
     for (const i of r.items || []) {
       if (!i.biz) continue;
@@ -449,8 +447,8 @@ export function businessReport({ transactions, receipts = [], from, to, project 
   }
   // equipment from the equipment list (bought before you tracked it here, or before you started claiming)
   if (!proj) for (const a of assets) {
-    if (!inRange(a.date) || !keep(a.entity ?? (entities.length === 1 ? entities[0].id : null))) continue;
-    rows.push({ entity: a.entity ?? null, date: a.date, vendor: 'Equipment list', what: a.name, type: 'capital', line: null, cls: a.cls,
+    if (!inRange(a.date) || !keep(a.entity ?? onlyEnt)) continue;
+    rows.push({ entity: a.entity ?? onlyEnt, date: a.date, vendor: 'Equipment list', what: a.name, type: 'capital', line: null, cls: a.cls,
       project: '', amount: a.cost, pct: a.pct, deductible: Math.round(a.cost * a.pct) / 100, tax: null, txId: null, receiptId: null, assetId: a.id, docId: a.doc_id ?? null, claimFrom: a.claim_from ?? null });
   }
   return rows.sort((a, b) => a.date.localeCompare(b.date));
@@ -484,7 +482,6 @@ export function taxSummary({ transactions, receipts = [], categories, year, enti
   const beforeHome = income - expenses - ccaTotal;
   const homeAllowed = Math.min(home, Math.max(0, beforeHome)); // can't create or increase a loss
   const donations = transactions.filter((t) => t.kind === 'expense' && inYear(t) && cat.get(t.category_id)?.role === 'giving').reduce((a, t) => a + t.amount, 0);
-  const r2 = (n) => Math.round(n * 100) / 100;
   return {
     year, income: r2(income), incomeRows, incomeCategories: bizIncomeCats.map((c) => c.name),
     expenseLines: T2125_LINES.filter(([l]) => lines.has(l)).map(([l, label]) => ({ line: l, label, amount: r2(lines.get(l)) })),
@@ -517,7 +514,6 @@ export function provinceOn(residences, date) {
  * `incomeRows` are their business income deposits ({ date, amount }) for the province split.
  */
 export function personalTax({ items = [], transactions = [], year, person = null, incomeRows = [] }) {
-  const r2 = (n) => Math.round(n * 100) / 100;
   const txById = new Map(transactions.map((t) => [t.id, t]));
   const mine = items.filter((i) => person == null || i.person == null || i.person === person);
   const amt = (i) => i.amount ?? txById.get(i.tx_id)?.amount ?? 0;
@@ -547,7 +543,6 @@ export function personalTax({ items = [], transactions = [], year, person = null
     split: [...split.entries()].map(([province, income]) => ({ province, income })).sort((a, b) => b.income - a.income),
   };
 }
-function addDay(d, n) { const t = new Date(`${d}T12:00:00Z`); t.setUTCDate(t.getUTCDate() + n); return t.toISOString().slice(0, 10); }
 
 // ---------- shop names ----------
 // Readable names for the cryptic way banks print common Canadian shops. Your own names (set in a transaction's

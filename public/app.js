@@ -1,4 +1,4 @@
-import { formsFor, PROVINCES, businessReport, taxSummary, T2125_LINES, CCA_CLASSES, lineLabel, classLabel, splitGroceryBudget, buildModel, recurring, enrich, money, MONTHS, flowPart } from './finance.js?v=9';
+import { formsFor, PROVINCES, businessReport, taxSummary, personalTax, TAX_ITEM_KINDS, taxKindLabel, T2125_LINES, CCA_CLASSES, lineLabel, classLabel, splitGroceryBudget, buildModel, recurring, enrich, money, MONTHS, flowPart } from './finance.js?v=10';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -1061,6 +1061,102 @@ function bindEquipment(entity) {
     act(async () => { if (id) await patch(`/api/assets/${id}`, body); else await post('/api/assets', body); state.assetEdit = null; await reload(); }, id ? 'Saved' : 'Added');
   };
 }
+// personal tax items: things on your return that aren't part of the business statement
+function personalCard(filer, year) {
+  const d = state.data, items = (d.taxItems || []).filter((i) => i.person == null || i.person === filer.id);
+  const list = items.filter((i) => (i.kind === 'residence' ? i.date <= `${year}-12-31` : i.year === year)).sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+  const ed = items.find((i) => i.id === state.taxEdit) || null;
+  const kind = state.taxKind || ed?.kind || 'fhsa';
+  const tx = new Map(d.transactions.map((t) => [t.id, t]));
+  const yearTx = d.transactions.filter((t) => t.kind === 'expense' && t.date.startsWith(String(year))).sort((a, b) => b.date.localeCompare(a.date));
+  const docs = (d.documents || []).slice().sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+  const val = (i) => (i.kind === 'residence' ? `${PROVINCES[i.province] || i.province}` : m2(i.amount ?? tx.get(i.tx_id)?.amount ?? 0));
+  const detail = (i) => [i.kind === 'moving_vehicle' && i.km ? `${i.km} km × $${i.rate}/km` : '', i.tx_id && tx.get(i.tx_id) ? `from ${esc(tx.get(i.tx_id).description)}` : '', esc(i.note)].filter(Boolean).join(' · ');
+  const doc = (id) => docs.find((x) => x.id === id);
+  return `<div class="card no-print-controls" id="bzPersonal">
+      <div class="section-title"><div><h2>Personal tax items · ${esc(filer.display_name)} · ${year}</h2><p>Things that go on your return but not on the business statement: FHSA and RRSP contributions, moving costs, tax instalments you paid, and the date you moved to a new province. They feed the filing checklist below.</p></div></div>
+      ${list.length ? `<div class="table-wrap"><table><thead><tr><th class="left">Date</th><th class="left">What</th><th>Amount</th><th class="left">Details</th><th class="left">Proof</th><th></th></tr></thead><tbody>
+        ${list.map((i) => { const x = i.doc_id ? doc(i.doc_id) : null; return `<tr><td class="left nowrap">${i.date ? fmtDate(i.date) : ''}</td><td class="left">${esc(taxKindLabel(i.kind))}</td><td>${val(i)}</td><td class="left wrap muted">${detail(i)}</td><td class="left">${x ? (x.has_file ? `<a href="/api/documents/${x.id}/file" target="_blank" rel="noopener">${esc(x.title)}</a>` : esc(x.title)) : '<span class="muted">none</span>'}</td><td class="nowrap"><button class="btn small ghost" data-txedit="${i.id}">Edit</button><button class="btn small ghost" data-txdel="${i.id}" aria-label="Remove">×</button></td></tr>`; }).join('')}
+        </tbody></table></div>` : '<p class="muted">Nothing added for this year yet.</p>'}
+      <h3 style="margin-top:12px">${ed ? 'Edit item' : 'Add an item'}</h3>
+      <div class="form-grid asset-form">
+        <label class="field">What it is<select id="tiKind">${TAX_ITEM_KINDS.map(([k, l]) => `<option value="${k}" ${k === kind ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>
+        <label class="field">Date<input type="date" id="tiDate" value="${ed?.date || ''}"></label>
+        ${kind === 'residence' ? `<label class="field">Province<select id="tiProv">${['BC', 'AB'].map((p) => `<option value="${p}" ${(ed?.province || 'BC') === p ? 'selected' : ''}>${PROVINCES[p]}</option>`).join('')}</select></label>`
+          : kind === 'moving_vehicle' ? `<label class="field">Distance (km)<input type="number" id="tiKm" min="0" step="1" value="${ed?.km ?? ''}"></label><label class="field">CRA rate per km<input type="number" id="tiRate" min="0" step="0.005" value="${ed?.rate ?? ''}" placeholder="from canada.ca"></label>`
+          : `<label class="field">Amount<input type="number" id="tiAmt" min="0" step="0.01" value="${ed?.tx_id && !ed.amount ? '' : ed?.amount ?? ''}" placeholder="or pick a transaction"></label>
+             <label class="field">Or from a transaction<select id="tiTx"><option value="">None</option>${yearTx.map((t) => `<option value="${t.id}" ${ed?.tx_id === t.id ? 'selected' : ''}>${fmtDate(t.date, { month: 'short', day: 'numeric' })} · ${esc(t.description.slice(0, 40))} · ${m2(t.amount)}</option>`).join('')}</select></label>`}
+        <label class="field">Proof on file<select id="tiDoc"><option value="">None</option>${docs.map((x) => `<option value="${x.id}" ${ed?.doc_id === x.id ? 'selected' : ''}>${esc(x.title)}${x.date ? ` (${fmtDate(x.date)})` : ''}</option>`).join('')}</select></label>
+        <label class="field">Note<input id="tiNote" value="${esc(ed?.note || '')}" placeholder="optional"></label>
+        <p><button type="button" class="btn primary" id="tiSave">${ed ? 'Save' : 'Add'}</button>${ed ? ' <button type="button" class="btn ghost" id="tiCancel">Cancel</button>' : ''}</p>
+      </div>
+      <p class="meta">${kind === 'moving_vehicle' ? 'Driving your own vehicle: the CRA publishes a cents-per-km rate for each province every year (search "moving expenses kilometre rates"); use the rate for the province the drive started in. That rate covers your own car\'s gas, so don\'t also add that gas.'
+        : kind === 'residence' ? 'Add one for the province you lived in before the move (any date on or before Jan 1) and one for the day you moved. The checklist uses them to split business income between provinces.'
+        : kind.startsWith('moving_') ? 'Moving costs count when you moved at least 40 km closer to where you work (for you, the home office). They can only be deducted from income earned at the new home.'
+        : kind === 'instalment' ? 'Payments you sent the CRA during the year toward this year\'s tax. They come off what you owe.' : 'Contributions made by Dec 31 count for this year. Keep the confirmation; the bank also sends a tax slip.'}</p>
+    </div>`;
+}
+function bindPersonal(filer, year) {
+  $$('[data-txedit]').forEach((b) => (b.onclick = () => { state.taxEdit = +b.dataset.txedit; state.taxKind = null; renderBusiness(); }));
+  $$('[data-txdel]').forEach((b) => (b.onclick = () => confirm('Remove this item?') && act(async () => { await api(`/api/tax-items/${b.dataset.txdel}`, { method: 'DELETE' }); if (state.taxEdit === +b.dataset.txdel) state.taxEdit = null; await reload(); }, 'Removed')));
+  $('#tiKind').onchange = (e) => { state.taxKind = e.target.value; renderBusiness(); };
+  if ($('#tiCancel')) $('#tiCancel').onclick = () => { state.taxEdit = null; state.taxKind = null; renderBusiness(); };
+  $('#tiSave').onclick = () => {
+    const v = (id) => ($(id) ? $(id).value : '');
+    const date = v('#tiDate');
+    const body = { person: filer.id, kind: $('#tiKind').value, date: date || null, year: date ? +date.slice(0, 4) : year, amount: v('#tiAmt') || null,
+      km: v('#tiKm') || null, rate: v('#tiRate') || null, province: v('#tiProv') || null, tx_id: v('#tiTx') ? +v('#tiTx') : null, doc_id: v('#tiDoc') ? +v('#tiDoc') : null, note: v('#tiNote') };
+    const id = state.taxEdit;
+    act(async () => { if (id) await patch(`/api/tax-items/${id}`, body); else await post('/api/tax-items', body); state.taxEdit = null; state.taxKind = null; await reload(); }, id ? 'Saved' : 'Added');
+  };
+}
+// the return, section by section in the order tax software asks, with the number for each box
+function checklistCard(filer, year) {
+  const d = state.data, ents = (d.entities || []).filter((e) => e.owner === filer.id || e.owner == null);
+  const base = { transactions: d.transactions, receipts: d.receipts, categories: d.categories, documents: d.documents || [], year, entities: d.entities || [], shares: d.shares || [], assets: d.assets || [] };
+  const biz = ents.map((e) => ({ e, S: taxSummary({ ...base, entity: e.id }) })).filter(({ S }) => S.income || S.rows.length || S.cca.length);
+  const P = personalTax({ items: d.taxItems || [], transactions: d.transactions, year, person: filer.id, incomeRows: biz.flatMap(({ S }) => S.incomeRows) });
+  const row = (label, value, hint = '') => `<tr><td class="left">${label}${hint ? `<div class="muted">${hint}</div>` : ''}</td><td class="nowrap">${value}</td></tr>`;
+  const sec = (n, title, body) => `<h3 style="margin-top:16px">${n}. ${title}</h3>${body}`;
+  const tbl = (rows) => `<div class="table-wrap"><table><tbody>${rows.join('')}</tbody></table></div>`;
+  const prov = (p) => PROVINCES[p] || p;
+  let n = 0;
+  const parts = [];
+  parts.push(sec(++n, 'Profile', tbl([
+    row('Province of residence on December 31', P.provinceDec31 ? `<b>${prov(P.provinceDec31)}</b>` : '<span class="muted">add a "Moved to a province" item</span>'),
+    P.moved ? row('Did you move in the year?', `<b>Yes</b>, ${fmtDate(P.moved.date)}${P.moved.from ? ` from ${prov(P.moved.from)}` : ''}`) : '',
+  ])));
+  parts.push(sec(++n, 'Auto-fill my return', '<p>Sign in to CRA through the software\'s "Auto-fill my return". It brings in your slips (T4FHSA, T4, RRSP receipts), unused tuition, RRSP room and instalments the CRA has on record. Check them against the numbers below.</p>'));
+  for (const { e, S } of biz) {
+    const lines = [row('Gross business income (line 8299)', `<b>${m2(S.income)}</b>`)];
+    for (const l of S.expenseLines) lines.push(row(`Line ${l.line} · ${esc(l.label)}`, m2(l.amount)));
+    if (S.homeAllowed) lines.push(row('Business-use-of-home (line 9945)', m2(S.homeAllowed), 'Enter it as one total amount rather than a percentage of rent; the share changed during the year.'));
+    for (const c of S.cca) lines.push(row(`CCA class ${esc(c.cls)} (${c.rate != null ? Math.round(c.rate * 100) + '%' : '?'})`, `${m2(c.cca)}`, `Start of year ${m2(c.opening)}${c.additions ? ` · added ${m2(c.additions)}` : ''}${c.brought ? ' · if there\'s no "start of year" box, enter the start-of-year amount as an addition with the full-year rule' : ''}`));
+    lines.push(row('Net business income (line 9946)', `<b>${m2(S.netIncome)}</b>`, 'The software works this out; it should match.'));
+    parts.push(sec(++n, `Self-employment (T2125): ${esc(e.name)}`, tbl(lines)));
+  }
+  if (P.split.length > 1 || (P.split.length === 1 && P.provinceDec31 && P.split[0].province !== P.provinceDec31)) {
+    parts.push(sec(++n, 'Business in more than one province (T2203)', `<p class="meta">Your business had its office in more than one province this year, so its income is split by where the office was. Tell the software the business had a permanent establishment in each, and give the gross income for each:</p>${tbl(P.split.map((s) => row(s.province === '?' ? 'Before your first "Moved to" item' : prov(s.province), m2(s.income))))}`));
+  }
+  if (P.fhsa) parts.push(sec(++n, 'FHSA (Schedule 15)', tbl([row('Contributions this year', `<b>${m2(P.fhsa)}</b>`, 'Deduct it all this year, or carry some forward to a year your income is higher. Should match your T4FHSA slip.')])));
+  if (P.rrsp) parts.push(sec(++n, 'RRSP (line 20800)', tbl([row('Contributions for this year', `<b>${m2(P.rrsp)}</b>`, 'Contributions made Jan 1 to the deadline next year can also count for this year.')])));
+  if (P.moving.total) {
+    const M = P.moving;
+    parts.push(sec(++n, 'Moving expenses (T1-M, line 21900)', tbl([
+      M.date ? row('Date of move', fmtDate(M.date)) : '',
+      M.transport ? row('Transport and storage (movers, truck rental, truck fuel)', m2(M.transport)) : '',
+      M.vehicle ? row('Your own vehicle', m2(M.vehicle), M.km ? `${M.km} km at the CRA rate` : '') : '',
+      M.meals ? row('Meals on the way', m2(M.meals)) : '', M.lodging ? row('Hotels and temporary living', m2(M.lodging)) : '', M.other ? row('Other costs', m2(M.other)) : '',
+      row('Total moving expenses', `<b>${m2(M.total)}</b>`, M.incomeAfter != null ? `Can't be more than the income earned at the new home (${m2(M.incomeAfter)} of business income since the move, before expenses).` : ''),
+    ])));
+  }
+  if (P.instalments) parts.push(sec(++n, 'Instalments paid (line 47600)', tbl([row('Paid to the CRA toward this year', `<b>${m2(P.instalments)}</b>`)])));
+  parts.push(sec(++n, 'Separately: GST/HST return', `<p class="meta">GST is filed on its own return, not on the income tax return.${biz.some(({ S }) => S.tax) ? ` GST paid on business purchases this year: <b>${m2(biz.reduce((a, { S }) => a + S.tax, 0))}</b> (input tax credits once registered).` : ''}</p>`));
+  return `<div class="card no-print-controls" id="bzChecklist">
+      <div class="section-title"><div><h2>Filing checklist · ${esc(filer.display_name)} · ${year}</h2><p>Your return in the order tax software (Wealthsimple Tax and others) asks for it, with the number for each box. It organises your numbers; it isn't tax advice.</p></div></div>
+      ${parts.join('')}
+    </div>`;
+}
 const entName = (id) => (state.data.entities || []).find((e) => e.id === id)?.name || '';
 const userOpts = (cur, none = 'Nobody in particular') => `<option value="">${none}</option>${state.data.users.map((u) => `<option value="${u.id}" ${u.id === cur ? 'selected' : ''}>${esc(u.display_name)}</option>`).join('')}`;
 const ITEM_BIZ = [['', '—'], ['expense:8811', 'Business: supplies'], ['expense:8810', 'Business: office'], ['expense:9270', 'Business: other'],
@@ -1070,7 +1166,7 @@ const bizClassOptions = (type, cur) => (type === 'capital' ? CCA_CLASSES.map(([c
   + (type === 'capital' && !cur ? '' : '');
 function renderBusiness() {
   const d = state.data, el = $('#tab-business');
-  const years = [...new Set([...d.transactions, ...(d.assets || [])].map((t) => +t.date.slice(0, 4)))].sort((a, b) => b - a);
+  const years = [...new Set([...d.transactions, ...(d.assets || [])].map((t) => +t.date.slice(0, 4)).concat((d.taxItems || []).map((i) => i.year)))].sort((a, b) => b - a);
   const thisYear = new Date().getFullYear();
   const B = state.biz || (state.biz = { year: years.includes(state.model.year) ? state.model.year : thisYear, from: '', to: '', project: '', photos: true, entity: null, person: null });
   const from = B.from || `${B.year}-01-01`, to = B.to || `${B.year}-12-31`;
@@ -1160,7 +1256,8 @@ function renderBusiness() {
               : `<p class="meta">No official donation receipts uploaded for ${S.year} yet. Add them on the <a href="#documents">Documents</a> page; only receipted gifts can be claimed.</p>`; })()}
         </div>
       </div>
-    </div>`;
+    </div>
+    ${filer ? personalCard(filer, B.year) + checklistCard(filer, B.year) : ''}`;
   const set = (k, v) => { B[k] = v; renderBusiness(); };
   if ($('#bzEntity')) $('#bzEntity').onchange = (e) => { B.person = null; set('entity', e.target.value ? +e.target.value : null); };
   if ($('#bzPerson')) $('#bzPerson').onchange = (e) => { B.entity = null; set('person', e.target.value ? +e.target.value : null); };
@@ -1172,6 +1269,7 @@ function renderBusiness() {
   $('#bzAddContract').onclick = () => openDoc(null, { kind: 'contract', entity: B.entity });
   $$('#bzContracts [data-doc]', el).forEach((b) => (b.onclick = () => openDoc(+b.dataset.doc)));
   bindEquipment(B.entity);
+  if (filer) bindPersonal(filer, B.year);
   $('#bzPhotos').onchange = (e) => set('photos', e.target.checked);
   $$('[data-rc]', el).forEach((b) => (b.onclick = () => openReceipt(+b.dataset.rc)));
   $('#bzPrint').onclick = () => window.print();

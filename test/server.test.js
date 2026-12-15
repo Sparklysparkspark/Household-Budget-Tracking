@@ -386,3 +386,23 @@ test('the equipment list: add, check, edit, remove', async () => {
   await req(`/api/assets/${r.body.id}`, { method: 'DELETE' });
   assert.ok(!(await req('/api/data')).body.assets.some((a) => a.id === r.body.id));
 });
+
+test('personal tax items: add, check, edit, remove', async () => {
+  const add = (b) => req('/api/tax-items', { method: 'POST', body: { kind: 'fhsa', date: '2026-12-15', amount: 16000, ...b } });
+  const r = await add({});
+  assert.equal(r.status, 200);
+  assert.deepEqual([r.body.year, r.body.amount, r.body.kind], [2026, 16000, 'fhsa']);
+  assert.ok(r.body.person);                                    // defaults to whoever added it
+  assert.equal((await add({ kind: 'lottery' })).status, 400);
+  assert.equal((await add({ amount: -5 })).status, 400);
+  assert.equal((await add({ amount: null })).status, 400);    // needs an amount or a transaction
+  assert.equal((await add({ kind: 'residence', date: null, province: 'BC' })).status, 400);
+  assert.equal((await add({ kind: 'residence', province: 'ON' })).status, 400);
+  const car = await add({ kind: 'moving_vehicle', amount: null, km: 730, rate: 0.6 });
+  assert.equal(car.body.amount, 438);                          // km × rate
+  const p = await req(`/api/tax-items/${r.body.id}`, { method: 'PATCH', body: { date: '2027-01-10' } });
+  assert.equal(p.body.year, 2027);                             // a new date moves it to that year
+  await req(`/api/tax-items/${r.body.id}`, { method: 'DELETE' });
+  await req(`/api/tax-items/${car.body.id}`, { method: 'DELETE' });
+  assert.ok(!(await req('/api/data')).body.taxItems.some((i) => i.id === r.body.id));
+});

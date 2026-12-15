@@ -70,6 +70,30 @@ function noteFail(key) { const f = fails.get(key); if (!f || Date.now() - f.t > 
 
 const validPassword = (pw) => typeof pw === 'string' && pw.length >= 10 && pw.length <= 200;
 
+const TAX_KINDS = ['fhsa', 'rrsp', 'moving_transport', 'moving_vehicle', 'moving_meals', 'moving_lodging', 'moving_other', 'instalment', 'residence'];
+function cleanTaxItem(b) {
+  const kind = String(b.kind || '');
+  if (!TAX_KINDS.includes(kind)) throw bad('Pick what kind of item it is');
+  const date = b.date == null || b.date === '' ? null : String(b.date);
+  if (date && !/^\d{4}-\d{2}-\d{2}$/.test(date)) throw bad('Dates must be YYYY-MM-DD');
+  if (kind === 'residence' && !date) throw bad('Enter the date you started living there');
+  const year = b.year == null || b.year === '' ? (date ? +date.slice(0, 4) : NaN) : Number(b.year);
+  if (!(Number.isInteger(year) && year >= 2000 && year <= 2100)) throw bad('Pick the tax year');
+  const province = kind === 'residence' ? String(b.province || '') : null;
+  if (kind === 'residence' && !['AB', 'BC'].includes(province)) throw bad('Only BC and Alberta for now');
+  const num = (v, what) => { if (v == null || v === '') return null; const n = Math.round(Number(v) * 100) / 100; if (!(n >= 0) || !Number.isFinite(n)) throw bad(`${what} must be a positive number`); return n; };
+  const km = kind === 'moving_vehicle' ? num(b.km, 'Distance') : null, rate = kind === 'moving_vehicle' ? num(b.rate, 'Rate per km') : null;
+  let amount = kind === 'residence' ? null : num(b.amount, 'Amount');
+  if (kind === 'moving_vehicle' && km != null && rate != null) amount = Math.round(km * rate * 100) / 100;
+  const tx_id = b.tx_id == null || b.tx_id === '' ? null : Number(b.tx_id);
+  if (tx_id != null && !db.prepare('SELECT 1 FROM transactions WHERE id = ?').get(tx_id)) throw bad('That transaction no longer exists');
+  if (kind !== 'residence' && amount == null && tx_id == null) throw bad('Enter the amount');
+  const doc_id = b.doc_id == null || b.doc_id === '' ? null : Number(b.doc_id);
+  if (doc_id != null && !db.prepare('SELECT 1 FROM documents WHERE id = ?').get(doc_id)) throw bad('That document no longer exists');
+  const person = b.person == null || b.person === '' ? null : Number(b.person);
+  if (person != null && !db.prepare('SELECT 1 FROM users WHERE id = ?').get(person)) throw bad('Pick who it belongs to');
+  return { person, year, kind, amount, date, province, km, rate, tx_id, doc_id, note: String(b.note || '').slice(0, 1000) };
+}
 const ASSET_CLASSES = ['50', '8', '12', '10', '46'];
 function cleanAsset(b) {
   const name = String(b.name || '').trim().slice(0, 160);
@@ -100,6 +124,7 @@ function loadAll(user) {
     users: db.prepare('SELECT id, username, display_name, province FROM users ORDER BY id').all(),
     shares: db.prepare('SELECT * FROM biz_shares ORDER BY id').all(),
     assets: db.prepare('SELECT * FROM biz_assets ORDER BY date, id').all(),
+    taxItems: db.prepare('SELECT * FROM tax_items ORDER BY year, date, id').all(),
     settings: D.getSettings(db),
     categories: db.prepare('SELECT * FROM categories ORDER BY kind, sort, name').all(),
     transactions: db.prepare('SELECT id, date, description, amount, kind, category_id, note, account, reimb_from, reimb_amount, reimb_suggested, biz, biz_entity, biz_pct, biz_project, biz_tax, biz_class, split_of, source, version, created_by, updated_by, updated_at FROM transactions ORDER BY date DESC, id DESC').all(),
@@ -445,6 +470,27 @@ async function api(req, res, p, user) {
     return send(res, 200, db.prepare('SELECT * FROM biz_assets WHERE id = ?').get(id));
   }
   if (mm && m === 'DELETE') { db.prepare('DELETE FROM biz_assets WHERE id = ?').run(+mm[1]); D.audit(db, user.id, 'asset delete', { id: +mm[1] }); return send(res, 200, { ok: true }); }
+
+  // personal tax items: contributions, moving costs, instalments, where you lived
+  if (p === '/api/tax-items' && m === 'POST') {
+    const t = cleanTaxItem({ person: user.id, ...(await json(req)) });
+    const r = db.prepare('INSERT INTO tax_items (person, year, kind, amount, date, province, km, rate, tx_id, doc_id, note, updated_by, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(t.person, t.year, t.kind, t.amount, t.date, t.province, t.km, t.rate, t.tx_id, t.doc_id, t.note, user.id, new Date().toISOString());
+    D.audit(db, user.id, 'tax item add', { id: Number(r.lastInsertRowid), kind: t.kind });
+    return send(res, 200, db.prepare('SELECT * FROM tax_items WHERE id = ?').get(r.lastInsertRowid));
+  }
+  mm = p.match(/^\/api\/tax-items\/(\d+)$/);
+  if (mm && m === 'PATCH') {
+    const id = +mm[1], cur = db.prepare('SELECT * FROM tax_items WHERE id = ?').get(id);
+    if (!cur) throw bad('Not found', 404);
+    const b = await json(req);
+    const t = cleanTaxItem({ ...cur, ...('date' in b && !('year' in b) ? { year: null } : {}), ...b });
+    db.prepare('UPDATE tax_items SET person = ?, year = ?, kind = ?, amount = ?, date = ?, province = ?, km = ?, rate = ?, tx_id = ?, doc_id = ?, note = ?, updated_by = ?, updated_at = ? WHERE id = ?')
+      .run(t.person, t.year, t.kind, t.amount, t.date, t.province, t.km, t.rate, t.tx_id, t.doc_id, t.note, user.id, new Date().toISOString(), id);
+    D.audit(db, user.id, 'tax item edit', { id });
+    return send(res, 200, db.prepare('SELECT * FROM tax_items WHERE id = ?').get(id));
+  }
+  if (mm && m === 'DELETE') { db.prepare('DELETE FROM tax_items WHERE id = ?').run(+mm[1]); D.audit(db, user.id, 'tax item delete', { id: +mm[1] }); return send(res, 200, { ok: true }); }
 
   // documents: the file is the raw request body, its details go in the X-Meta header (JSON, URI-encoded)
   if (p === '/api/documents' && m === 'POST') {

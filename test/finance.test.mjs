@@ -276,3 +276,26 @@ test('equipment from earlier years waits until its first claimed year, then carr
   assert.equal(y26.rows.length, 0); // bought in earlier years, so not a 2026 purchase
   assert.equal(taxSummary({ ...base, year: 2024 }).capital.reduce((s, c) => s + c.amount, 0), 1650);
 });
+
+test('personal tax items: totals, moving costs and the province split', async () => {
+  const { personalTax } = await import('../public/finance.js');
+  const items = [
+    { id: 1, person: 1, year: 2026, kind: 'fhsa', amount: 16000, date: '2026-12-15' },
+    { id: 2, person: 2, year: 2026, kind: 'fhsa', amount: 8000, date: '2026-12-15' },     // someone else's
+    { id: 3, person: 1, year: 2026, kind: 'moving_transport', amount: null, tx_id: 10, date: '2026-04-30' },
+    { id: 4, person: 1, year: 2026, kind: 'moving_vehicle', amount: 438, km: 730, rate: 0.6, date: '2026-05-01' },
+    { id: 5, person: 1, year: 2020, kind: 'residence', province: 'AB', date: '2020-01-01' },
+    { id: 6, person: 1, year: 2026, kind: 'residence', province: 'BC', date: '2026-05-01' },
+    { id: 7, person: 1, year: 2025, kind: 'rrsp', amount: 999, date: '2025-06-01' },       // other year
+  ];
+  const incomeRows = [{ date: '2026-02-01', amount: 1000 }, { date: '2026-04-30', amount: 500 }, { date: '2026-05-01', amount: 2000 }];
+  const P = personalTax({ items, transactions: [{ id: 10, amount: 665.7 }], year: 2026, person: 1, incomeRows });
+  assert.equal(P.fhsa, 16000);
+  assert.equal(P.rrsp, 0);
+  assert.deepEqual([P.moving.transport, P.moving.vehicle, P.moving.total, P.moving.km], [665.7, 438, 1103.7, 730]);
+  assert.equal(P.moving.date, '2026-05-01');
+  assert.equal(P.moving.incomeAfter, 2000);
+  assert.equal(P.provinceDec31, 'BC');
+  assert.deepEqual(P.moved, { date: '2026-05-01', to: 'BC', from: 'AB' });
+  assert.deepEqual(P.split, [{ province: 'BC', income: 2000 }, { province: 'AB', income: 1500 }]);
+});

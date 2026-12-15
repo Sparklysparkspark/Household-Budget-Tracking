@@ -460,7 +460,8 @@ export function taxSummary({ transactions, receipts = [], categories, year, enti
   const cat = new Map(categories.map((c) => [c.id, c]));
   const inYear = (t) => t.date >= from && t.date <= to;
   const bizIncomeCats = categories.filter(isBizIncome);
-  const income = transactions.filter((t) => t.kind === 'income' && inYear(t) && isBizIncome(cat.get(t.category_id))).reduce((a, t) => a + t.amount, 0);
+  const incomeRows = transactions.filter((t) => t.kind === 'income' && inYear(t) && isBizIncome(cat.get(t.category_id))).map((t) => ({ date: t.date, amount: t.amount, entity: cat.get(t.category_id).entity ?? null }));
+  const income = incomeRows.reduce((a, t) => a + t.amount, 0);
   // official donation receipts on file (claimed by one person; unassigned ones show for everyone)
   const donationReceipts = documents.filter((d) => d.kind === 'donation' && (d.date || '').startsWith(String(year)) && (person == null || d.person == null || d.person === person));
   const lines = new Map();
@@ -479,7 +480,7 @@ export function taxSummary({ transactions, receipts = [], categories, year, enti
   const donations = transactions.filter((t) => t.kind === 'expense' && inYear(t) && cat.get(t.category_id)?.role === 'giving').reduce((a, t) => a + t.amount, 0);
   const r2 = (n) => Math.round(n * 100) / 100;
   return {
-    year, income: r2(income), incomeCategories: bizIncomeCats.map((c) => c.name),
+    year, income: r2(income), incomeRows, incomeCategories: bizIncomeCats.map((c) => c.name),
     expenseLines: T2125_LINES.filter(([l]) => lines.has(l)).map(([l, label]) => ({ line: l, label, amount: r2(lines.get(l)) })),
     expenses: r2(expenses), netBeforeCCA: r2(income - expenses),
     capital: [...classes.entries()].map(([cls, amount]) => ({ cls, label: classLabel(cls), amount: r2(amount) })).sort((a, b) => b.amount - a.amount),
@@ -490,3 +491,52 @@ export function taxSummary({ transactions, receipts = [], categories, year, enti
     donationReceipts, donationReceipted: r2(donationReceipts.reduce((a, d) => a + (d.amount || 0), 0)),
   };
 }
+
+// ---------- personal tax items (outside the business statement) ----------
+export const TAX_ITEM_KINDS = [
+  ['fhsa', 'FHSA contribution'], ['rrsp', 'RRSP contribution'],
+  ['moving_transport', 'Moving: movers, truck rental, truck fuel, storage'], ['moving_vehicle', 'Moving: driving your own vehicle (km × CRA rate)'],
+  ['moving_meals', 'Moving: meals on the way'], ['moving_lodging', 'Moving: hotels and temporary living'], ['moving_other', 'Moving: other (lease cancellation, utility hookups…)'],
+  ['instalment', 'Tax instalment paid to the CRA'], ['residence', 'Moved to a province (lived and worked there from this date)'],
+];
+export const taxKindLabel = (k) => (TAX_ITEM_KINDS.find((x) => x[0] === k) || [k, k])[1];
+/** Where someone lived on a date, from their "moved to" items: null when it's before the first one. */
+export function provinceOn(residences, date) {
+  let p = null;
+  for (const r of [...residences].sort((a, b) => a.date.localeCompare(b.date))) if (r.date <= date) p = r.province;
+  return p;
+}
+/**
+ * One person's tax items for a year, totalled the way the return asks for them.
+ * `incomeRows` are their business income deposits ({ date, amount }) for the province split.
+ */
+export function personalTax({ items = [], transactions = [], year, person = null, incomeRows = [] }) {
+  const r2 = (n) => Math.round(n * 100) / 100;
+  const txById = new Map(transactions.map((t) => [t.id, t]));
+  const mine = items.filter((i) => person == null || i.person == null || i.person === person);
+  const amt = (i) => i.amount ?? txById.get(i.tx_id)?.amount ?? 0;
+  const inYear = mine.filter((i) => i.year === year && i.kind !== 'residence').map((i) => ({ ...i, value: r2(amt(i)) }));
+  const sum = (pred) => r2(inYear.filter(pred).reduce((a, i) => a + i.value, 0));
+  const moving = inYear.filter((i) => i.kind.startsWith('moving_'));
+  const residences = mine.filter((i) => i.kind === 'residence' && i.date);
+  const moveIn = residences.filter((r) => r.date.startsWith(String(year))).sort((a, b) => a.date.localeCompare(b.date)).at(-1) || null;
+  const split = new Map();
+  for (const t of incomeRows) { const p = provinceOn(residences, t.date) || '?'; split.set(p, r2((split.get(p) || 0) + t.amount)); }
+  const moveDate = moveIn?.date || moving.map((i) => i.date).filter(Boolean).sort()[0] || null;
+  return {
+    items: inYear,
+    fhsa: sum((i) => i.kind === 'fhsa'), rrsp: sum((i) => i.kind === 'rrsp'), instalments: sum((i) => i.kind === 'instalment'),
+    moving: {
+      total: sum((i) => i.kind.startsWith('moving_')),
+      transport: sum((i) => i.kind === 'moving_transport'), vehicle: sum((i) => i.kind === 'moving_vehicle'), meals: sum((i) => i.kind === 'moving_meals'),
+      lodging: sum((i) => i.kind === 'moving_lodging'), other: sum((i) => i.kind === 'moving_other'),
+      km: r2(moving.filter((i) => i.kind === 'moving_vehicle').reduce((a, i) => a + (i.km || 0), 0)),
+      date: moveDate, items: moving,
+      incomeAfter: moveDate ? r2(incomeRows.filter((t) => t.date >= moveDate).reduce((a, t) => a + t.amount, 0)) : null,
+    },
+    provinceDec31: provinceOn(residences, `${year}-12-31`),
+    moved: moveIn ? { date: moveIn.date, to: moveIn.province, from: provinceOn(residences, addDay(moveIn.date, -1)) } : null,
+    split: [...split.entries()].map(([province, income]) => ({ province, income })).sort((a, b) => b.income - a.income),
+  };
+}
+function addDay(d, n) { const t = new Date(`${d}T12:00:00Z`); t.setUTCDate(t.getUTCDate() + n); return t.toISOString().slice(0, 10); }

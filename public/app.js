@@ -13,7 +13,7 @@ const fmtDate = (d, o = { month: 'short', day: 'numeric', year: 'numeric' }) => 
 const state = {
   data: null, model: null, tab: 'overview', charts: [],
   year: +new URLSearchParams(location.search).get('year') || null,
-  tx: { q: '', month: '', week: '', by: localStorage.getItem('txBy') || 'month', chart: localStorage.getItem('txChart') || 'time', group: localStorage.getItem('txGroup') || 'cat', cat: '', view: 'all', limit: 200, since: '', ids: null, from: '' },
+  tx: { q: '', month: '', week: '', by: localStorage.getItem('txBy') || 'month', chart: localStorage.getItem('txChart') || 'time', group: localStorage.getItem('txGroup') || 'cat', per: localStorage.getItem('txPer') || 'total', cat: '', view: 'all', limit: 200, since: '', ids: null, from: '' },
   csv: null,
 };
 
@@ -528,15 +528,34 @@ function txChartData(rows) {
   return { weekly, income, keys, labels: keys.map(label), series: series.map((n) => ({ name: n, color: color(n), values: keys.map((k) => grid.get(n).get(k) || null) })) };
 }
 // where the money went, as shares: by category or by shop, over everything the filters show
+// How many months the Transactions filters cover, counting this month only up to today: what "a month on average" divides by.
+// null when the list isn't a stretch of time (a week, or picked transactions).
+function txMonthSpan() {
+  const f = state.tx, today = localDay();
+  if (f.ids || f.week) return null;
+  const year = String(state.model.year);
+  const first = state.data.transactions.reduce((m, t) => (t.date < m ? t.date : m), '9999');
+  let from = f.since || (f.month ? `${f.month}-01` : `${year}-01-01`);
+  if (first > from) from = first;
+  let to = f.month ? addDay(`${addMonths(f.month, 1)}-01`, -1) : f.since ? today : `${year}-12-31`;
+  if (to > today) to = today;
+  const days = (new Date(`${to}T12:00:00Z`) - new Date(`${from}T12:00:00Z`)) / 864e5 + 1;
+  return days > 0 ? Math.max(days / (365.25 / 12), 0.25) : null;
+}
+const addMonths = (key, n) => { const [y, m] = key.split('-').map(Number); return new Date(Date.UTC(y, m - 1 + n, 1)).toISOString().slice(0, 7); };
+
 function txShareData(rows, group) {
   const f = state.tx, income = f.view === 'income';
-  const money = rows.filter((t) => t.kind === (income ? 'income' : 'expense')).map((t) => ({ t, v: income ? t.amount : t.amount - flowPart(t) })).filter((x) => x.v > 0);
+  const span = f.per === 'avg' ? txMonthSpan() : null;
+  // averages show everyday spending: big purchases are left out (they're spread over their life on the Overview)
+  const money = rows.filter((t) => t.kind === (income ? 'income' : 'expense') && !(span && !income && lifeOf(t)))
+    .map((t) => ({ t, v: (income ? t.amount : t.amount - flowPart(t)) / (span || 1) })).filter((x) => x.v > 0);
   const title = (k) => k.toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase());
   const keyOf = group === 'shop' ? (t) => shopOf(t) || (t.shop_key ? title(t.shop_key) : t.description) : (t) => (t.category_id ? state.cats.get(t.category_id)?.name || 'Other' : 'Needs category');
   const g = new Map();
   for (const x of money) { const k = keyOf(x.t), e = g.get(k) || { name: k, total: 0, ids: [], cat: x.t.category_id || null }; e.total += x.v; e.ids.push(x.t.id); g.set(k, e); }
   const all = [...g.values()].sort((a, b) => b.total - a.total), total = all.reduce((a, e) => a + e.total, 0);
-  return { income, total, all };
+  return { income, total, all, span };
 }
 // fold the tail into one grey "Other" so colours stay readable (the six biggest get their own)
 function foldShare(all, keep) {
@@ -566,15 +585,15 @@ function renderTransactions() {
       ${f.ids || f.since ? `<p class="banner" style="margin-top:10px">${f.ids ? (f.from && /^(imported|at )/.test(f.from) ? 'The transactions' : 'The charges behind the suggestion') : `Since ${fmtDate(f.since)}, the months the suggestion looked at`}${f.from ? `: ${esc(f.from)}` : ''}. <a href="#" id="txClearFrom">Show everything</a>${f.from && f.from.startsWith('imported') && rows.length ? `<br><button class="btn small primary" id="txStep" style="margin-top:8px">Step through them one by one</button> <span class="meta">Check each category, split mixed orders and attach receipts as you go. You can also drop a receipt file onto any row.</span>` : ''}</p>` : ''}
       ${f.week ? `<p class="banner" style="margin-top:10px">${fmtDate(f.week)} to ${fmtDate(addDay(mondayOf(f.week), 6))}. <a href="#" id="txClearWeek">Show the whole ${f.month ? 'month' : 'year'}</a></p>` : ''}
       <p class="meta" style="margin:8px 0">${rows.length.toLocaleString()} transactions · out ${m0(totalOut)} (your share) · in ${m0(totalIn)}</p>
-      ${CD && CD.series.length ? `<div class="section-title" style="margin-top:6px"><div><h3 style="margin:0">${CD.income ? 'Money in' : 'Your spending'}, ${f.chart === 'pie' ? `share by ${f.group === 'shop' ? 'shop' : 'category'}` : f.chart === 'ranked' ? `by ${f.group === 'shop' ? 'shop' : 'category'}, biggest first` : CD.weekly ? 'week by week' : 'month by month'}</h3><p>Follows the filters above. ${f.chart === 'time' ? `Click a bar to list just that ${CD.weekly ? 'week' : 'month'}.` : `Click a ${f.chart === 'pie' ? 'slice' : 'bar'} to list just those transactions.`}</p></div>
+      ${CD && CD.series.length ? `<div class="section-title" style="margin-top:6px"><div><h3 style="margin:0">${CD.income ? 'Money in' : 'Your spending'}, ${f.chart === 'pie' ? `share by ${f.group === 'shop' ? 'shop' : 'category'}` : f.chart === 'ranked' ? `by ${f.group === 'shop' ? 'shop' : 'category'}, biggest first` : CD.weekly ? 'week by week' : 'month by month'}${SH?.span ? ', a month on average' : ''}</h3><p>Follows the filters above. ${SH?.span ? `Averaged over ${SH.span.toFixed(1)} months${SH.income ? '' : '; big purchases and what was paid back are left out'}. ` : ''}${f.chart === 'time' ? `Click a bar to list just that ${CD.weekly ? 'week' : 'month'}.` : `Click a ${f.chart === 'pie' ? 'slice' : 'bar'} to list just those transactions.`}</p></div>
         <div class="chart-controls"><select id="txChartKind" aria-label="Chart">${[['time', 'Over time'], ['pie', 'Pie'], ['ranked', 'Ranked']].map(([v, l]) => `<option value="${v}" ${f.chart === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
         ${f.chart === 'time' ? (f.month || f.week ? '' : `<select id="txBy" aria-label="Group by"><option value="month" ${CD.weekly ? '' : 'selected'}>By month</option><option value="week" ${CD.weekly ? 'selected' : ''}>By week</option></select>`)
-          : `<select id="txGroup" aria-label="Split by"><option value="cat" ${f.group !== 'shop' ? 'selected' : ''}>By category</option><option value="shop" ${f.group === 'shop' ? 'selected' : ''}>By shop</option></select>`}</div></div>
+          : `${txMonthSpan() ? `<select id="txPer" aria-label="Amounts"><option value="total" ${f.per !== 'avg' ? 'selected' : ''}>Total</option><option value="avg" ${f.per === 'avg' ? 'selected' : ''}>Average a month</option></select>` : ''}<select id="txGroup" aria-label="Split by"><option value="cat" ${f.group !== 'shop' ? 'selected' : ''}>By category</option><option value="shop" ${f.group === 'shop' ? 'selected' : ''}>By shop</option></select>`}</div></div>
         ${f.chart === 'time' ? `<div class="chart-wrap short"><canvas id="txChart" aria-label="Transactions by ${CD.weekly ? 'week' : 'month'} and category"></canvas></div>
         <div class="legend">${CD.series.map((s) => `<span><i class="swatch" style="background:${s.color}"></i>${esc(s.name)}</span>`).join('')}</div>`
         : f.chart === 'pie' ? `<div class="pie-row"><div class="chart-wrap pie"><canvas id="txChart" aria-label="Share of ${SH.income ? 'money in' : 'spending'} by ${f.group === 'shop' ? 'shop' : 'category'}"></canvas></div>
           <table class="pie-legend"><tbody>${PIE.map((e, k) => `<tr data-slice="${k}" class="clickable"><td class="left"><i class="swatch" style="background:${e.color}"></i>${esc(e.name)}</td><td>${m0(e.total)}</td><td class="muted">${pct(e.total / SH.total)}</td></tr>`).join('')}
-            <tr class="total"><td class="left">Total</td><td>${m0(SH.total)}</td><td></td></tr></tbody></table></div>`
+            <tr class="total"><td class="left">${SH.span ? 'Total a month' : 'Total'}</td><td>${m0(SH.total)}</td><td></td></tr></tbody></table></div>`
         : `<div class="chart-wrap" style="height:${Math.max(160, RANK.length * 28 + 40)}px"><canvas id="txChart" aria-label="${SH.income ? 'Money in' : 'Spending'} by ${f.group === 'shop' ? 'shop' : 'category'}, biggest first"></canvas></div>`}` : ''}
       <div class="bulk" id="bulk" hidden><span id="bulkCount"></span>
         <select id="bulkCat" aria-label="Set category for selected"><option value="">Set category…</option>${state.data.categories.filter((c) => !c.archived).map((c) => `<option value="${c.id}">${esc(c.name)}${c.kind === 'income' ? ' (income)' : ''}</option>`).join('')}</select>
@@ -591,6 +610,7 @@ function renderTransactions() {
   $('#txMonth').onchange = (e) => { f.month = e.target.value; f.week = ''; f.since = ''; f.ids = null; rerender(); };
   if ($('#txClearWeek')) $('#txClearWeek').onclick = (e) => { e.preventDefault(); f.week = ''; rerender(); };
   if ($('#txChartKind')) $('#txChartKind').onchange = (e) => { f.chart = e.target.value; localStorage.setItem('txChart', f.chart); rerender(); };
+  if ($('#txPer')) $('#txPer').onchange = (e) => { f.per = e.target.value; localStorage.setItem('txPer', f.per); rerender(); };
   if ($('#txGroup')) $('#txGroup').onchange = (e) => { f.group = e.target.value; localStorage.setItem('txGroup', f.group); rerender(); };
   // a slice or ranked bar narrows the list to those transactions
   const pick = (e) => {

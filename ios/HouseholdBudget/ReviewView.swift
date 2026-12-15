@@ -167,7 +167,7 @@ struct MatchView: View {
                             }
                         } label: {
                             HStack {
-                                VStack(alignment: .leading) { Text(c.description).lineLimit(1); Text(c.date).font(.caption).foregroundStyle(.secondary) }
+                                VStack(alignment: .leading) { Text(c.description).lineLimit(1); Text(c.far == true ? "\(c.date) · same amount, different date" : c.date).font(.caption).foregroundStyle(.secondary) }
                                 Spacer()
                                 Text(c.amount, format: .currency(code: "CAD"))
                                 if c.id == linked { Image(systemName: "checkmark").foregroundStyle(.green) }

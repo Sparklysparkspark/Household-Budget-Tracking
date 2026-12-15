@@ -13,6 +13,7 @@ struct Receipt: Codable, Identifiable, Hashable {
 struct Candidate: Codable, Identifiable, Hashable {
     let id: Int
     let date: String
+    let far: Bool?
     let description: String
     let amount: Double
     let score: Int?

@@ -481,3 +481,21 @@ test('income history: saved per category and source, replaced on re-import, chec
   await put([]);                                                                              // empty clears it
   assert.equal((await req('/api/data')).body.incomeHistory.filter((r) => r.category_id === cat).length, 0);
 });
+
+test('receipt matching: a day/month mix-up still finds the charge; same amount further away is offered, never linked', async () => {
+  const cat = await req('/api/categories', { method: 'POST', body: { kind: 'expense', name: 'Fixings' } });
+  const add = (date, description, amount) => req('/api/transactions', { method: 'POST', body: { date, description, amount, kind: 'expense', category_id: cat.body.id } });
+  await add('2026-06-08', 'THE HARDWARE BARN #7', 72.22);
+  // printed 08/06/26 (day first), read as August 6: the June 8 charge is the same store and amount, so it links
+  const r = await req('/api/receipts', { method: 'POST', body: { store: 'Hardware Barn', date: '2026-08-06', total: 72.22, items: [{ name: 'WASHER', amount: 64.49 }] } });
+  assert.equal(r.body.autoLinked, true);
+  // nothing near the date, but a charge for exactly the total months away: offered, marked far, not linked
+  const t2 = await add('2026-02-14', 'CORNER SHOP', 33.33);
+  const r2 = await req('/api/receipts', { method: 'POST', body: { store: 'Elsewhere', date: '2026-09-20', total: 33.33, items: [{ name: 'THING', amount: 33.33 }] } });
+  assert.equal(r2.body.autoLinked, false);
+  const c = (await req(`/api/receipts/${r2.body.receipt.id}/candidates`)).body;
+  assert.equal(c[0].id, t2.body.id);
+  assert.equal(c[0].far, true);
+  // a different amount far away is not offered at all
+  assert.ok(!c.some((x) => Math.abs(x.amount - 72.22) < 0.01));
+});

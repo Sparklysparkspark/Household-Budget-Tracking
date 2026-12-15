@@ -853,7 +853,7 @@ const isGroceryReceipt = (r) => {
 const otherCount = () => { const o = state.data.buckets.find((b) => b.builtin === 'other')?.name || 'Other'; return state.data.receipts.reduce((n, r) => n + r.items.filter((i) => i.subcategory === o && i.category_id == null).length, 0); };
 // receipts that look wrong: saved twice, or linked to a charge of a different amount
 function receiptIssues(d, txById) {
-  const out = [], seen = new Map();
+  const out = [], seen = new Map(), linkedTx = new Set(d.receipts.map((r) => r.tx_id).filter(Boolean));
   for (const r of d.receipts) {
     if (r.date && r.total != null) {
       const k = `${String(r.store || '').trim().toLowerCase()}|${r.date}|${r.total}`;
@@ -864,8 +864,23 @@ function receiptIssues(d, txById) {
     else if (t && Math.abs(new Date(r.date) - new Date(t.date)) > 10 * 864e5) out.push({ r, why: `is dated ${fmtDate(r.date)} but its charge is ${fmtDate(t.date)}: is the year or month misread?` });
     if (t && r.total != null && Math.abs(r.total - t.amount) > 1 && !d.transactions.some((x) => x.split_of === t.id) && !t.split_of)
       out.push({ r, why: `total ${m2(r.total)} doesn't match its charge, ${esc(t.description)} on ${fmtDate(t.date)} for ${m2(t.amount)}` });
+    // the items should come to the total, or a little under it (sales tax is at most 15% here, on liquor)
+    const items = r.items.reduce((a, i) => a + i.amount, 0);
+    if (r.total != null && r.items.length && items > r.total + 0.05)
+      out.push({ r, why: `items add up to ${m2(items)}, more than its total of ${m2(r.total)}: some were probably read twice or wrong` });
+    else if (r.total != null && r.items.length && r.total - items > 1 && items < r.total * 0.85)
+      out.push({ r, why: `items add up to only ${m2(items)} of its ${m2(r.total)} total: some were probably missed` });
+    // a misread date hides the real charge, so look by amount, whatever the date
+    const twin = r.total != null && (!t || t.source === 'receipt') && sameAmountCharge(d, r.total, t?.id, linkedTx);
+    if (twin) out.push({ r, why: t
+      ? `its charge was made from the receipt, but the bank has ${esc(twin.description)} on ${fmtDate(twin.date)} for the same amount: the same purchase? Match the receipt to it and delete the receipt's own charge.`
+      : `isn't matched, and ${esc(twin.description)} on ${fmtDate(twin.date)} is the same amount with no receipt: is it this one?` });
   }
   return out;
+}
+// A bank charge (not one made from a receipt) for exactly this amount that has no receipt yet, within about a year.
+function sameAmountCharge(d, amount, notId, linkedTx) {
+  return d.transactions.find((x) => x.id !== notId && x.kind === 'expense' && x.source !== 'receipt' && Math.abs(x.amount - amount) <= 0.011 && !linkedTx.has(x.id));
 }
 function renderReceipts() {
   const d = state.data, M = state.model;
@@ -951,7 +966,7 @@ function renderReceipts() {
     </div>
     ${unlinked.length ? `<div class="card"><h2>Receipts waiting for a match</h2><p>No single expense clearly matched these (the bank may not have posted it yet). Pick the right one.</p>
       <div class="receipt-grid">${unlinked.map(receiptCard).join('')}</div>${unlinkedOther ? `<p class="meta" style="margin-top:8px">${unlinkedOther} more from other years. Pick that year at the top to see them.</p>` : ''}</div>` : ''}
-    ${rcIssues.length ? `<div class="card"><h2>Check these receipts</h2><p>These look wrong. Open one to fix its date or total, or delete it if it's a copy.</p>
+    ${rcIssues.length ? `<div class="card"><h2>Check these receipts</h2><p>These look wrong. Open one to fix its date, total or items, match it to the right charge, or delete it if it's a copy.</p>
       <ul class="issue-list">${rcIssues.map((x) => `<li><button class="btn small" data-rc="${x.r.id}">🧾 ${esc(x.r.store || 'Receipt')} ${x.r.total != null ? m2(x.r.total) : ''}</button> <span>${x.why}</span></li>`).join('')}</ul></div>` : ''}
     <div class="card"><div class="section-title"><div><h2>${state.rcAll ? 'All receipts' : `Receipts, ${esc(monthName(month))}`}</h2><p>${shownRc.length} receipt${shownRc.length === 1 ? '' : 's'}${state.rcAll ? '' : ` (by the date of the charge they're linked to)`}${shownRc.length > 400 ? ', newest 400 shown' : ''}. <a href="#" id="rcAll">${state.rcAll ? 'Only show the period picked above' : `Show all ${linkedAll.length}`}</a></p></div>
       <label class="btn primary file-btn">Add a photo<input type="file" accept="image/*" capture="environment" id="rcFile" hidden></label></div>
@@ -1043,7 +1058,7 @@ async function openReceipt(id) {
         <h3 style="margin-top:12px">Matches expense</h3>
         <select name="tx_id" class="wide-select"><option value="">Not matched yet</option>
           ${t && !cands.some((c) => c.id === t.id) ? `<option value="${t.id}" selected>${fmtDate(t.date)} · ${esc(t.description.slice(0, 40))} · ${m2(t.amount)}</option>` : ''}
-          ${cands.map((c) => `<option value="${c.id}" ${c.id === r.tx_id ? 'selected' : ''}>${fmtDate(c.date)} · ${esc(c.description.slice(0, 40))} · ${m2(c.amount)}${c.has_receipt ? ' (has a receipt)' : ''}</option>`).join('')}
+          ${cands.map((c) => `<option value="${c.id}" ${c.id === r.tx_id ? 'selected' : ''}>${fmtDate(c.date)} · ${esc(c.description.slice(0, 40))} · ${m2(c.amount)}${c.has_receipt ? ' (has a receipt)' : ''}${c.source === 'receipt' ? ' (made from a receipt)' : ''}${c.far ? ' · same amount, different date' : ''}</option>`).join('')}
         </select>
         <h3 style="margin-top:12px">Items</h3>
         <table class="items"><thead><tr><th class="left">Item</th><th>Amount</th><th class="left">Bucket</th><th class="left">Business</th><th></th></tr></thead><tbody id="rcItems">

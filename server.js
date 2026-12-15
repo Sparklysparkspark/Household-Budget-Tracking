@@ -326,7 +326,7 @@ async function api(req, res, p, user) {
   if (p === '/api/categories' && m === 'POST') {
     const b = await json(req);
     if (!['expense', 'income'].includes(b.kind)) throw bad('Kind must be expense or income');
-    const role = b.kind === 'expense' ? (b.role === 'giving' ? 'giving' : 'spending') : (['earned', 'reimbursement', 'other', 'allowance'].includes(b.role) ? b.role : 'earned');
+    const role = b.kind === 'expense' ? (['giving', 'tax'].includes(b.role) ? b.role : 'spending') : (['earned', 'reimbursement', 'other', 'allowance'].includes(b.role) ? b.role : 'earned');
     const id = D.ensureCategory(db, String(b.name || '').slice(0, 60), b.kind, role);
     if (!id) throw bad('Name is required');
     return send(res, 200, { ok: true, id });
@@ -336,7 +336,7 @@ async function api(req, res, p, user) {
     const b = await json(req);
     const c = db.prepare('SELECT * FROM categories WHERE id = ?').get(+mm[1]);
     if (!c) throw bad('Not found', 404);
-    const roles = c.kind === 'expense' ? ['spending', 'giving'] : ['earned', 'reimbursement', 'other', 'allowance'];
+    const roles = c.kind === 'expense' ? ['spending', 'giving', 'tax'] : ['earned', 'reimbursement', 'other', 'allowance'];
     const next = {
       name: 'name' in b ? String(b.name || '').trim().slice(0, 60) || c.name : c.name,
       role: 'role' in b && roles.includes(b.role) ? b.role : c.role,

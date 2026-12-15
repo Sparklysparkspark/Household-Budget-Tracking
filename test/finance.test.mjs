@@ -435,3 +435,20 @@ test('big purchases: out of everyday spending, spread over their life, still cou
   const sug = M2.insights.filter((x) => x.kind === 'big');
   assert.deepEqual(sug.map((x) => [x.markBig.id, x.markBig.life]), [[6, 10]]);
 });
+
+test('income tax payments are not spending', async () => {
+  const { buildModel } = await import('../public/finance.js');
+  const categories = [{ id: 1, kind: 'expense', name: 'Groceries', role: 'spending' }, { id: 2, kind: 'expense', name: 'Taxes', role: 'tax' }, { id: 3, kind: 'income', name: 'Pay', role: 'earned' }];
+  const transactions = [
+    { id: 1, date: '2027-04-10', description: 'GROCER', amount: 600, kind: 'expense', category_id: 1, version: 1 },
+    { id: 2, date: '2027-04-28', description: 'CRA PAYMENT', amount: 20000, kind: 'expense', category_id: 2, version: 1 },
+    { id: 3, date: '2027-04-01', description: 'PAY', amount: 9000, kind: 'income', category_id: 3, version: 1 },
+  ];
+  const M = buildModel({ transactions, categories, receipts: [], settings: {} }, { today: '2027-05-15', year: 2027 });
+  const apr = M.months[3];
+  assert.equal(apr.spending, 600);
+  assert.equal(apr.taxPaid, 20000);
+  assert.equal(apr.saved, 9000 - 600);
+  assert.equal(M.ytd.taxPaid, 20000);
+  assert.equal(M.categories.find((c) => c.name === 'Taxes'), undefined); // not a spending category, so no budget suggestions
+});

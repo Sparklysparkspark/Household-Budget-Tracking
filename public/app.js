@@ -1,4 +1,4 @@
-import { lifeOf, guessLife, shopName, localDay, addDay, formsFor, PROVINCES, businessReport, taxSummary, personalTax, TAX_ITEM_KINDS, taxKindLabel, T2125_LINES, CCA_CLASSES, lineLabel, classLabel, splitGroceryBudget, buildModel, recurring, enrich, money, MONTHS, flowPart } from './finance.js?v=16';
+import { lifeOf, guessLife, shopName, localDay, addDay, formsFor, PROVINCES, businessReport, taxSummary, personalTax, TAX_ITEM_KINDS, taxKindLabel, T2125_LINES, CCA_CLASSES, lineLabel, classLabel, splitGroceryBudget, buildModel, recurring, enrich, money, MONTHS, flowPart } from './finance.js?v=17';
 import { taxPlan } from './tax.js?v=3';
 import { incomeByYear, yearOverYear, LADDERS, percentileOf, describePercentile } from './compare.js?v=1';
 
@@ -317,7 +317,7 @@ function renderOverview() {
     <div class="kpis${plans.length ? ' five' : ''}">
       <div class="kpi"><div class="label">Earned income${AT ? ' after tax' : ''}</div><div class="value">${m0(A.earned)}</div><div class="sub">a month · ${AT ? `${m0(M.avg.earned)} before tax · ` : ''}${m0(M.ytd.earned)} so far this year${AT ? ' before tax' : ''}</div></div>
       <div class="kpi"><div class="label">Your spending</div><div class="value">${m0(A.spending)}</div><div class="sub">a month. Leaves out ${m0(A.flowOut)}/mo of purchases that were paid back (a plain total would say ${m0(A.gross)})${A.big > 0.5 ? `, and ${m0(A.big)}/mo of big purchases (below)` : ''}</div></div>
-      <div class="kpi"><div class="label">Saved</div><div class="value">${m0(A.saved)}</div><div class="sub">a month · ${pct(A.savingsRate)} of income, after ${AT ? 'tax, ' : ''}spending and giving</div></div>
+      <div class="kpi"><div class="label">Saved</div><div class="value">${m0(A.saved)}</div><div class="sub">a month · ${pct(A.savingsRate)} of income, after ${AT ? 'tax, ' : ''}spending and giving${M.ytd.taxPaid > 0.5 ? `. Income tax paid in ${M.year}: ${m0(M.ytd.taxPaid)}, not counted as spending` : ''}</div></div>
       <div class="kpi tithe"><div class="label">Tithe (${pct(T.pct)} of earned income${T.afterTax ? ' after tax' : ''})</div><div class="value">${m0(T.owedYTD)}</div>
         <div class="sub">${T.hasGivingCategory ? `${m0(T.givenYTD)} given · <b class="${T.balance > 1 ? 'neg' : 'pos'}">${T.balance > 1 ? `${m0(T.balance)} left` : T.balance < -1 ? `${m0(-T.balance)} ahead` : 'all given'}</b>` : 'Add a "Giving" category in Settings to track what you give'}${T.thisMonthOwed != null ? `<br>This month: ${m0(T.thisMonthOwed)} on ${m0(T.thisMonthOwed / T.pct)} earned so far` : ''}</div></div>
       ${plans.length ? `<div class="kpi"><div class="label">Tax to set aside</div><div class="value">${m0(setAside)}</div>
@@ -495,7 +495,7 @@ const mondayOf = (d) => { const x = new Date(`${d}T12:00:00Z`); return addDay(d,
 function txChartData(rows) {
   const f = state.tx, M = state.model, by = f.by || 'month';
   const income = f.view === 'income';
-  const money = rows.filter((t) => t.kind === (income ? 'income' : 'expense')).map((t) => ({ t, v: income ? t.amount : t.amount - flowPart(t) })).filter((x) => x.v > 0);
+  const money = rows.filter((t) => t.kind === (income ? 'income' : 'expense') && !isTaxPayment(t)).map((t) => ({ t, v: income ? t.amount : t.amount - flowPart(t) })).filter((x) => x.v > 0);
   // the period the list covers
   let lo, hi;
   if (f.ids || f.since) { const ds = money.map((x) => x.t.date).sort(); lo = ds[0]; hi = ds.at(-1); }
@@ -544,11 +544,13 @@ function txMonthSpan() {
 }
 const addMonths = (key, n) => { const [y, m] = key.split('-').map(Number); return new Date(Date.UTC(y, m - 1 + n, 1)).toISOString().slice(0, 7); };
 
+// income tax sent to the government isn't spending, so the spending charts leave it out
+const isTaxPayment = (t) => t.kind === 'expense' && state.cats.get(t.category_id)?.role === 'tax';
 function txShareData(rows, group) {
   const f = state.tx, income = f.view === 'income';
   const span = f.per === 'avg' ? txMonthSpan() : null;
   // averages show everyday spending: big purchases are left out (they're spread over their life on the Overview)
-  const money = rows.filter((t) => t.kind === (income ? 'income' : 'expense') && !(span && !income && lifeOf(t)))
+  const money = rows.filter((t) => t.kind === (income ? 'income' : 'expense') && !isTaxPayment(t) && !(span && !income && lifeOf(t)))
     .map((t) => ({ t, v: (income ? t.amount : t.amount - flowPart(t)) / (span || 1) })).filter((x) => x.v > 0);
   const title = (k) => k.toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase());
   const keyOf = group === 'shop' ? (t) => shopOf(t) || (t.shop_key ? title(t.shop_key) : t.description) : (t) => (t.category_id ? state.cats.get(t.category_id)?.name || 'Other' : 'Needs category');
@@ -566,7 +568,8 @@ function renderTransactions() {
   const f = state.tx, M = state.model;
   const rows = state.data.transactions.filter(txMatches);
   const shown = rows.slice(0, f.limit);
-  const totalOut = rows.filter((t) => t.kind === 'expense').reduce((s, t) => s + t.amount - flowPart(t), 0);
+  const totalOut = rows.filter((t) => t.kind === 'expense' && !isTaxPayment(t)).reduce((s, t) => s + t.amount - flowPart(t), 0);
+  const taxOut = rows.filter(isTaxPayment).reduce((s, t) => s + t.amount, 0);
   const totalIn = rows.filter((t) => t.kind === 'income').reduce((s, t) => s + t.amount, 0);
   const el = $('#tab-transactions');
   const CD = txChartData(rows);
@@ -584,7 +587,7 @@ function renderTransactions() {
       </div>
       ${f.ids || f.since ? `<p class="banner" style="margin-top:10px">${f.ids ? (f.from && /^(imported|at )/.test(f.from) ? 'The transactions' : 'The charges behind the suggestion') : `Since ${fmtDate(f.since)}, the months the suggestion looked at`}${f.from ? `: ${esc(f.from)}` : ''}. <a href="#" id="txClearFrom">Show everything</a>${f.from && f.from.startsWith('imported') && rows.length ? `<br><button class="btn small primary" id="txStep" style="margin-top:8px">Step through them one by one</button> <span class="meta">Check each category, split mixed orders and attach receipts as you go. You can also drop a receipt file onto any row.</span>` : ''}</p>` : ''}
       ${f.week ? `<p class="banner" style="margin-top:10px">${fmtDate(f.week)} to ${fmtDate(addDay(mondayOf(f.week), 6))}. <a href="#" id="txClearWeek">Show the whole ${f.month ? 'month' : 'year'}</a></p>` : ''}
-      <p class="meta" style="margin:8px 0">${rows.length.toLocaleString()} transactions · out ${m0(totalOut)} (your share) · in ${m0(totalIn)}</p>
+      <p class="meta" style="margin:8px 0">${rows.length.toLocaleString()} transactions · out ${m0(totalOut)} (your share)${taxOut ? ` · income tax ${m0(taxOut)}` : ''} · in ${m0(totalIn)}</p>
       ${CD && CD.series.length ? `<div class="section-title" style="margin-top:6px"><div><h3 style="margin:0">${CD.income ? 'Money in' : 'Your spending'}, ${f.chart === 'pie' ? `share by ${f.group === 'shop' ? 'shop' : 'category'}` : f.chart === 'ranked' ? `by ${f.group === 'shop' ? 'shop' : 'category'}, biggest first` : CD.weekly ? 'week by week' : 'month by month'}${SH?.span ? ', a month on average' : ''}</h3><p>Follows the filters above. ${SH?.span ? `Averaged over ${SH.span.toFixed(1)} months${SH.income ? '' : '; big purchases and what was paid back are left out'}. ` : ''}${f.chart === 'time' ? `Click a bar to list just that ${CD.weekly ? 'week' : 'month'}.` : `Click a ${f.chart === 'pie' ? 'slice' : 'bar'} to list just those transactions.`}</p></div>
         <div class="chart-controls"><select id="txChartKind" aria-label="Chart">${[['time', 'Over time'], ['pie', 'Pie'], ['ranked', 'Ranked']].map(([v, l]) => `<option value="${v}" ${f.chart === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
         ${f.chart === 'time' ? (f.month || f.week ? '' : `<select id="txBy" aria-label="Group by"><option value="month" ${CD.weekly ? '' : 'selected'}>By month</option><option value="week" ${CD.weekly ? 'selected' : ''}>By week</option></select>`)
@@ -1706,7 +1709,7 @@ function groceryDefault() {
 }
 function renderSettings() {
   const d = state.data, S = d.settings;
-  const roleOpts = (c) => (c.kind === 'expense' ? [['spending', 'Spending'], ['giving', 'Giving (counts as tithe given)']] : [['earned', 'Earned (tithe applies)'], ['allowance', 'Allowance (tithe only on what\'s left over)'], ['reimbursement', 'Paid back to you (not income)'], ['other', 'Other money in (no tithe)']]).map(([v, l]) => `<option value="${v}" ${c.role === v ? 'selected' : ''}>${l}</option>`).join('');
+  const roleOpts = (c) => (c.kind === 'expense' ? [['spending', 'Spending'], ['giving', 'Giving (counts as tithe given)'], ['tax', 'Income tax payments (not spending)']] : [['earned', 'Earned (tithe applies)'], ['allowance', 'Allowance (tithe only on what\'s left over)'], ['reimbursement', 'Paid back to you (not income)'], ['other', 'Other money in (no tithe)']]).map(([v, l]) => `<option value="${v}" ${c.role === v ? 'selected' : ''}>${l}</option>`).join('');
   const catTable = (kind) => `<div class="table-wrap"><table class="cats"><thead><tr><th class="left">Name</th><th class="left">Counts as</th>${kind === 'expense' ? '<th>Monthly budget</th>' : '<th title="Self-employed / contractor income, for the tax summary">Business income for</th>'}<th>Hidden</th></tr></thead><tbody>
     ${d.categories.filter((c) => c.kind === kind).map((c) => `<tr data-catid="${c.id}"><td class="left"><input value="${esc(c.name)}" data-f="name" aria-label="Name"></td><td class="left"><select data-f="role" aria-label="Counts as">${roleOpts(c)}</select>${c.role === 'allowance' ? ` <select data-f="covers" aria-label="Pays for"><option value="">Pays for…</option>${d.categories.filter((x) => x.kind === 'expense' && !x.archived).map((x) => `<option value="${x.id}" ${c.covers === x.id ? 'selected' : ''}>pays for ${esc(x.name)}</option>`).join('')}</select>` : ''}</td>${kind === 'expense' ? `<td><input type="number" step="5" min="0" value="${c.budget ?? ''}" data-f="budget" placeholder="none" aria-label="Budget" class="amt"></td>` : `<td><select data-f="entity" aria-label="Business income for"><option value="">Not business income</option>${(d.entities || []).map((e) => `<option value="${e.id}" ${c.entity === e.id ? 'selected' : ''}>${esc(e.name)}</option>`).join('')}</select></td>`}<td><input type="checkbox" data-f="archived" ${c.archived ? 'checked' : ''} aria-label="Hidden"></td></tr>`).join('')}
     </tbody></table></div>

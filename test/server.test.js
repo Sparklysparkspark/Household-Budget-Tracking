@@ -509,3 +509,9 @@ test('big purchase: years it lasts is saved, checked, and cleared back to "decid
   assert.equal((await req(`/api/transactions/${t}`, { method: 'PATCH', body: { patch: { life_years: null }, version: 1 } })).status, 200);
   assert.equal((await get()).life_years, null);
 });
+
+test('an expense category can be marked as income tax payments', async () => {
+  const c = await req('/api/categories', { method: 'POST', body: { kind: 'expense', name: 'Income tax', role: 'tax' } });
+  const all = (await req('/api/data')).body.categories;
+  assert.equal(all.find((x) => x.id === c.body.id).role, 'tax');
+});

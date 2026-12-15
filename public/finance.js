@@ -72,6 +72,8 @@ export function enrich(data) {
       own: life ? 0 : own, // your real everyday spending
       big: life ? own : 0, // a big purchase: spent, but not part of everyday spending
       giving: t.kind === 'expense' && role === 'giving' ? t.amount : 0,
+      // income tax sent to the government: not spending (the after-tax view already took it off income when it was earned)
+      taxPaid: t.kind === 'expense' && role === 'tax' ? t.amount : 0,
       flowOut: flow,
       earned: t.kind === 'income' && role === 'earned' ? t.amount : 0,
       otherIn: t.kind === 'income' && (role === 'other' || role === 'allowance') ? t.amount : 0,
@@ -88,7 +90,7 @@ function monthTotals(txs) {
   return {
     earned: sum(txs, (t) => t.earned), otherIn: sum(txs, (t) => t.otherIn), reimbIn: sum(txs, (t) => t.reimbIn),
     allowIn: sum(txs, (t) => t.allowIn), allowOut: sum(txs, (t) => t.allowOut),
-    spending: sum(txs, (t) => t.own), big: sum(txs, (t) => t.big), giving: sum(txs, (t) => t.giving), flowOut: sum(txs, (t) => t.flowOut), gross: sum(txs, (t) => t.gross),
+    spending: sum(txs, (t) => t.own), big: sum(txs, (t) => t.big), giving: sum(txs, (t) => t.giving), taxPaid: sum(txs, (t) => t.taxPaid), flowOut: sum(txs, (t) => t.flowOut), gross: sum(txs, (t) => t.gross),
   };
 }
 

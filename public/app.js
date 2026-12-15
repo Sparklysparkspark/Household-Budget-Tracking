@@ -688,7 +688,7 @@ function renderReceipts() {
     <div class="card">
       <div class="section-title"><div><h2>What the money went on</h2><p>Buckets for receipts linked to expenses in this bank category, ${monthName(month)}. Change the period at the top of Grocery buckets.</p></div>
         <select id="rcCat" aria-label="Category">${d.categories.filter((c) => c.kind === 'expense').map((c) => `<option value="${c.id}" ${c.id === catSel ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></div>
-      ${subs.length ? `<div class="chart-wrap short"><canvas id="subChart"></canvas></div>
+      ${subs.length ? `<div class="chart-wrap" style="height:${Math.max(160, subs.length * 30 + 50)}px"><canvas id="subChart"></canvas></div>
         <p class="meta">Receipts cover ${m0(covered)} of ${m0(catTotal)} spent (${pct(catTotal ? covered / catTotal : 0)}). The more receipts you scan, the more complete this gets. Click a bar to see what's in it.</p>
         <div id="subList"></div>` : `<p class="muted" style="margin-top:8px">No receipts linked in this category yet. Scan receipts with the iPhone app, or add a photo below.</p>`}
     </div>
@@ -714,7 +714,7 @@ function renderReceipts() {
   if (subs.length) {
     const palette = ['--series-1', '--series-2', '--series-3', '--series-4'].map(css);
     makeChart($('#subChart'), { type: 'bar', data: { labels: subs.map((s) => s[0]), datasets: [bar({ label: 'Spent', data: subs.map((s) => s[1]), backgroundColor: palette[0] })] },
-      options: { ...chartOpts({ y: { grid: { display: false }, ticks: { color: css('--text-secondary') } }, x: { grid: { color: css('--grid') }, ticks: { color: css('--text-secondary'), callback: (v) => `$${v}` } } }), indexAxis: 'y',
+      options: { ...chartOpts({ y: { grid: { display: false }, ticks: { color: css('--text-secondary'), autoSkip: false } }, x: { grid: { color: css('--grid') }, ticks: { color: css('--text-secondary'), callback: (v) => `$${v}` } } }), indexAxis: 'y',
         // sideways bars: pick the bar on the mouse's row (the default looks along the x axis, so it picked the wrong one)
         interaction: { mode: 'index', axis: 'y', intersect: false },
         onHover: (e, els) => { e.native.target.style.cursor = els.length ? 'pointer' : 'default'; },

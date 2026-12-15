@@ -658,6 +658,10 @@ function renderReceipts() {
   // spent in this bank category over the same period, for the "receipts cover" line
   const catTotal = d.transactions.filter((t) => t.kind === 'expense' && t.category_id === catSel && inPeriod(t.date.slice(0, 7))).reduce((a, t) => a + t.amount, 0);
   const covered = linked.reduce((s, r) => s + (txById.get(r.tx_id)?.amount || 0), 0);
+  // what was spent with no receipt goes in its own grey bar, last, so the bars add up to the whole category
+  const NO_RECEIPT = 'Uncategorized (no receipt)';
+  const noReceipt = Math.max(0, catTotal - covered);
+  const bars = noReceipt >= 0.5 && subs.length ? [...subs, [NO_RECEIPT, noReceipt]] : subs;
   const periodMonths = new Set(d.receipts.filter((r) => isGroceryReceipt(r) && inPeriod(rcMonth(r))).map(rcMonth)).size || 1;
   const spentBy = new Map();
   for (const r of d.receipts) if (inPeriod(rcMonth(r)) && isGroceryReceipt(r)) for (const i of r.items) if (!i.biz && i.category_id == null) spentBy.set(i.subcategory, (spentBy.get(i.subcategory) || 0) + i.amount);
@@ -688,8 +692,8 @@ function renderReceipts() {
     <div class="card">
       <div class="section-title"><div><h2>What the money went on</h2><p>Buckets for receipts linked to expenses in this bank category, ${monthName(month)}. Change the period at the top of Grocery buckets.</p></div>
         <select id="rcCat" aria-label="Category">${d.categories.filter((c) => c.kind === 'expense').map((c) => `<option value="${c.id}" ${c.id === catSel ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></div>
-      ${subs.length ? `<div class="chart-wrap" style="height:${Math.max(160, subs.length * 30 + 50)}px"><canvas id="subChart"></canvas></div>
-        <p class="meta">Receipts cover ${m0(covered)} of ${m0(catTotal)} spent (${pct(catTotal ? covered / catTotal : 0)}). The more receipts you scan, the more complete this gets. Click a bar to see what's in it.</p>
+      ${subs.length ? `<div class="chart-wrap" style="height:${Math.max(160, bars.length * 30 + 50)}px"><canvas id="subChart"></canvas></div>
+        <p class="meta">Receipts cover ${m0(covered)} of ${m0(catTotal)} spent (${pct(catTotal ? covered / catTotal : 0)}). The grey bar is what was spent without a scanned receipt; the more receipts you scan, the smaller it gets. Click a bar to see what's in it.</p>
         <div id="subList"></div>` : `<p class="muted" style="margin-top:8px">No receipts linked in this category yet. Scan receipts with the iPhone app, or add a photo below.</p>`}
     </div>
     ${unlinked.length ? `<div class="card"><h2>Receipts waiting for a match</h2><p>No single expense clearly matched these (the bank may not have posted it yet). Pick the right one.</p>
@@ -713,13 +717,20 @@ function renderReceipts() {
   };
   if (subs.length) {
     const palette = ['--series-1', '--series-2', '--series-3', '--series-4'].map(css);
-    makeChart($('#subChart'), { type: 'bar', data: { labels: subs.map((s) => s[0]), datasets: [bar({ label: 'Spent', data: subs.map((s) => s[1]), backgroundColor: palette[0] })] },
+    makeChart($('#subChart'), { type: 'bar', data: { labels: bars.map((s) => s[0]), datasets: [bar({ label: 'Spent', data: bars.map((s) => s[1]), backgroundColor: bars.map((s) => (s[0] === NO_RECEIPT ? css('--text-tertiary') : palette[0])) })] },
       options: { ...chartOpts({ y: { grid: { display: false }, ticks: { color: css('--text-secondary'), autoSkip: false } }, x: { grid: { color: css('--grid') }, ticks: { color: css('--text-secondary'), callback: (v) => `$${v}` } } }), indexAxis: 'y',
         // sideways bars: pick the bar on the mouse's row (the default looks along the x axis, so it picked the wrong one)
         interaction: { mode: 'index', axis: 'y', intersect: false },
         onHover: (e, els) => { e.native.target.style.cursor = els.length ? 'pointer' : 'default'; },
-        onClick: (e, els) => { if (els.length) showSubList(subs[els[0].index][0]); } } });
+        onClick: (e, els) => { if (!els.length) return; const name = bars[els[0].index][0]; if (name === NO_RECEIPT) noReceiptList(); else showSubList(name); } } });
     if (state.subPick && subItems.has(state.subPick)) showSubList(state.subPick);
+  }
+  // the grey bar: this category's expenses in the period that have no receipt linked
+  function noReceiptList() {
+    const withReceipt = new Set(linked.map((r) => r.tx_id));
+    const ids = d.transactions.filter((t) => t.kind === 'expense' && t.category_id === catSel && inPeriod(t.date.slice(0, 7)) && !withReceipt.has(t.id)).map((t) => t.id);
+    state.tx = { ...state.tx, q: '', month: '', view: 'all', cat: '', since: '', ids, from: `${state.cats.get(catSel)?.name || 'Category'} with no receipt`, limit: 500 };
+    location.hash = 'transactions';
   }
   // the items behind one bar, biggest first, each with a link to its receipt
   function showSubList(name) {

@@ -68,7 +68,7 @@ struct HomeView: View {
                 Section("Recent receipts") {
                     if receipts.isEmpty { Text("None yet.").foregroundStyle(.secondary) }
                     ForEach(receipts) { r in
-                        Button { if r.tx_id == nil { matching = r } } label: { ReceiptRow(r: r, hide: hideAmounts) }.tint(.primary)
+                        Button { matching = r } label: { ReceiptRow(r: r, hide: hideAmounts) }.tint(.primary)
                             .swipeActions { Button(role: .destructive) { deleting = r } label: { Label("Delete", systemImage: "trash") } }
                             .contextMenu { Button(role: .destructive) { deleting = r } label: { Label("Delete receipt", systemImage: "trash") } }
                     }
@@ -85,7 +85,7 @@ struct HomeView: View {
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu { Text("Signed in as \(api.userName ?? "")"); Button("Sign out", role: .destructive) { Task { await api.logout() } } }
-                    label: { Image(systemName: "person.crop.circle") }
+                    label: { Image(systemName: "person.crop.circle") }.accessibilityLabel("Account")
                 }
             }
             .refreshable { await load() }

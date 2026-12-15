@@ -13,9 +13,9 @@ struct BudgetView: View {
             Group {
                 if let url = api.baseURL, let live {
                     if live {
-                        WebPage(url: url, reloadToken: reloadToken) { Task { await api.saveBudgetForOffline() } }.id("live").ignoresSafeArea(edges: .bottom)
+                        WebPage(url: url, reloadToken: reloadToken) { Task { await api.saveBudgetForOffline() } }.id("live")
                     } else if OfflineSite.available {
-                        WebPage(url: URL(string: "\(OfflineSite.scheme)://app/")!, reloadToken: reloadToken, savedAt: OfflineStore.siteSaved ?? Date()).id("saved").ignoresSafeArea(edges: .bottom)
+                        WebPage(url: URL(string: "\(OfflineSite.scheme)://app/")!, reloadToken: reloadToken, savedAt: OfflineStore.siteSaved ?? Date()).id("saved")
                     } else {
                         ContentUnavailableView("Can't reach your budget", systemImage: "wifi.slash", description: Text("Nothing is saved on this phone yet. Open this tab once at home (or on Tailscale) and your numbers are kept for when you're away."))
                     }
@@ -24,7 +24,7 @@ struct BudgetView: View {
             }
             .navigationTitle("Budget")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button { Task { await check(); reloadToken += 1 } } label: { Image(systemName: "arrow.clockwise") } } }
+            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button { Task { await check(); reloadToken += 1 } } label: { Image(systemName: "arrow.clockwise") }.accessibilityLabel("Reload") } }
             .task { await check() }
         }
     }

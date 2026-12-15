@@ -44,7 +44,8 @@ struct ReviewView: View {
                             HStack {
                                 TextField("Item", text: $item.name)
                                 TextField("0.00", value: $item.amount, format: .number.precision(.fractionLength(2)))
-                                    .keyboardType(.numbersAndPunctuation).multilineTextAlignment(.trailing).frame(width: 90)
+                                    .keyboardType(.numbersAndPunctuation).multilineTextAlignment(.trailing).frame(width: 90, height: 44)
+                                    .accessibilityLabel("Amount")
                             }
                             if !buckets.isEmpty {
                                 Menu {
@@ -62,8 +63,11 @@ struct ReviewView: View {
                                     }
                                 } label: {
                                     Label(item.categoryName ?? item.bucket ?? (sorting ? "Sorting…" : "Choose a bucket or category"), systemImage: item.chosen ? "checkmark.circle.fill" : "tag")
-                                        .font(.caption)
+                                        .font(.subheadline)
+                                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                                        .contentShape(Rectangle())
                                 }
+                                .accessibilityLabel("Bucket for \(item.name.isEmpty ? "this item" : item.name): \(item.categoryName ?? item.bucket ?? "none")")
                             }
                         }
                     }
@@ -143,9 +147,12 @@ struct MatchView: View {
     var body: some View {
         NavigationStack {
             List {
-                if autoLinked, let c = cands.first(where: { $0.id == linked }) {
+                if let c = cands.first(where: { $0.id == linked }) {
                     Section { Label("Matched to \(c.description)", systemImage: "checkmark.circle.fill").foregroundStyle(.green) }
                         footer: { Text("Wrong one? Pick another below.") }
+                } else if linked != nil {
+                    Section { Label("Matched to an expense", systemImage: "checkmark.circle.fill").foregroundStyle(.green) }
+                        footer: { Text("To change it, pick one below.") }
                 } else if cands.isEmpty {
                     Section { Text("No expense matches yet. It's kept, and matched automatically once the bank transaction is imported.") }
                 }

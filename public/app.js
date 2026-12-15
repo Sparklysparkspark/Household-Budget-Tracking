@@ -194,6 +194,12 @@ function taxByMonth(year) {
   return out;
 }
 const afterTaxOn = () => localStorage.getItem('afterTax') !== '0';
+// On a touch screen a checkbox alone in a table cell is too small to hit: a tap anywhere in the cell toggles it.
+document.addEventListener('click', (e) => {
+  const td = e.target.tagName === 'TD' && e.target;
+  const box = td && td.children.length === 1 && td.firstElementChild.matches('input[type=checkbox]') && td.firstElementChild;
+  if (box && !box.disabled) { box.click(); }
+});
 
 // ---------- income by year ----------
 // earned income categories with at least one year of money in them (transactions or imported history)

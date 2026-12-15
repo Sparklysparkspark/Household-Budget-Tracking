@@ -2,7 +2,7 @@ import { gstReturn, gstReg, ITC_RULES, lifeOf, guessLife, shopName, localDay, ad
 import { priceObservations, priceBook, overpaid, storeSavings, unitShow, parseSize, prefKey, STAPLES, WEIGHED } from './prices.js?v=1';
 import { taxPlan } from './tax.js?v=3';
 import { incomeByYear, yearOverYear, LADDERS, percentileOf, describePercentile } from './compare.js?v=1';
-import { wrapped } from './wrapped.js?v=2';
+import { wrapped } from './wrapped.js?v=3';
 import { showWrapped } from './wrapped-ui.js?v=2';
 
 const $ = (s, el = document) => el.querySelector(s);

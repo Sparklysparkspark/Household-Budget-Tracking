@@ -12,6 +12,7 @@ import { enrich, shopName, money } from './finance.js?v=20';
 import { normItem, parseSize, prefKey, qtyOf, itemKey } from './prices.js?v=1';
 import { FROM as GAS_FROM, CENTS as GAS_CENTS } from './gas-data.js?v=1';
 import { taxPlan } from './tax.js?v=3';
+import { incomeByYear, yearOverYear } from './compare.js?v=1';
 
 // ---------- guesses, shown on the slides that use them ----------
 export const GUESS = {
@@ -309,6 +310,10 @@ export function wrapped(data, { year, today } = {}) {
   // ----- groceries from receipts -----
   grocerySlides(data, y, all, S);
 
+  // ----- this year against last year, and all time -----
+  compareSlides(data, all, y, lastDay, partial, names, S);
+  allTimeSlides(data, all, y, lastDay, names, S);
+
   // ----- personality + summary -----
   const persona = personality({ cats, topShops, coffee: coffee.length, amazon: amazon.length, flights: flights.length, total, weekendShare, free, days });
   S({ id: 'persona', theme: 2, kicker: 'Your spending personality', value: null, fmt: 'text', title: persona.name, body: persona.why });
@@ -330,19 +335,19 @@ function personality({ cats, topShops, coffee, amazon, flights, total, weekendSh
   return { name: 'The Steady Planner', why: 'No wild swings: a year that went to plan.' };
 }
 
-function grocerySlides(data, y, all, S) {
+// What one year's grocery receipts add up to: each food's amount, and how much of the grocery money they cover.
+export function groceryStats(data, y, all) {
   const receipts = (data.receipts || []).filter((r) => r.date?.startsWith(y) && (r.items || []).length);
   const txById = new Map(all.map((t) => [t.id, t]));
   const grocer = /costco|superstore|save[\s-]?on|no ?frills|safeway|sobeys|walmart|freshco|t&t|whole foods|grocer|market|iga|foods\b/i;
   const groceryTx = all.filter((t) => t.date.startsWith(y) && /grocer/i.test(t.cat?.name || ''));
   const grocerySpend = sum(groceryTx, (t) => t.gross);
   const groceryReceipts = receipts.filter((r) => { const t = r.tx_id && txById.get(r.tx_id); return t ? /grocer/i.test(t.cat?.name || '') : grocer.test(r.store || ''); });
-  if (!groceryReceipts.length) return;
+  if (!groceryReceipts.length) return null;
   const covered = sum(groceryReceipts, (r) => r.total);
   const coverage = grocerySpend > 0 ? Math.min(1, covered / grocerySpend) : 1;
   const scale = coverage < 0.9 && coverage >= 0.1 ? 1 / coverage : 1;
   const prefs = new Map((data.priceItems || []).map((p) => [prefKey(p.store, p.item), p]));
-
   const tally = {};
   const lines = [];
   for (const r of groceryReceipts) for (const i of r.items) {
@@ -356,6 +361,15 @@ function grocerySlides(data, y, all, S) {
     const f = tally[food] || (tally[food] = { n: 0, lines: 0, money: 0, guessed: false });
     f.n += n; f.lines++; f.money += i.amount; f.guessed ||= guessed;
   }
+  // months with grocery spending: what a per-month comparison between years divides by
+  const months = new Set(groceryTx.map((t) => t.month)).size || 1;
+  return { groceryReceipts, coverage, scale, tally, lines, months, est: (food) => (tally[food] ? tally[food].n * scale : 0) };
+}
+
+function grocerySlides(data, y, all, S) {
+  const G = groceryStats(data, y, all);
+  if (!G) return;
+  const { groceryReceipts, coverage, scale, tally, lines } = G;
   const est = (n) => n * scale;
   const covNote = scale > 1 ? `Your receipts cover ${Math.round(coverage * 100)}% of the year's grocery money; the bigger number assumes the rest went the same way.` : 'Counted from your receipts.';
   const twoWay = (n, d, unit) => (scale > 1 ? `${round(n, d).toLocaleString('en-CA')} ${unit} on your receipts, about ${round(est(n), d).toLocaleString('en-CA')} for the whole year.` : `${round(n, d).toLocaleString('en-CA')} ${unit}.`);
@@ -413,4 +427,113 @@ function grocerySlides(data, y, all, S) {
   const kindTotal = sum([...kinds.values()]);
   const snacks = [...kinds.entries()].find(([k]) => /snack|sweet|treat/i.test(k));
   if (kinds.size >= 3) S({ id: 'kinds', theme: 6, kicker: 'Where the grocery money went', value: null, fmt: 'text', title: [...kinds.entries()].sort((a, b) => b[1] - a[1])[0][0], body: snacks ? `Snacks and sweets got ${Math.round((snacks[1] / kindTotal) * 100)}% of the receipt money. No judgement.` : 'By kind of item, from your receipts.', list: [...kinds.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([label, v]) => ({ label, value: Math.round((v / kindTotal) * 100), fmt: 'int', unit: '%' })) });
+}
+
+// ---------- this year against last year ----------
+const FOOD_LABEL = { milk: ['Milk', 'L', 1], cucumber: ['Cucumbers', '', 0], eggs: ['Eggs', '', 0], butter: ['Butter', 'kg', 1], banana: ['Bananas', '', 0], clementine: ['Clementines', '', 0], cans: ['Cans of beans and tomatoes', '', 0] };
+const MONTH_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const spendOf = (t) => (t.kind === 'expense' && t.role === 'spending' ? t.own + t.big : 0);
+const pctChange = (now, then) => (then > 0 ? now / then - 1 : null);
+const upDown = (p) => (p >= 0 ? `${Math.round(p * 100)}% more` : `${Math.round(-p * 100)}% less`);
+
+function compareSlides(data, all, y, lastDay, partial, names, S) {
+  const prevY = String(+y - 1);
+  // months over in both years: a month still going is left out, and so is any month last year has no data for
+  const curMonth = lastDay.slice(5, 7);
+  const spendIn = (yy) => all.filter((t) => t.date.startsWith(yy) && spendOf(t) > 0);
+  const now = spendIn(y), then = spendIn(prevY);
+  const has = (list) => new Set(list.map((t) => t.month.slice(5)));
+  const nowM = has(now), thenM = has(then);
+  const months = [...nowM].filter((m) => thenM.has(m) && (m < curMonth || !partial)).sort();
+
+  if (then.length >= 20 && months.length >= 2) {
+    const inMonths = (list) => list.filter((t) => months.includes(t.month.slice(5)));
+    const a = sum(inMonths(now), spendOf), b = sum(inMonths(then), spendOf);
+    const span = months.length === 12 ? 'all year' : months.length === +months.at(-1) - +months[0] + 1 ? `${MONTH_SHORT[+months[0] - 1]} to ${MONTH_SHORT[+months.at(-1) - 1]}` : `the ${months.length} months both years have`;
+    const p = pctChange(a, b);
+    S({ id: 'yoySpend', theme: 3, kicker: `Compared with ${prevY}`, value: Math.abs(Math.round(p * 100)), fmt: 'int', unit: p >= 0 ? '% more spending' : '% less spending', title: '', body: `${span[0].toUpperCase()}${span.slice(1)}, you spent ${money(a)}, against ${money(b)} over the same months of ${prevY}.`, note: 'Only months both years have data for are compared.' });
+
+    // the categories that moved most
+    const byCat = (list) => { const m = new Map(); for (const t of inMonths(list)) { const n = t.cat?.name || 'Uncategorized'; m.set(n, (m.get(n) || 0) + spendOf(t)); } return m; };
+    const A = byCat(now), B = byCat(then);
+    const moves = [...new Set([...A.keys(), ...B.keys()])].map((n) => ({ n, d: (A.get(n) || 0) - (B.get(n) || 0) })).filter((x) => Math.abs(x.d) >= 50).sort((x, z) => z.d - x.d);
+    const ups = moves.filter((x) => x.d > 0).slice(0, 3), downs = moves.filter((x) => x.d < 0).slice(-3).reverse();
+    if (ups.length || downs.length) {
+      const top = ups[0] || downs[0];
+      S({ id: 'yoyCats', theme: 4, kicker: 'What changed', value: null, fmt: 'text', title: `${top.n} ${top.d > 0 ? 'up' : 'down'} ${money(Math.abs(top.d))}`, body: `The biggest moves against the same months of ${prevY}.`, list: [...ups, ...downs].map((x) => ({ label: `${x.d > 0 ? '▲' : '▼'} ${x.n}`, value: x.d, fmt: 'money' })) });
+    }
+
+    // did the favourite shop change?
+    const topShop = (list) => { const m = new Map(); for (const t of list) { const n = shopOf(t, names); if (!n) continue; (m.get(n) || m.set(n, new Set()).get(n)).add(t.date); } return [...m.entries()].map(([n, d]) => ({ n, v: d.size })).sort((p1, p2) => p2.v - p1.v)[0]; };
+    const tn = topShop(inMonths(now)), tt = topShop(inMonths(then));
+    if (tn && tt) S({ id: 'yoyShop', theme: 5, kicker: `Your #1 shop, ${prevY} vs ${y}`, value: null, fmt: 'text', title: tn.n === tt.n ? `Still ${tn.n}` : `${tt.n} → ${tn.n}`, body: tn.n === tt.n ? `Loyal: ${tn.v} days this year, ${tt.v} last year, over the same months.` : `Last year ${tt.n} won with ${tt.v} days. This year ${tn.n} took over with ${tn.v}.` });
+  }
+
+  // groceries a month, this year against last
+  const G = groceryStats(data, y, all), P = groceryStats(data, prevY, all);
+  if (G && P) {
+    const rows = Object.entries(FOOD_LABEL).filter(([f]) => G.tally[f] && P.tally[f]).map(([f, [label, unit, d]]) => {
+      const a = G.est(f) / G.months, b = P.est(f) / P.months;
+      return { label, a, b, unit, d, p: pctChange(a, b) };
+    });
+    if (rows.length >= 2) {
+      const big = rows.reduce((x, z) => (Math.abs(z.p) > Math.abs(x.p) ? z : x));
+      S({ id: 'yoyFood', theme: 6, kicker: `The kitchen, ${prevY} vs ${y}`, value: null, fmt: 'text', title: `${big.label}: ${upDown(big.p)}`, body: `A month, against a month of ${prevY}.`, list: rows.map((r) => ({ label: `${r.label}${r.unit ? ` (${r.unit})` : ''}`, value: r.a, fmt: r.d ? 'dec1' : 'int', unit: `was ${round(r.b, r.d)}` })), note: 'Per month of grocery shopping, each year scaled up the same way from its receipts.' });
+    }
+  }
+
+  // income against the same point last year, for each source both years have
+  const throughMonth = +curMonth - 1 - (partial ? 1 : 0);
+  if (throughMonth >= 0) {
+    const earnedCats = data.categories.filter((c) => c.kind === 'income' && c.role === 'earned');
+    const rows = earnedCats.map((c) => {
+      const yy = yearOverYear(incomeByYear({ transactions: data.transactions, history: data.incomeHistory || [], categoryId: c.id }), { currentYear: +y, throughMonth });
+      const r = yy.find((x) => x.year === +y);
+      return r && r.prevSamePoint ? { name: c.name, now: r.partial ? r.cum[throughMonth] : r.total, then: r.prevSamePoint, growth: r.growth } : null;
+    }).filter(Boolean);
+    if (rows.length) {
+      const a = sum(rows, (r) => r.now), b = sum(rows, (r) => r.then), p = pctChange(a, b);
+      const through = throughMonth === 11 ? 'over the year' : `by the end of ${MONTH_NAMES[throughMonth]}`;
+      S({ id: 'yoyIncome', theme: 7, kicker: `Income vs ${prevY}`, value: Math.abs(Math.round(p * 100)), fmt: 'int', unit: p >= 0 ? '% more' : '% less', title: '', body: `${rows.length === 1 ? rows[0].name : 'Your income'} brought in ${money(a)} ${through}, against ${money(b)} by then in ${prevY}.`, list: rows.length > 1 ? rows.map((r) => ({ label: r.name, value: Math.round(r.growth * 100), fmt: 'int', unit: '%' })) : null, note: `Only income recorded in both years is compared${(data.incomeHistory || []).length ? ', including the pay history you imported' : ''}.` });
+    }
+  }
+}
+
+// ---------- all time ----------
+function allTimeSlides(data, all, y, lastDay, names, S) {
+  const upTo = all.filter((t) => t.date <= lastDay);
+  // income: every year the app knows, from transactions or imported history
+  const earnedCats = data.categories.filter((c) => c.kind === 'income' && c.role === 'earned');
+  const years = new Map();
+  for (const c of earnedCats) for (const r of incomeByYear({ transactions: upTo, history: (data.incomeHistory || []).filter((h) => h.month <= lastDay.slice(0, 7)), categoryId: c.id })) years.set(r.year, (years.get(r.year) || 0) + r.total);
+  const yrs = [...years.entries()].filter(([, v]) => v > 0).sort((a, b) => a[0] - b[0]);
+  if (yrs.length >= 2) {
+    const tot = sum(yrs, ([, v]) => v);
+    const best = yrs.reduce((a, b) => (b[1] > a[1] ? b : a));
+    S({ id: 'allIncome', theme: 0, kicker: 'All time', value: tot, fmt: 'money', title: '', body: `What you've made since ${yrs[0][0]}. Your best year: ${best[0]}, at ${money(best[1])}.`, list: yrs.slice(-5).map(([yr, v]) => ({ label: String(yr), value: v, fmt: 'money' })), note: `Before tax. ${(data.incomeHistory || []).length ? 'Years before your bank data come from the pay history you imported, so they only include what it covers.' : ''}`.trim() });
+  }
+  // spending: only once there's more than this year
+  const spend = upTo.filter((t) => spendOf(t) > 0);
+  const first = spend.reduce((m, t) => (t.date < m ? t.date : m), lastDay);
+  if (first.slice(0, 4) < y && spend.length >= 40) {
+    const shops = new Map();
+    for (const t of spend) { const n = shopOf(t, names); if (!n) continue; (shops.get(n) || shops.set(n, new Set()).get(n)).add(t.date); }
+    const top = [...shops.entries()].map(([n, d]) => ({ n, v: d.size })).sort((a, b) => b.v - a.v)[0];
+    const big = spend.reduce((a, b) => (spendOf(b) > spendOf(a) ? b : a));
+    const since = new Date(`${first}T12:00:00Z`).toLocaleDateString('en-CA', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+    S({ id: 'allSpend', theme: 1, kicker: `All time, since ${since}`, value: sum(spend, spendOf), fmt: 'money', title: '', body: `${plural(spend.length, 'purchase')}.${top ? ` Your all-time #1 shop is ${top.n}, on ${top.v} different days.` : ''} Biggest ever: ${big.note?.split(/[.·]/)[0].trim() || shopOf(big, names) || titleCase(big.description)}, ${money(spendOf(big))}.` });
+    // lifetime groceries
+    const gYears = [...new Set((data.receipts || []).map((r) => r.date?.slice(0, 4)).filter((yy) => yy && yy <= y))];
+    if (gYears.length >= 2) {
+      const stats = gYears.map((yy) => groceryStats(data, yy, all)).filter(Boolean);
+      const tot = (f) => sum(stats, (G) => G.est(f));
+      const list = [
+        tot('milk') && { label: 'Litres of milk', value: tot('milk'), fmt: 'int' },
+        tot('cucumber') && { label: 'Metres of cucumber', value: tot('cucumber') * GUESS.cucumberM, fmt: 'dec1' },
+        tot('eggs') && { label: 'Eggs', value: tot('eggs'), fmt: 'int' },
+        tot('banana') && { label: 'Bananas', value: tot('banana'), fmt: 'int' },
+      ].filter(Boolean);
+      if (list.length >= 2) S({ id: 'allFood', theme: 2, kicker: 'All-time groceries', value: null, fmt: 'text', title: `Since ${gYears.sort()[0]}`, body: 'Everything your receipts add up to, each year scaled up the same way.', list });
+    }
+  }
 }

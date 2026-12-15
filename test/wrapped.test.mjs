@@ -147,3 +147,37 @@ test('what you made, the estimated tax on business income, and the share of take
   const takeHome = 36000 - tax;
   assert.ok(Math.abs(s.saved.value - ((takeHome - 3168 - 1200) / takeHome) * 100) <= 1);
 });
+
+test('year over year and all time: only months both years have, only income both years have', () => {
+  const d = sample();
+  // last year: the same habits, half the groceries, only from March on, and pay history before the bank data
+  const last = d.transactions.filter((t) => +t.date.slice(5, 7) >= 3).map((t) => ({ ...t, id: t.id + 1000, date: `2029${t.date.slice(4)}`, amount: t.category_id === 1 ? t.amount / 2 : t.amount }));
+  // a new shop last year that beat Costco for visits
+  for (let m = 3; m <= 12; m++) for (const day of ['05', '06']) last.push({ id: 5000 + m * 10 + +day, date: `2029-${String(m).padStart(2, '0')}-${day}`, description: 'CORNER MARKET', amount: 3, kind: 'expense', category_id: 3, shop_key: 'CORNER MARKET' });
+  d.transactions.push(...last);
+  const sameDay = (date) => last.find((t) => t.date === date && t.category_id === 1).id;
+  d.receipts.push(...d.receipts.map((r) => ({ ...r, id: r.id + 100, date: `2029-03${r.date.slice(7)}`, tx_id: sameDay(`2029-03${r.date.slice(7)}`), items: r.items.filter((i) => !/EGGS/.test(i.name)) })));
+  d.incomeHistory = [{ month: '2028-06', category_id: 5, amount: 20000 }];
+  const s = Object.fromEntries(wrapped(d, { year: 2030, today: '2030-12-31' }).slides.map((x) => [x.id, x]));
+
+  // March to December only: January and February have no 2029 data
+  assert.match(s.yoySpend.body, /^Mar to Dec/);
+  const groceriesNow = 10 * 200, groceriesThen = 10 * 100, other = 10 * (60 + 4);
+  const p = (groceriesNow + other) / (groceriesThen + other + 10 * 2 * 3) - 1;
+  assert.equal(s.yoySpend.value, Math.round(p * 100));
+  assert.equal(s.yoyCats.list[0].label, '▲ Groceries');
+  assert.equal(s.yoyCats.list[0].value, groceriesNow - groceriesThen);
+  assert.match(s.yoyShop.title, /Corner Market → Costco/);
+  assert.equal(s.yoyIncome.value, Math.round(((12 * 3000) / (10 * 3000) - 1) * 100));
+  // all time: income from 2028 history and both years of transactions; spending since March 2029
+  assert.equal(s.allIncome.value, 20000 + 10 * 3000 + 12 * 3000);
+  assert.match(s.allSpend.kicker, /since March 2029/);
+  assert.ok(s.allFood);
+  assert.ok(s.yoyFood.list.some((l) => /^Milk/.test(l.label)));
+  assert.ok(!s.yoyFood.list.some((l) => /^Eggs/.test(l.label))); // no eggs last year: nothing to compare
+});
+
+test('nothing to compare: no year-over-year or all-time cards', () => {
+  const ids = wrapped(sample(), { year: 2030, today: '2030-12-31' }).slides.map((x) => x.id);
+  assert.ok(!ids.some((id) => /^(yoy|all)/.test(id)));
+});

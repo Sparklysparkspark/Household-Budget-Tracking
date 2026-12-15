@@ -548,3 +548,58 @@ export function personalTax({ items = [], transactions = [], year, person = null
   };
 }
 function addDay(d, n) { const t = new Date(`${d}T12:00:00Z`); t.setUTCDate(t.getUTCDate() + n); return t.toISOString().slice(0, 10); }
+
+// ---------- shop names ----------
+// Readable names for the cryptic way banks print common Canadian shops. Your own names (set in a transaction's
+// Edit window) win over these. Order matters: the first match is used.
+export const BUILTIN_SHOPS = [
+  [/\bSDM\b|SHOPPERS DRUG/, 'Shoppers Drug Mart'],
+  [/(^|\W)CHV\d|CHEVRON/, 'Chevron'],
+  [/PETRO-?\s?CAN/, 'Petro-Canada'],
+  [/\bESSO\b/, 'Esso'],
+  [/(^|\W)SHELL\b/, 'Shell'],
+  [/\bAMZN\b|AMAZON\.CA|AMAZON\.COM/, 'Amazon'],
+  [/REAL CDN SUPERSTORE|\bRCSS\b|SUPERSTORE/, 'Real Canadian Superstore'],
+  [/COSTCO/, 'Costco'],
+  [/SAVE[\s-]?ON[\s-]?FOODS/, 'Save-On-Foods'],
+  [/\bSAFEWAY\b/, 'Safeway'],
+  [/\bSOBEYS\b/, 'Sobeys'],
+  [/NO ?FRILLS/, 'No Frills'],
+  [/WAL-?\s?MART/, 'Walmart'],
+  [/DOLLARAMA/, 'Dollarama'],
+  [/CDN TIRE|CANADIAN TIRE/, 'Canadian Tire'],
+  [/HOME DEPOT/, 'Home Depot'],
+  [/LONDON DRUGS/, 'London Drugs'],
+  [/\bNAPA\b/, 'NAPA Auto Parts'],
+  [/LTTSTORE/, 'LTT Store'],
+  [/TIM ?HORTON/, 'Tim Hortons'],
+  [/STARBUCKS/, 'Starbucks'],
+  [/MCDONALD/, "McDonald's"],
+  [/\bA&W\b/, 'A&W'],
+  [/UBER\s?EATS|UBEREATS/, 'Uber Eats'],
+  [/\bUBER\b|UBERTRIP/, 'Uber'],
+  [/SKIP\s?THE\s?DISHES/, 'SkipTheDishes'],
+  [/UNITED AIR/, 'United Airlines'],
+  [/WESTJET/, 'WestJet'],
+  [/AIR CANADA/, 'Air Canada'],
+  [/AIRBNB/, 'Airbnb'],
+  [/EXPEDIA/, 'Expedia'],
+  [/PARKN?'?FLY/, "Park'N Fly"],
+  [/APPLE\.COM/, 'Apple'],
+  [/NETFLIX/, 'Netflix'],
+  [/SPOTIFY/, 'Spotify'],
+  [/\bICBC\b/, 'ICBC (car insurance)'],
+  [/TELUS MOBILITY/, 'Telus Mobility'],
+  [/\bTELUS\b/, 'Telus'],
+  [/PUBLIC MOBILE/, 'Public Mobile'],
+  [/\bNSLSC\b/, 'Student loan (NSLSC)'],
+  [/\bWISE\b/, 'Wise'],
+];
+// names: Map of shop key -> your name. Returns the name to show, or '' to show the bank's text as is.
+export function shopName(t, names) {
+  const own = t.shop_key && names?.get(t.shop_key);
+  if (own) return own;
+  const d = String(t.description || '').toUpperCase();
+  for (const [re, n] of BUILTIN_SHOPS) if (re.test(d)) return n;
+  return '';
+}

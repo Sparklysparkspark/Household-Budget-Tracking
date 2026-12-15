@@ -117,6 +117,8 @@ function cleanAsset(b) {
 }
 
 // ---------- data ----------
+// each transaction carries the key its shop name is stored under (same matching as the category guesses)
+const withShopKey = (rows) => { for (const t of rows) t.shop_key = I.vendorKey(t.description); return rows; };
 function loadAll(user) {
   return {
     me: user,
@@ -127,7 +129,8 @@ function loadAll(user) {
     taxItems: db.prepare('SELECT * FROM tax_items ORDER BY year, date, id').all(),
     settings: D.getSettings(db),
     categories: db.prepare('SELECT * FROM categories ORDER BY kind, sort, name').all(),
-    transactions: db.prepare('SELECT id, date, description, amount, kind, category_id, note, account, reimb_from, reimb_amount, reimb_suggested, biz, biz_entity, biz_pct, biz_project, biz_tax, biz_class, split_of, source, import_id, version, created_by, updated_by, updated_at FROM transactions ORDER BY date DESC, id DESC').all(),
+    transactions: withShopKey(db.prepare('SELECT id, date, description, amount, kind, category_id, note, account, reimb_from, reimb_amount, reimb_suggested, biz, biz_entity, biz_pct, biz_project, biz_tax, biz_class, split_of, source, import_id, version, created_by, updated_by, updated_at FROM transactions ORDER BY date DESC, id DESC').all()),
+    shopNames: db.prepare('SELECT key, name FROM shop_names ORDER BY key').all(),
     receipts: R.list(db),
     documents: DOC.list(db),
     entities: db.prepare('SELECT * FROM biz_entities ORDER BY sort, name').all(),
@@ -472,6 +475,15 @@ async function api(req, res, p, user) {
   if (mm && m === 'DELETE') { db.prepare('DELETE FROM biz_assets WHERE id = ?').run(+mm[1]); D.audit(db, user.id, 'asset delete', { id: +mm[1] }); return send(res, 200, { ok: true }); }
 
   // personal tax items: contributions, moving costs, instalments, where you lived
+  if (p === '/api/shop-names' && m === 'PUT') {
+    const b = await json(req);
+    const key = String(b.key || '').trim().slice(0, 80), name = String(b.name || '').trim().slice(0, 80);
+    if (!key) throw bad('Which shop?');
+    if (name) db.prepare('INSERT INTO shop_names (key, name, updated_by, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(key) DO UPDATE SET name = excluded.name, updated_by = excluded.updated_by, updated_at = excluded.updated_at').run(key, name, user.id, new Date().toISOString());
+    else db.prepare('DELETE FROM shop_names WHERE key = ?').run(key);
+    D.audit(db, user.id, 'shop name', { key, name });
+    return send(res, 200, { key, name });
+  }
   if (p === '/api/tax-items' && m === 'POST') {
     const t = cleanTaxItem({ person: user.id, ...(await json(req)) });
     const r = db.prepare('INSERT INTO tax_items (person, year, kind, amount, date, province, km, rate, tx_id, doc_id, note, updated_by, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')

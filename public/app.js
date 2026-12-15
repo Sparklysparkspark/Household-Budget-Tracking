@@ -1,5 +1,5 @@
-import { formsFor, PROVINCES, businessReport, taxSummary, personalTax, TAX_ITEM_KINDS, taxKindLabel, T2125_LINES, CCA_CLASSES, lineLabel, classLabel, splitGroceryBudget, buildModel, recurring, enrich, money, MONTHS, flowPart } from './finance.js?v=11';
-import { taxPlan } from './tax.js?v=1';
+import { shopName, formsFor, PROVINCES, businessReport, taxSummary, personalTax, TAX_ITEM_KINDS, taxKindLabel, T2125_LINES, CCA_CLASSES, lineLabel, classLabel, splitGroceryBudget, buildModel, recurring, enrich, money, MONTHS, flowPart } from './finance.js?v=12';
+import { taxPlan } from './tax.js?v=2';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -113,6 +113,7 @@ function rebuild() {
   const d = state.data;
   state.cats = new Map(d.categories.map((c) => [c.id, c]));
   state.users = new Map(d.users.map((u) => [u.id, u.display_name]));
+  state.shopNames = new Map((d.shopNames || []).map((s) => [s.key, s.name]));
   state.receiptByTx = new Map();
   for (const r of d.receipts) if (r.tx_id) { if (!state.receiptByTx.has(r.tx_id)) state.receiptByTx.set(r.tx_id, []); state.receiptByTx.get(r.tx_id).push(r); }
   state.model = buildModel(d, { year: state.year, taxFor: taxByMonth });
@@ -342,6 +343,24 @@ function catOptions(kind, selected, { blank = 'Needs category' } = {}) {
   const cs = state.data.categories.filter((c) => c.kind === kind && (!c.archived || c.id === selected));
   return `<option value="">${blank}</option>${cs.map((c) => `<option value="${c.id}" ${c.id === selected ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}`;
 }
+// the readable shop name for a transaction ('' when there isn't one): yours first, then the built-in list
+const shopOf = (t) => shopName(t, state.shopNames);
+// attach files straight to a transaction, no details form: a receipt (a donation slip or invoice going by its category)
+const FILE_OK = (f) => /^(application\/pdf|image\/(jpeg|png|heic|heif))$/.test(f.type) || /\.(pdf|jpe?g|png|heic|heif)$/i.test(f.name);
+async function attachFiles(t, files) {
+  const ok = [...files].filter(FILE_OK);
+  if (!ok.length) { toast('Drop a PDF or a photo (JPEG, PNG or HEIC)'); return 0; }
+  const kind = t.category_id && state.cats.get(t.category_id)?.role === 'giving' ? 'donation' : t.biz ? 'invoice' : 'receipt';
+  for (const f of ok) await api('/api/documents', { method: 'POST', body: f, headers: { 'X-Meta': encodeURIComponent(JSON.stringify({ kind, tx_id: t.id, date: t.date, amount: t.amount, vendor: shopOf(t) || t.description, original_name: f.name })) } });
+  await reload();
+  return ok.length;
+}
+// dropping a file on a row attaches it to that transaction
+function dropTarget(node, onFiles) {
+  node.ondragover = (e) => { if ([...e.dataTransfer.types].includes('Files')) { e.preventDefault(); node.classList.add('dropping'); } };
+  node.ondragleave = (e) => { if (!node.contains(e.relatedTarget)) node.classList.remove('dropping'); };
+  node.ondrop = (e) => { e.preventDefault(); node.classList.remove('dropping'); onFiles(e.dataTransfer.files); };
+}
 function txMatches(t) {
   const f = state.tx;
   if (f.ids) { if (!f.ids.includes(t.id)) return false; }
@@ -356,7 +375,7 @@ function txMatches(t) {
   if (f.view === 'flow' && !(t.reimb_from || (t.kind === 'income' && state.cats.get(t.category_id)?.role === 'reimbursement'))) return false;
   if (f.view === 'receipt' && !state.receiptByTx.has(t.id)) return false;
   if (f.view === 'transfer' && t.kind !== 'transfer') return false;
-  if (f.q) { const q = f.q.toLowerCase(); if (!`${t.description} ${t.note} ${t.account} ${t.amount} ${t.reimb_from || ''}`.toLowerCase().includes(q)) return false; }
+  if (f.q) { const q = f.q.toLowerCase(); if (!`${shopOf(t)} ${t.description} ${t.note} ${t.account} ${t.amount} ${t.reimb_from || ''}`.toLowerCase().includes(q)) return false; }
   return true;
 }
 const addDays = (d, n) => { const x = new Date(`${d}T12:00:00Z`); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
@@ -413,7 +432,7 @@ function renderTransactions() {
         <select id="txCat" aria-label="Category"><option value="">All categories</option>${state.data.categories.map((c) => `<option value="${c.id}" ${String(c.id) === String(f.cat) ? 'selected' : ''}>${esc(c.name)}${c.kind === 'income' ? ' (income)' : ''}</option>`).join('')}</select>
         <select id="txView" aria-label="Show">${[['all', 'Everything'], ['expense', 'Expenses'], ['income', 'Income'], ['uncat', 'Needs category'], ['flow', 'Paid back'], ['receipt', 'Has receipt'], ['transfer', 'Transfers (ignored)']].map(([v, l]) => `<option value="${v}" ${f.view === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
       </div>
-      ${f.ids || f.since ? `<p class="banner" style="margin-top:10px">${f.ids ? (f.from && f.from.startsWith('imported') ? 'The transactions' : 'The charges behind the suggestion') : `Since ${fmtDate(f.since)}, the months the suggestion looked at`}${f.from ? `: ${esc(f.from)}` : ''}. <a href="#" id="txClearFrom">Show everything</a></p>` : ''}
+      ${f.ids || f.since ? `<p class="banner" style="margin-top:10px">${f.ids ? (f.from && f.from.startsWith('imported') ? 'The transactions' : 'The charges behind the suggestion') : `Since ${fmtDate(f.since)}, the months the suggestion looked at`}${f.from ? `: ${esc(f.from)}` : ''}. <a href="#" id="txClearFrom">Show everything</a>${f.from && f.from.startsWith('imported') && rows.length ? `<br><button class="btn small primary" id="txStep" style="margin-top:8px">Step through them one by one</button> <span class="meta">Check each category, split mixed orders and attach receipts as you go. You can also drop a receipt file onto any row.</span>` : ''}</p>` : ''}
       ${f.week ? `<p class="banner" style="margin-top:10px">${fmtDate(f.week)} to ${fmtDate(addDays(mondayOf(f.week), 6))}. <a href="#" id="txClearWeek">Show the whole ${f.month ? 'month' : 'year'}</a></p>` : ''}
       <p class="meta" style="margin:8px 0">${rows.length.toLocaleString()} transactions · out ${m0(totalOut)} (your share) · in ${m0(totalIn)}</p>
       ${CD && CD.series.length ? `<div class="section-title" style="margin-top:6px"><div><h3 style="margin:0">${CD.income ? 'Money in' : 'Your spending'}, ${CD.weekly ? 'week by week' : 'month by month'}</h3><p>Follows the filters above. Click a bar to list just that ${CD.weekly ? 'week' : 'month'}.</p></div>
@@ -445,6 +464,14 @@ function renderTransactions() {
   }
   if ($('#txClearFrom')) $('#txClearFrom').onclick = (e) => { e.preventDefault(); f.since = ''; f.ids = null; f.from = ''; f.cat = ''; f.week = ''; rerender(); };
   $('#txCat').onchange = (e) => { f.cat = e.target.value; rerender(); };
+  if ($('#txStep')) $('#txStep').onclick = () => {
+    state.review = { ids: [...rows].filter((t) => t.kind !== 'transfer').sort((a, b) => a.date.localeCompare(b.date) || a.id - b.id).map((t) => t.id) };
+    if (state.review.ids.length) openTx(state.review.ids[0]);
+  };
+  $$('tr[data-tx]', el).forEach((tr) => dropTarget(tr, async (files) => {
+    const t = state.data.transactions.find((x) => x.id === +tr.dataset.tx);
+    try { const n = await attachFiles(t, files); if (n) toast(`Attached ${n === 1 ? 'it' : `${n} files`} to ${shopOf(t) || t.description}`); } catch (x) { toast(x.message, 5000); }
+  }));
   $('#txView').onchange = (e) => { f.view = e.target.value; rerender(); };
   if ($('#more')) $('#more').onclick = () => { f.limit += 300; renderTransactions(); };
   $$('select[data-catfor]', el).forEach((s) => (s.onchange = () => saveTx(+s.dataset.catfor, { category_id: s.value ? +s.value : null })));
@@ -467,7 +494,7 @@ function txRow(t) {
   return `<tr data-tx="${t.id}" class="${t.kind}">
     <td class="check"><input type="checkbox" data-sel="${t.id}" aria-label="Select"></td>
     <td class="open nowrap">${fmtDate(t.date, { month: 'short', day: 'numeric' })}</td>
-    <td class="left open wrap">${esc(t.description)}${t.account ? ` <span class="muted">· ${esc(t.account)}</span>` : ''} ${flow}${rc ? ' <span class="tag" title="Receipt attached">🧾</span>' : ''}${docsFor(t.id).length ? ` <span class="tag" title="${docsFor(t.id).length} document(s) attached">📎</span>` : ''}${t.split_of ? ' <span class="tag" title="One part of a bank charge that was split up">Split part</span>' : splitParts(t.id).length ? ' <span class="tag" title="The rest of a bank charge that was split up">Split</span>' : ''}${t.biz ? ` <span class="tag biz" title="${t.biz === 'capital' ? 'Capital purchase' : 'Business expense'}">${t.biz === 'capital' ? 'Capital' : 'Business'}${t.biz_entity ? ` · ${esc(entName(t.biz_entity))}` : ''}</span>` : ''}</td>
+    <td class="left open wrap">${shopOf(t) ? `<b>${esc(shopOf(t))}</b> <span class="muted bank-text">${esc(t.description)}</span>` : esc(t.description)}${t.account ? ` <span class="muted">· ${esc(t.account)}</span>` : ''} ${flow}${rc ? ' <span class="tag" title="Receipt attached">🧾</span>' : ''}${docsFor(t.id).length ? ` <span class="tag" title="${docsFor(t.id).length} document(s) attached">📎</span>` : ''}${t.split_of ? ' <span class="tag" title="One part of a bank charge that was split up">Split part</span>' : splitParts(t.id).length ? ' <span class="tag" title="The rest of a bank charge that was split up">Split</span>' : ''}${t.biz ? ` <span class="tag biz" title="${t.biz === 'capital' ? 'Capital purchase' : 'Business expense'}">${t.biz === 'capital' ? 'Capital' : 'Business'}${t.biz_entity ? ` · ${esc(entName(t.biz_entity))}` : ''}</span>` : ''}</td>
     <td class="open ${t.kind === 'income' ? 'pos' : ''}">${t.kind === 'income' ? '+' : t.kind === 'transfer' ? '' : ''}${m2(t.amount)}</td>
     <td class="left">${t.kind === 'transfer' ? '<span class="muted">Transfer</span>' : `<select data-catfor="${t.id}" aria-label="Category" class="${c ? '' : 'needs'}">${catOptions(t.kind, t.category_id)}</select>`}</td>
     <td class="left open wrap muted">${esc(t.note)}</td>
@@ -538,7 +565,7 @@ function bindSplit(t, f) {
         ...(b ? { biz: 'expense', biz_entity: /^\d+$/.test(b) ? +b : null } : {}) };
     });
     if (parts.some((p) => !(p.amount > 0))) return toast('Give each part an amount');
-    act(async () => { await post(`/api/transactions/${t.id}/split`, { parts, version: t.version }); $('#txDialog').close(); await reload(); }, 'Split saved');
+    act(async () => { await post(`/api/transactions/${t.id}/split`, { parts, version: t.version }); $('#txDialog').close(); await reload(); if (state.review?.ids.includes(t.id)) openTx(t.id); }, 'Split saved');
   };
 }
 
@@ -549,13 +576,16 @@ function openTx(id) {
   const people = [...new Set(state.data.transactions.map((x) => x.reimb_from).filter(Boolean))].sort();
   const rc = id ? state.receiptByTx.get(id) || [] : [];
   const by = id ? `Added by ${esc(state.users.get(t.created_by) || 'import')}${t.updated_by && t.updated_at ? ` · last changed by ${esc(state.users.get(t.updated_by) || '?')} ${fmtDate(t.updated_at.slice(0, 10))}` : ''}` : '';
+  const rv = id && state.review?.ids.includes(id) ? { ids: state.review.ids, i: state.review.ids.indexOf(id) } : null;
   const f = $('#txForm');
   f.innerHTML = `
-    <h2>${id ? 'Edit transaction' : 'Add transaction'}</h2>
+    <h2>${id ? 'Edit transaction' : 'Add transaction'}${rv ? ` <span class="tag">${rv.i + 1} of ${rv.ids.length}</span>` : ''}</h2>
     <div class="form-grid">
       <label class="field">Date<input type="date" name="date" value="${t.date}" required></label>
       <label class="field">Type<select name="kind">${['expense', 'income', 'transfer'].map((k) => `<option ${t.kind === k ? 'selected' : ''}>${k}</option>`).join('')}</select></label>
       <label class="field wide">Description<input type="text" name="description" value="${esc(t.description)}" required></label>
+      ${id && t.shop_key ? (() => { const n = state.data.transactions.filter((x) => x.shop_key === t.shop_key).length;
+        return `<label class="field wide">Shop name<input type="text" name="shop_name" maxlength="80" value="${esc(state.shopNames.get(t.shop_key) || '')}" placeholder="${esc(shopName({ description: t.description }) || 'A name you will recognise')}"><small>Shown instead of the bank's text on ${n > 1 ? `all ${n} charges` : 'this charge and future ones'} from this shop. The bank's text is kept.</small></label>`; })() : ''}
       <label class="field">Amount<input type="number" step="0.01" name="amount" value="${t.amount}" required><small>Money out for expenses, money in for income. A refund is a negative expense.</small></label>
       <label class="field">Category<select name="category_id">${catOptions(t.kind === 'income' ? 'income' : 'expense', t.category_id)}</select></label>
       <label class="field wide">Note<input type="text" name="note" value="${esc(t.note)}"></label>
@@ -587,14 +617,15 @@ function openTx(id) {
       </div>
     </fieldset>
     ${splitBlock(t)}
-    ${id ? `<div class="receipt-mini">${docsFor(id).map((d) => `<a class="btn small" href="/api/documents/${d.id}/file" target="_blank" rel="noopener">${DOC_ICON[d.kind]} ${esc(d.title)}</a>`).join('')}<button type="button" class="btn small ghost" id="txAttach">📎 Attach a document</button></div>` : ''}
+    ${id ? `<div class="receipt-mini" id="txDocs">${docsFor(id).map((d) => `<a class="btn small" href="/api/documents/${d.id}/file" target="_blank" rel="noopener">${DOC_ICON[d.kind]} ${esc(d.title)}</a>`).join('')}<button type="button" class="btn small" id="txQuick">📎 Attach a receipt</button><button type="button" class="btn small ghost" id="txAttach">Attach with details…</button><input type="file" id="txFile" accept=".pdf,.jpg,.jpeg,.png,.heic,application/pdf,image/*" multiple hidden></div><p class="meta">Or drop receipt files anywhere on this window.</p>` : ''}
     ${rc.length ? `<div class="receipt-mini">${rc.map((r) => `<button type="button" class="btn small" data-receipt="${r.id}">🧾 Receipt: ${esc(r.store || 'receipt')} ${r.total != null ? m2(r.total) : ''} · ${r.items.length} items</button>`).join('')}</div>` : ''}
     <p class="meta">${by}</p>
     <div class="dialog-actions">
       ${id ? `<button type="button" class="btn danger" id="txDelete">${t.split_of ? 'Remove this part' : 'Delete'}</button>` : ''}
       <span style="flex:1"></span>
-      <button type="button" class="btn" id="txCancel">Cancel</button>
-      <button type="submit" class="btn primary">Save</button>
+      ${rv ? `${rv.i > 0 ? '<button type="button" class="btn" id="txPrev">Previous</button>' : ''}<button type="button" class="btn" id="txSkip">Skip</button>` : ''}
+      <button type="button" class="btn" id="txCancel">${rv ? 'Stop reviewing' : 'Cancel'}</button>
+      <button type="submit" class="btn primary">${rv ? (rv.i + 1 < rv.ids.length ? 'Save &amp; next' : 'Save &amp; finish') : 'Save'}</button>
     </div>`;
   const kindSel = $('[name=kind]', f);
   kindSel.onchange = () => { $('[name=category_id]', f).innerHTML = catOptions(kindSel.value === 'income' ? 'income' : 'expense', null); $('.flow', f).hidden = kindSel.value !== 'expense'; $('.bizset', f).hidden = kindSel.value !== 'expense'; };
@@ -602,7 +633,28 @@ function openTx(id) {
   const picked = () => $('[name=biz_pick]:checked', f)?.value || '';
   const showBiz = () => { $$('.biz-only', f).forEach((el) => (el.hidden = !picked())); $('[name=biz_class]', f).innerHTML = bizClassOptions(bizSel.value, $('[name=biz_class]', f).value); };
   bizSel.onchange = showBiz; $$('[name=biz_pick]', f).forEach((r) => (r.onchange = showBiz)); showBiz();
-  $('#txCancel').onclick = () => $('#txDialog').close();
+  $('#txCancel').onclick = () => { if (rv) state.review = null; $('#txDialog').close(); };
+  // reviewing an import: move along the list (skipping any that were deleted on the way)
+  const go = (j, step = 1) => {
+    $('#txDialog').close();
+    const ids = state.review?.ids || [];
+    for (; j >= 0 && j < ids.length; j += step) if (state.data.transactions.some((x) => x.id === ids[j])) return openTx(ids[j]);
+    if (step > 0) { state.review = null; toast('Done: you have been through every transaction from this import', 5000); }
+  };
+  if ($('#txSkip')) $('#txSkip').onclick = () => go(rv.i + 1);
+  if ($('#txPrev')) $('#txPrev').onclick = () => go(rv.i - 1, -1);
+  // attach receipts without leaving the window
+  const quick = async (files) => {
+    try {
+      const n = await attachFiles(t, files);
+      if (!n) return;
+      toast(`Attached ${n === 1 ? 'it' : `${n} files`}`);
+      $$('#txDocs a', f).forEach((a) => a.remove());
+      $('#txDocs', f)?.insertAdjacentHTML('afterbegin', docsFor(id).map((d) => `<a class="btn small" href="/api/documents/${d.id}/file" target="_blank" rel="noopener">${DOC_ICON[d.kind]} ${esc(d.title)}</a>`).join(''));
+    } catch (x) { toast(x.message, 5000); }
+  };
+  if ($('#txQuick')) { $('#txQuick').onclick = () => $('#txFile').click(); $('#txFile').onchange = (e) => { quick(e.target.files); e.target.value = ''; }; }
+  if (id) dropTarget(f, quick); else { f.ondragover = f.ondragleave = f.ondrop = null; }
   if ($('#txAttach')) $('#txAttach').onclick = () => { $('#txDialog').close(); openDoc(null, { tx_id: id, date: t.date, amount: t.amount, vendor: t.description, kind: t.category_id && state.cats.get(t.category_id)?.role === 'giving' ? 'donation' : t.biz ? 'invoice' : 'receipt' }); };
   $$('[data-receipt]', f).forEach((b) => (b.onclick = () => { $('#txDialog').close(); openReceipt(+b.dataset.receipt); }));
   bindSplit(t, f);
@@ -617,7 +669,9 @@ function openTx(id) {
     Object.assign(body, { biz, biz_entity: biz && /^\d+$/.test(v.biz_pick) ? +v.biz_pick : null, biz_class: biz ? v.biz_class || null : null, biz_pct: biz && v.biz_pct !== '' ? +v.biz_pct : null, biz_project: biz ? v.biz_project || null : null, biz_tax: biz && v.biz_tax !== '' ? +v.biz_tax : null });
     act(async () => {
       if (id) await patch(`/api/transactions/${id}`, { patch: body, version: t.version }); else await post('/api/transactions', body);
+      if (id && t.shop_key && v.shop_name != null && v.shop_name.trim() !== (state.shopNames.get(t.shop_key) || '')) await api('/api/shop-names', { method: 'PUT', body: JSON.stringify({ key: t.shop_key, name: v.shop_name }) });
       $('#txDialog').close(); await reload();
+      if (rv) go(rv.i + 1);
     }, 'Saved');
   };
   $('#txDialog').showModal();

@@ -355,3 +355,15 @@ test('tithe is on earned income after the tax set aside on business income', () 
   assert.equal(taxed.months[2].titheOwed, 750);
   assert.ok(taxed.tithe.afterTax);
 });
+
+test('shop names: your own name first, then the built-in list, else nothing', async () => {
+  const { shopName } = await import('../public/finance.js');
+  const mine = new Map([['SDM', 'Shoppers (the one by the house)']]);
+  assert.equal(shopName({ description: 'C-IDP PURCHASE-4587 · SDM 210', shop_key: 'SDM' }, mine), 'Shoppers (the one by the house)');
+  assert.equal(shopName({ description: 'C-IDP PURCHASE-4587 · SDM 210', shop_key: 'SDM' }, new Map()), 'Shoppers Drug Mart');
+  assert.equal(shopName({ description: 'CHV40118 SPRINGFIELD', shop_key: 'CHV SPRINGFIELD' }), 'Chevron');
+  assert.equal(shopName({ description: 'UBER CANADA/UBEREATS TORONTO' }), 'Uber Eats');
+  assert.equal(shopName({ description: 'UBER CANADA/UBERTRIP TORONTO' }), 'Uber');
+  assert.equal(shopName({ description: 'CORNER BAKERY' }), '');
+  assert.equal(shopName({ description: 'MARSHELL FARMS' }), '');                         // no false "Shell"
+});

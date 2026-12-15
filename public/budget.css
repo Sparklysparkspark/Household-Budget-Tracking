@@ -113,6 +113,9 @@ select.ibiz { max-width: 150px; }
 }
 /* documents */
 .drop-zone.dragging { outline: 2px dashed var(--series-1); outline-offset: -6px; }
+.dropping { outline: 2px dashed var(--accent); outline-offset: -3px; }
+tr.dropping td { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.bank-text { font-size: 0.85em; }
 .doc-filters { align-items: end; margin: 6px 0 12px; }
 .doc-list { margin: 4px 0 0; padding-left: 18px; }
 .notice { margin: 8px 0; }

@@ -80,3 +80,11 @@ test('vendors are recognised past the bank label on chequing lines', () => {
   assert.notEqual(I.vendorKey('MISC PAYMENT NSLSC'), I.vendorKey('MISC PAYMENT RESTORATION APP'));
   assert.equal(I.vendorKey('E-TRF AUTODEPOSIT'), 'E TRF');                         // nothing after the label: keep it
 });
+
+test('a store code like "SDM 210" is text, not an amount, so a second description column is kept', () => {
+  assert.equal(I.num('SDM 210'), null);
+  assert.equal(I.num('USD 210'), 210);
+  assert.equal(I.num('12.50 CAD'), 12.5);
+  const rows = I.parseCSV('Account Type,Account Number,Transaction Date,Cheque Number,Description 1,Description 2,CAD$,USD$\nChequing,0000-1,12/07/2026,,C-IDP PURCHASE-4587,SDM 210,-18.89,\n');
+  assert.equal(I.applyMapping(rows, I.guessMapping(rows)).rows[0].description, 'C-IDP PURCHASE-4587 · SDM 210');
+});

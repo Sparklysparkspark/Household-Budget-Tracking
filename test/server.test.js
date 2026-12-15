@@ -407,3 +407,19 @@ test('personal tax items: add, check, edit, remove', async () => {
   await req(`/api/tax-items/${car.body.id}`, { method: 'DELETE' });
   assert.ok(!(await req('/api/data')).body.taxItems.some((i) => i.id === r.body.id));
 });
+
+test('shop names: set, shown by key on every matching charge, cleared', async () => {
+  await req('/api/transactions', { method: 'POST', body: { date: '2026-11-02', description: 'C-IDP PURCHASE-4587 · SDM 210', amount: 18.89, kind: 'expense' } });
+  await req('/api/transactions', { method: 'POST', body: { date: '2026-11-09', description: 'C-IDP PURCHASE-1111 · SDM 334', amount: 4.5, kind: 'expense' } });
+  let d = (await req('/api/data')).body;
+  const mine = d.transactions.filter((t) => /SDM/.test(t.description));
+  assert.equal(mine.length, 2);
+  assert.ok(mine.every((t) => t.shop_key === 'SDM'));                        // both shops share one key
+  assert.equal((await req('/api/shop-names', { method: 'PUT', body: { key: '', name: 'x' } })).status, 400);
+  assert.equal((await req('/api/shop-names', { method: 'PUT', body: { key: 'SDM', name: ' Shoppers ' } })).status, 200);
+  d = (await req('/api/data')).body;
+  assert.deepEqual(d.shopNames.find((s) => s.key === 'SDM'), { key: 'SDM', name: 'Shoppers' });
+  assert.ok(d.transactions.some((t) => t.description === 'C-IDP PURCHASE-1111 · SDM 334'));  // the bank's text is untouched
+  await req('/api/shop-names', { method: 'PUT', body: { key: 'SDM', name: '' } });   // blank clears it
+  assert.ok(!(await req('/api/data')).body.shopNames.some((s) => s.key === 'SDM'));
+});

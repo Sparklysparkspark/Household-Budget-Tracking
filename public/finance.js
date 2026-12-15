@@ -378,7 +378,7 @@ export function splitGroceryBudget({ total, treatPct = 0.1, buckets, receipts = 
 // Expense lines from the CRA's T2125 (Statement of Business or Professional
 // Activities). Check them against the current year's form.
 export const T2125_LINES = [
-  ['8521', 'Advertising'], ['8523', 'Meals and entertainment (50% deductible)'], ['8690', 'Insurance'],
+  ['8360', 'Subcontracts (paying someone to do your work)'], ['8521', 'Advertising'], ['8523', 'Meals and entertainment (50% deductible)'], ['8690', 'Insurance'],
   ['8710', 'Interest and bank charges'], ['8760', 'Business taxes, licences and memberships'], ['8810', 'Office expenses'],
   ['8811', 'Office stationery and supplies'], ['8860', 'Professional fees (legal, accounting)'], ['8910', 'Rent'],
   ['8960', 'Repairs and maintenance'], ['9200', 'Travel (not meals)'], ['9220', 'Telephone and utilities'],

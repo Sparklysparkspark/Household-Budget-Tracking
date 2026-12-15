@@ -413,7 +413,7 @@ function renderTransactions() {
         <select id="txCat" aria-label="Category"><option value="">All categories</option>${state.data.categories.map((c) => `<option value="${c.id}" ${String(c.id) === String(f.cat) ? 'selected' : ''}>${esc(c.name)}${c.kind === 'income' ? ' (income)' : ''}</option>`).join('')}</select>
         <select id="txView" aria-label="Show">${[['all', 'Everything'], ['expense', 'Expenses'], ['income', 'Income'], ['uncat', 'Needs category'], ['flow', 'Paid back'], ['receipt', 'Has receipt'], ['transfer', 'Transfers (ignored)']].map(([v, l]) => `<option value="${v}" ${f.view === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
       </div>
-      ${f.ids || f.since ? `<p class="banner" style="margin-top:10px">${f.ids ? 'The charges behind the suggestion' : `Since ${fmtDate(f.since)}, the months the suggestion looked at`}${f.from ? `: ${esc(f.from)}` : ''}. <a href="#" id="txClearFrom">Show everything</a></p>` : ''}
+      ${f.ids || f.since ? `<p class="banner" style="margin-top:10px">${f.ids ? (f.from && f.from.startsWith('imported') ? 'The transactions' : 'The charges behind the suggestion') : `Since ${fmtDate(f.since)}, the months the suggestion looked at`}${f.from ? `: ${esc(f.from)}` : ''}. <a href="#" id="txClearFrom">Show everything</a></p>` : ''}
       ${f.week ? `<p class="banner" style="margin-top:10px">${fmtDate(f.week)} to ${fmtDate(addDays(mondayOf(f.week), 6))}. <a href="#" id="txClearWeek">Show the whole ${f.month ? 'month' : 'year'}</a></p>` : ''}
       <p class="meta" style="margin:8px 0">${rows.length.toLocaleString()} transactions · out ${m0(totalOut)} (your share) · in ${m0(totalIn)}</p>
       ${CD && CD.series.length ? `<div class="section-title" style="margin-top:6px"><div><h3 style="margin:0">${CD.income ? 'Money in' : 'Your spending'}, ${CD.weekly ? 'week by week' : 'month by month'}</h3><p>Follows the filters above. Click a bar to list just that ${CD.weekly ? 'week' : 'month'}.</p></div>
@@ -899,8 +899,16 @@ function renderImport() {
       <p>Import the "Household Budget" workbook (.xlsx) once to bring in its history, categories and budgets. Importing it again only adds rows that aren't already here.</p>
       <p style="margin-top:10px"><input type="file" id="xlsxFile" accept=".xlsx"></p>
     </div>
-    <div class="card"><h2>Import history</h2><div class="table-wrap"><table><thead><tr><th class="left">When</th><th class="left">File</th><th class="left">Account</th><th>Added</th><th>Skipped</th><th class="left">By</th></tr></thead>
-      <tbody>${d.imports.map((i) => `<tr><td class="left">${fmtDate(i.at.slice(0, 10))}</td><td class="left">${esc(i.filename)}</td><td class="left">${esc(i.account)}</td><td>${i.added}</td><td>${i.skipped}</td><td class="left">${esc(i.by_name || '')}</td></tr>`).join('') || '<tr><td colspan="6">Nothing imported yet.</td></tr>'}</tbody></table></div></div>`;
+    <div class="card"><h2>Import history</h2><div class="table-wrap"><table><thead><tr><th class="left">When</th><th class="left">File</th><th class="left">Account</th><th>Added</th><th>Skipped</th><th class="left">By</th><th></th></tr></thead>
+      <tbody>${d.imports.map((i) => `<tr><td class="left">${fmtDate(i.at.slice(0, 10))}</td><td class="left">${esc(i.filename)}</td><td class="left">${esc(i.account)}</td><td>${i.added}</td><td>${i.skipped}</td><td class="left">${esc(i.by_name || '')}</td><td class="nowrap">${(() => { const tx = d.transactions.filter((t) => t.import_id === i.id), un = tx.filter((t) => t.kind !== 'transfer' && !t.category_id).length;
+        return tx.length ? `<button class="btn small" data-review="${i.id}">Review</button>${un ? ` <span class="tag warn">${un} need a category</span>` : ''}` : ''; })()}</td></tr>`).join('') || '<tr><td colspan="7">Nothing imported yet.</td></tr>'}</tbody></table></div></div>`;
+  // review one import: its transactions on the Transactions page, where categories can be fixed in place
+  $$('[data-review]', el).forEach((b) => (b.onclick = () => {
+    const imp = d.imports.find((i) => i.id === +b.dataset.review);
+    const ids = d.transactions.filter((t) => t.import_id === imp.id).map((t) => t.id);
+    state.tx = { ...state.tx, week: '', q: '', month: '', cat: '', view: 'all', since: '', ids, from: `imported ${fmtDate(imp.at.slice(0, 10))} from ${imp.filename}`, limit: 500 };
+    location.hash = 'transactions';
+  }));
   $('#xlsxFile').onchange = async (e) => {
     const f = e.target.files[0]; if (!f) return;
     const r = await act(() => api('/api/import/workbook', { method: 'POST', body: f, headers: { 'X-Filename': encodeURIComponent(f.name) } }));

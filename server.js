@@ -127,7 +127,7 @@ function loadAll(user) {
     taxItems: db.prepare('SELECT * FROM tax_items ORDER BY year, date, id').all(),
     settings: D.getSettings(db),
     categories: db.prepare('SELECT * FROM categories ORDER BY kind, sort, name').all(),
-    transactions: db.prepare('SELECT id, date, description, amount, kind, category_id, note, account, reimb_from, reimb_amount, reimb_suggested, biz, biz_entity, biz_pct, biz_project, biz_tax, biz_class, split_of, source, version, created_by, updated_by, updated_at FROM transactions ORDER BY date DESC, id DESC').all(),
+    transactions: db.prepare('SELECT id, date, description, amount, kind, category_id, note, account, reimb_from, reimb_amount, reimb_suggested, biz, biz_entity, biz_pct, biz_project, biz_tax, biz_class, split_of, source, import_id, version, created_by, updated_by, updated_at FROM transactions ORDER BY date DESC, id DESC').all(),
     receipts: R.list(db),
     documents: DOC.list(db),
     entities: db.prepare('SELECT * FROM biz_entities ORDER BY sort, name').all(),

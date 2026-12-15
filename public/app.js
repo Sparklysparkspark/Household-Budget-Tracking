@@ -206,10 +206,10 @@ function bigCard(M) {
       <div class="kpi"><div class="label">Bought in ${M.year}</div><div class="value">${m0(B.yearTotal)}</div><div class="sub">${B.inYear.length} purchase${B.inYear.length === 1 ? '' : 's'}</div></div>
       <div class="kpi"><div class="label">Set aside each month</div><div class="value">${m0(B.setAside)}</div><div class="sub">to replace everything still in use when it wears out</div></div>
     </div>
-    <div class="table-wrap"><table><thead><tr><th class="left">Bought</th><th class="left">What</th><th>Cost</th><th>Lasts</th><th>A month</th></tr></thead><tbody>
-      ${shown.map((i) => `<tr data-tx="${i.id}" class="open-row"><td class="left nowrap">${fmtDate(i.date)}</td><td class="left wrap">${esc(i.name)} <span class="muted">· ${esc(i.category)}</span></td><td>${m0(i.amount)}</td><td>${i.life} yr</td><td>${m2(i.perMonth)}</td></tr>`).join('')}
+    <div class="table-wrap"><table><thead><tr><th class="left">What</th><th>Cost</th><th>Years</th><th>A month</th></tr></thead><tbody>
+      ${shown.map((i) => `<tr data-tx="${i.id}"><td class="left wrap"><a href="#" data-opentx="${i.id}">${esc(i.name)}</a><br><span class="muted">${fmtDate(i.date)} · ${esc(i.category)}<span class="phone-only"> · ${m0(i.amount)}</span></span></td><td>${m0(i.amount)}</td><td class="nowrap lasts"><input type="number" class="life-in" data-life-tx="${i.id}" min="0" max="50" step="1" value="${i.life}" aria-label="Years ${esc(i.name)} lasts"><span class="unit"> yr</span></td><td class="nowrap">${m2(i.perMonth)}</td></tr>`).join('')}
     </tbody></table></div>
-    <p class="meta">Mark one from its transaction ("Big purchase?"), or from the suggestions. Business equipment counts on its own.</p></div>`;
+    <p class="meta">Change how many years something lasts right in the table (0 takes it off the list). Mark a new one from its transaction ("Big purchase?") or from the suggestions. Business equipment counts on its own.</p></div>`;
 }
 // On a touch screen a checkbox alone in a table cell is too small to hit: a tap anywhere in the cell toggles it.
 document.addEventListener('click', (e) => {
@@ -365,7 +365,14 @@ function renderOverview() {
     ${incomeYearsCard()}
     ${compareCard(M.year)}`;
   bindIncomeYears(el);
-  $$('#big tr[data-tx]', el).forEach((tr) => (tr.onclick = () => openTx(+tr.dataset.tx)));
+  $$('#big [data-opentx]', el).forEach((a) => (a.onclick = (e) => { e.preventDefault(); openTx(+a.dataset.opentx); }));
+  $$('#big .life-in', el).forEach((inp) => (inp.onchange = () => act(async () => {
+    const v = inp.value === '' ? null : +inp.value;
+    if (v != null && !(v >= 0 && v <= 50)) throw new Error('Years must be between 0 and 50');
+    const t = state.data.transactions.find((x) => x.id === +inp.dataset.lifeTx);
+    await patch(`/api/transactions/${t.id}`, { patch: { life_years: v }, version: t.version });
+    await reload();
+  })));
 
   const s1 = css('--series-1'), s2 = css('--series-2'), s3 = css('--series-3');
   makeChart($('#monthChart'), {
@@ -756,7 +763,7 @@ function openTx(id) {
     <fieldset class="bigset" ${t.kind === 'expense' ? '' : 'hidden'}>
       <legend>Big purchase?</legend>
       <p class="meta">Something that lasts for years: a phone, a monitor, a set of pots. It's kept out of everyday spending and spread over its life on the Overview.</p>
-      <label class="field">Lasts about (years)<input type="number" name="life_years" min="0" max="50" step="1" value="${t.life_years ?? ''}" placeholder="${t.life_years == null && lifeOf(t) ? `${lifeOf(t)}, as business equipment` : `Not a big purchase${t.amount >= 400 ? ` (about ${guessLife(`${t.note || ''} ${t.description}`)} if it is)` : ''}`}"><small>Leave blank to let the app decide (business equipment counts). 0 means it's not a big purchase.</small></label>
+      <label class="field">Lasts about (years)<input type="number" name="life_years" min="0" max="50" step="1" value="${t.life_years ?? (lifeOf(t) || '')}" placeholder="${`Not a big purchase${t.amount >= 400 ? ` (about ${guessLife(`${t.note || ''} ${t.description}`)} if it is)` : ''}`}"><small>${t.life_years == null && lifeOf(t) ? 'Counted automatically as business equipment; change the years if you like. ' : ''}Leave blank to let the app decide. 0 means it's not a big purchase.</small></label>
     </fieldset>
     <fieldset class="bizset" ${t.kind === 'expense' ? '' : 'hidden'}>
       <legend>For your business?</legend>

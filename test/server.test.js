@@ -400,6 +400,7 @@ test('personal tax items: add, check, edit, remove', async () => {
   assert.equal((await add({ kind: 'residence', province: 'ON' })).status, 400);
   const car = await add({ kind: 'moving_vehicle', amount: null, km: 730, rate: 0.6 });
   assert.equal(car.body.amount, 438);                          // km × rate
+  assert.equal((await add({ kind: 'moving_vehicle', amount: null, km: 730, rate: 0.565 })).body.amount, 412.45); // rates go to a tenth of a cent
   const p = await req(`/api/tax-items/${r.body.id}`, { method: 'PATCH', body: { date: '2027-01-10' } });
   assert.equal(p.body.year, 2027);                             // a new date moves it to that year
   await req(`/api/tax-items/${r.body.id}`, { method: 'DELETE' });

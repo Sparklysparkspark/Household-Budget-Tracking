@@ -81,8 +81,8 @@ function cleanTaxItem(b) {
   if (!(Number.isInteger(year) && year >= 2000 && year <= 2100)) throw bad('Pick the tax year');
   const province = kind === 'residence' ? String(b.province || '') : null;
   if (kind === 'residence' && !['AB', 'BC'].includes(province)) throw bad('Only BC and Alberta for now');
-  const num = (v, what) => { if (v == null || v === '') return null; const n = Math.round(Number(v) * 100) / 100; if (!(n >= 0) || !Number.isFinite(n)) throw bad(`${what} must be a positive number`); return n; };
-  const km = kind === 'moving_vehicle' ? num(b.km, 'Distance') : null, rate = kind === 'moving_vehicle' ? num(b.rate, 'Rate per km') : null;
+  const num = (v, what, dp = 2) => { if (v == null || v === '') return null; const n = Math.round(Number(v) * 10 ** dp) / 10 ** dp; if (!(n >= 0) || !Number.isFinite(n)) throw bad(`${what} must be a positive number`); return n; };
+  const km = kind === 'moving_vehicle' ? num(b.km, 'Distance') : null, rate = kind === 'moving_vehicle' ? num(b.rate, 'Rate per km', 4) : null;
   let amount = kind === 'residence' ? null : num(b.amount, 'Amount');
   if (kind === 'moving_vehicle' && km != null && rate != null) amount = Math.round(km * rate * 100) / 100;
   const tx_id = b.tx_id == null || b.tx_id === '' ? null : Number(b.tx_id);

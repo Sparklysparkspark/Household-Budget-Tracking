@@ -12,6 +12,8 @@
   --series-2: #f47230; /* orange: wholesale / review bonuses */
   --series-3: #00b894; /* aqua: retention */
   --series-4: #f2a600; /* yellow: other bonuses */
+  --series-5: #ee7fac; /* magenta */
+  --series-6: #008a17; /* green */
   --last-year: #b9b9b6;
   --target: #4a4a4a;
   --good: #0aac23;
@@ -39,6 +41,8 @@
     --series-2: #e76624;
     --series-3: #00a888;
     --series-4: #d28e05;
+    --series-5: #e24d8b;
+    --series-6: #0aac23;
     --last-year: #555553;
     --target: #cfcfcf;
     --good-text: #3ccf55;

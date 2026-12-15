@@ -12,7 +12,7 @@ const fmtDate = (d, o = { month: 'short', day: 'numeric', year: 'numeric' }) => 
 const state = {
   data: null, model: null, tab: 'overview', charts: [],
   year: +new URLSearchParams(location.search).get('year') || null,
-  tx: { q: '', month: '', cat: '', view: 'all', limit: 200, since: '', ids: null, from: '' },
+  tx: { q: '', month: '', week: '', by: localStorage.getItem('txBy') || 'month', cat: '', view: 'all', limit: 200, since: '', ids: null, from: '' },
   csv: null,
 };
 
@@ -165,7 +165,7 @@ function chartOpts(extra = {}) {
     plugins: { legend: { display: false }, tooltip: { enabled: false, external: htmlTooltip } },
     scales: {
       x: { grid: { display: false }, ticks: { color: t2 }, border: { color: css('--border') }, ...(extra.x || {}) },
-      y: { grid: { color: css('--grid') }, border: { display: false }, ticks: { color: t2, callback: (v) => (Math.abs(v) >= 1000 ? `$${Math.round(v / 1000)}k` : `$${v}`) }, ...(extra.y || {}) },
+      y: { grid: { color: css('--grid') }, border: { display: false }, ticks: { color: t2, callback: (v) => (Math.abs(v) >= 1000 ? `$${+(v / 1000).toFixed(v % 1000 ? 1 : 0)}k` : `$${v}`) }, ...(extra.y || {}) },
     },
     ...(extra.options || {}),
   };
@@ -288,7 +288,7 @@ function renderOverview() {
     ] },
     options: chartOpts(),
   });
-  $$('tr[data-cat]', el).forEach((tr) => (tr.onclick = () => { state.tx = { ...state.tx, cat: tr.dataset.cat, view: 'all', month: '', since: '', ids: null }; location.hash = 'transactions'; }));
+  $$('tr[data-cat]', el).forEach((tr) => (tr.onclick = () => { state.tx = { ...state.tx, week: '', cat: tr.dataset.cat, view: 'all', month: '', since: '', ids: null }; location.hash = 'transactions'; }));
   if ($('#ovAfterTax')) $('#ovAfterTax').onchange = (e) => { localStorage.setItem('afterTax', e.target.checked ? '1' : '0'); renderOverview(); };
   bindInsightButtons(el);
   bindViewLinks(el);
@@ -296,7 +296,7 @@ function renderOverview() {
 const allowNames = () => state.data.categories.filter((c) => c.kind === 'income' && c.role === 'allowance').map((c) => c.name).join(', ');
 const allowCovers = () => state.data.categories.filter((c) => c.kind === 'income' && c.role === 'allowance' && c.covers).map((c) => state.cats.get(c.covers)?.name).filter(Boolean).join(', ') || 'what it pays for';
 const earnedNames = () => state.data.categories.filter((c) => c.kind === 'income' && c.role === 'earned' && !c.archived).map((c) => c.name).join(', ') || 'none set';
-function bindViewLinks(el) { $$('[data-view]', el).forEach((a) => (a.onclick = () => { state.tx = { ...state.tx, view: a.dataset.view, cat: '', month: '', since: '', ids: null }; })); }
+function bindViewLinks(el) { $$('[data-view]', el).forEach((a) => (a.onclick = () => { state.tx = { ...state.tx, week: '', view: a.dataset.view, cat: '', month: '', since: '', ids: null }; })); }
 
 // ---------- insights ----------
 const KIND_LABEL = { tithe: 'Tithe', reimb: 'Paid back', budget: 'Budget', trend: 'Trend', fees: 'Fees', subs: 'Subscriptions', trim: 'Save' };
@@ -313,7 +313,7 @@ function bindInsightButtons(el) {
   // take you to the transactions behind a suggestion
   $$('[data-see]', el).forEach((b) => (b.onclick = () => {
     const s = (state.model.insights.find((x) => x.id === b.dataset.see)?.see || [])[+b.dataset.k]; if (!s) return;
-    state.tx = { ...state.tx, q: '', month: '', view: 'all', cat: s.cat ? String(s.cat) : '', since: s.since || '', ids: s.ids || null, from: s.ids || s.since ? b.closest('.insight')?.querySelector('h3')?.textContent || '' : '', limit: 200 };
+    state.tx = { ...state.tx, week: '', q: '', month: '', view: 'all', cat: s.cat ? String(s.cat) : '', since: s.since || '', ids: s.ids || null, from: s.ids || s.since ? b.closest('.insight')?.querySelector('h3')?.textContent || '' : '', limit: 200 };
     location.hash = 'transactions';
   }));
   $$('[data-receipts]', el).forEach((b) => (b.onclick = () => { state.receiptCat = +b.dataset.receipts; state.bk = { ...(state.bk || {}), year: 'all' }; state.subPick = null; location.hash = 'receipts'; }));
@@ -346,6 +346,7 @@ function txMatches(t) {
   const f = state.tx;
   if (f.ids) { if (!f.ids.includes(t.id)) return false; }
   else if (f.since) { if (t.date < f.since) return false; }
+  else if (f.week) { if (t.date < f.week || t.date > addDays(mondayOf(f.week), 6)) return false; }
   else if (f.month && !t.date.startsWith(f.month)) return false;
   else if (!f.month && !t.date.startsWith(String(state.model.year))) return false;
   if (f.cat && String(t.category_id) !== String(f.cat)) return false;
@@ -358,6 +359,44 @@ function txMatches(t) {
   if (f.q) { const q = f.q.toLowerCase(); if (!`${t.description} ${t.note} ${t.account} ${t.amount} ${t.reimb_from || ''}`.toLowerCase().includes(q)) return false; }
   return true;
 }
+const addDays = (d, n) => { const x = new Date(`${d}T12:00:00Z`); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
+const mondayOf = (d) => { const x = new Date(`${d}T12:00:00Z`); return addDays(d, -((x.getUTCDay() + 6) % 7)); };
+// the bars above the list: what the filtered transactions add up to, week by week or month by month, by category
+function txChartData(rows) {
+  const f = state.tx, M = state.model, by = f.by || 'month';
+  const income = f.view === 'income';
+  const money = rows.filter((t) => t.kind === (income ? 'income' : 'expense')).map((t) => ({ t, v: income ? t.amount : t.amount - flowPart(t) })).filter((x) => x.v > 0);
+  // the period the list covers
+  let lo, hi;
+  if (f.ids || f.since) { const ds = money.map((x) => x.t.date).sort(); lo = ds[0]; hi = ds.at(-1); }
+  else if (f.week) { lo = f.week; hi = addDays(f.week, 6); }
+  else if (f.month) { lo = `${f.month}-01`; hi = new Date(Date.UTC(+f.month.slice(0, 4), +f.month.slice(5), 0)).toISOString().slice(0, 10); }
+  else { lo = `${M.year}-01-01`; hi = `${M.year}-12-31`; }
+  if (!lo) return null;
+  const weekly = by === 'week' || ((f.month || f.week) && !f.ids && !f.since);
+  const keys = [];
+  // weeks start on Monday, except the first one, which starts on the first day shown (Mar 1, not Feb 23)
+  if (weekly) for (let d = lo; d <= hi; d = addDays(mondayOf(d), 7)) keys.push(d);
+  else for (let m = lo.slice(0, 7); m <= hi.slice(0, 7); m = new Date(Date.UTC(+m.slice(0, 4), +m.slice(5), 1)).toISOString().slice(0, 7)) keys.push(m);
+  const keyOf = (d) => (weekly ? (mondayOf(d) < lo ? lo : mondayOf(d)) : d.slice(0, 7));
+  // biggest six categories get their own colour, the rest fold into Other
+  const catName = (t) => (t.category_id ? state.cats.get(t.category_id)?.name || 'Other' : 'Needs category');
+  const totals = new Map();
+  for (const x of money) totals.set(catName(x.t), (totals.get(catName(x.t)) || 0) + x.v);
+  const ranked = [...totals.entries()].sort((a, b) => b[1] - a[1]).map((e) => e[0]);
+  const named = ranked.filter((n) => n !== 'Other').slice(0, 6);
+  const series = [...named, ...(ranked.some((n) => !named.includes(n)) ? ['Other'] : [])];
+  const grid = new Map(series.map((n) => [n, new Map()]));
+  for (const x of money) {
+    const n = named.includes(catName(x.t)) ? catName(x.t) : 'Other', k = keyOf(x.t.date);
+    grid.get(n).set(k, (grid.get(n).get(k) || 0) + x.v);
+  }
+  // colours in a fixed order by size; the grey ones (Other, Needs category) don't use up a slot
+  let slot = 0;
+  const color = (n) => (n === 'Other' || n === 'Needs category' ? css('--text-tertiary') : css(`--series-${++slot}`));
+  const label = (k) => (weekly ? fmtDate(k, { month: 'short', day: 'numeric' }) : fmtDate(`${k}-15`, { month: 'short', ...(lo.slice(0, 4) !== hi.slice(0, 4) ? { year: '2-digit' } : {}) }));
+  return { weekly, income, keys, labels: keys.map(label), series: series.map((n) => ({ name: n, color: color(n), values: keys.map((k) => grid.get(n).get(k) || null) })) };
+}
 function renderTransactions() {
   const f = state.tx, M = state.model;
   const rows = state.data.transactions.filter(txMatches);
@@ -365,6 +404,7 @@ function renderTransactions() {
   const totalOut = rows.filter((t) => t.kind === 'expense').reduce((s, t) => s + t.amount - flowPart(t), 0);
   const totalIn = rows.filter((t) => t.kind === 'income').reduce((s, t) => s + t.amount, 0);
   const el = $('#tab-transactions');
+  const CD = txChartData(rows);
   el.innerHTML = `
     <div class="card">
       <div class="filters">
@@ -374,7 +414,12 @@ function renderTransactions() {
         <select id="txView" aria-label="Show">${[['all', 'Everything'], ['expense', 'Expenses'], ['income', 'Income'], ['uncat', 'Needs category'], ['flow', 'Paid back'], ['receipt', 'Has receipt'], ['transfer', 'Transfers (ignored)']].map(([v, l]) => `<option value="${v}" ${f.view === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
       </div>
       ${f.ids || f.since ? `<p class="banner" style="margin-top:10px">${f.ids ? 'The charges behind the suggestion' : `Since ${fmtDate(f.since)}, the months the suggestion looked at`}${f.from ? `: ${esc(f.from)}` : ''}. <a href="#" id="txClearFrom">Show everything</a></p>` : ''}
+      ${f.week ? `<p class="banner" style="margin-top:10px">${fmtDate(f.week)} to ${fmtDate(addDays(mondayOf(f.week), 6))}. <a href="#" id="txClearWeek">Show the whole ${f.month ? 'month' : 'year'}</a></p>` : ''}
       <p class="meta" style="margin:8px 0">${rows.length.toLocaleString()} transactions · out ${m0(totalOut)} (your share) · in ${m0(totalIn)}</p>
+      ${CD && CD.series.length ? `<div class="section-title" style="margin-top:6px"><div><h3 style="margin:0">${CD.income ? 'Money in' : 'Your spending'}, ${CD.weekly ? 'week by week' : 'month by month'}</h3><p>Follows the filters above. Click a bar to list just that ${CD.weekly ? 'week' : 'month'}.</p></div>
+        ${f.month || f.week ? '' : `<select id="txBy" aria-label="Group by"><option value="month" ${CD.weekly ? '' : 'selected'}>By month</option><option value="week" ${CD.weekly ? 'selected' : ''}>By week</option></select>`}</div>
+        <div class="chart-wrap short"><canvas id="txChart" aria-label="Transactions by ${CD.weekly ? 'week' : 'month'} and category"></canvas></div>
+        <div class="legend">${CD.series.map((s) => `<span><i class="swatch" style="background:${s.color}"></i>${esc(s.name)}</span>`).join('')}</div>` : ''}
       <div class="bulk" id="bulk" hidden><span id="bulkCount"></span>
         <select id="bulkCat" aria-label="Set category for selected"><option value="">Set category…</option>${state.data.categories.filter((c) => !c.archived).map((c) => `<option value="${c.id}">${esc(c.name)}${c.kind === 'income' ? ' (income)' : ''}</option>`).join('')}</select>
         <select id="bulkBiz" aria-label="Business for selected"><option value="">Business…</option>${(state.data.entities || []).map((e) => `<option value="${e.id}">Business expense: ${esc(e.name)}</option>`).join('') || '<option value="yes">Business expense</option>'}<option value="none">Not business</option></select>
@@ -387,8 +432,18 @@ function renderTransactions() {
     </div>`;
   const rerender = () => { f.limit = 200; renderTransactions(); };
   $('#txQ').oninput = (e) => { f.q = e.target.value; clearTimeout(state.qT); state.qT = setTimeout(() => { rerender(); const q = $('#txQ'); q.focus(); q.setSelectionRange(q.value.length, q.value.length); }, 250); };
-  $('#txMonth').onchange = (e) => { f.month = e.target.value; f.since = ''; f.ids = null; rerender(); };
-  if ($('#txClearFrom')) $('#txClearFrom').onclick = (e) => { e.preventDefault(); f.since = ''; f.ids = null; f.from = ''; f.cat = ''; rerender(); };
+  $('#txMonth').onchange = (e) => { f.month = e.target.value; f.week = ''; f.since = ''; f.ids = null; rerender(); };
+  if ($('#txClearWeek')) $('#txClearWeek').onclick = (e) => { e.preventDefault(); f.week = ''; rerender(); };
+  if ($('#txBy')) $('#txBy').onchange = (e) => { f.by = e.target.value; localStorage.setItem('txBy', f.by); rerender(); };
+  if (CD && CD.series.length) {
+    makeChart($('#txChart'), {
+      data: { labels: CD.labels, datasets: CD.series.map((s) => bar({ label: s.name, data: s.values, backgroundColor: s.color, stack: 'x', borderSkipped: false, borderRadius: 2 })) },
+      options: { ...chartOpts({ x: { stacked: true, ticks: { color: css('--text-secondary'), autoSkip: true, maxRotation: 0 } }, y: { stacked: true } }),
+        onHover: (e, els) => { e.native.target.style.cursor = els.length ? 'pointer' : 'default'; },
+        onClick: (e, els) => { if (!els.length) return; const k = CD.keys[els[0].index]; if (CD.weekly) { f.week = k; } else { f.month = k; f.week = ''; } f.ids = null; f.since = ''; rerender(); } },
+    }, { extra: (i) => { const tot = CD.series.reduce((a, s) => a + (s.values[i] || 0), 0); return `<div class="t-sep"></div><div class="t-row"><span class="k">Total</span><span class="v">${m0(tot)}</span></div>`; } });
+  }
+  if ($('#txClearFrom')) $('#txClearFrom').onclick = (e) => { e.preventDefault(); f.since = ''; f.ids = null; f.from = ''; f.cat = ''; f.week = ''; rerender(); };
   $('#txCat').onchange = (e) => { f.cat = e.target.value; rerender(); };
   $('#txView').onchange = (e) => { f.view = e.target.value; rerender(); };
   if ($('#more')) $('#more').onclick = () => { f.limit += 300; renderTransactions(); };
@@ -729,7 +784,7 @@ function renderReceipts() {
   function noReceiptList() {
     const withReceipt = new Set(linked.map((r) => r.tx_id));
     const ids = d.transactions.filter((t) => t.kind === 'expense' && t.category_id === catSel && inPeriod(t.date.slice(0, 7)) && !withReceipt.has(t.id)).map((t) => t.id);
-    state.tx = { ...state.tx, q: '', month: '', view: 'all', cat: '', since: '', ids, from: `${state.cats.get(catSel)?.name || 'Category'} with no receipt`, limit: 500 };
+    state.tx = { ...state.tx, week: '', q: '', month: '', view: 'all', cat: '', since: '', ids, from: `${state.cats.get(catSel)?.name || 'Category'} with no receipt`, limit: 500 };
     location.hash = 'transactions';
   }
   // the items behind one bar, biggest first, each with a link to its receipt

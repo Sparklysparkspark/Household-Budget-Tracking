@@ -375,3 +375,27 @@ test('a business expense with no business picked counts for the only business', 
   const two = businessReport({ transactions, from: '2026-01-01', to: '2026-12-31', entity: 7, entities: [{ id: 7, owner: 1 }, { id: 8, owner: 1 }] });
   assert.equal(two.length, 0);                                    // with two businesses it has to be picked
 });
+
+test('income by year: real transactions win over imported history for the same year', async () => {
+  const { incomeByYear, yearOverYear } = await import('../public/compare.js');
+  const transactions = [{ kind: 'income', category_id: 5, date: '2026-01-10', amount: 1000 }, { kind: 'income', category_id: 5, date: '2026-03-10', amount: 3000 }, { kind: 'income', category_id: 6, date: '2026-01-10', amount: 99 }];
+  const history = [{ category_id: 5, month: '2025-01', amount: 500 }, { category_id: 5, month: '2025-06', amount: 1500 }, { category_id: 5, month: '2026-01', amount: 777 }];
+  const rows = incomeByYear({ transactions, history, categoryId: 5 });
+  assert.deepEqual(rows.map((r) => [r.year, r.from, r.total]), [[2025, 'history', 2000], [2026, 'transactions', 4000]]);
+  const y = yearOverYear(rows, { currentYear: 2026, throughMonth: 2 });
+  assert.equal(y[1].prevSamePoint, 500);                         // Jan to Mar of 2025
+  assert.equal(y[1].growth, 4000 / 500 - 1);                      // so far this year vs the same months last year
+  assert.equal(y[0].growth, null);
+});
+
+test('percentiles are read off the ladder, with the ends handled', async () => {
+  const { percentileOf, describePercentile, LADDERS } = await import('../public/compare.js');
+  assert.deepEqual(percentileOf(49100, LADDERS.canadaPerson), { pct: 50 });
+  assert.deepEqual(percentileOf(111100, LADDERS.canadaPerson), { pct: 85 });   // halfway from the 80th to the 90th
+  assert.deepEqual(percentileOf(500000, LADDERS.canadaPerson), { above: 99 });
+  assert.deepEqual(percentileOf(5000, LADDERS.worldPerson), { below: 80 });
+  assert.equal(percentileOf(0, LADDERS.worldPerson), null);
+  assert.equal(describePercentile({ pct: 83 }), '83rd percentile (top 17%)');
+  assert.equal(describePercentile({ above: 99 }), 'top 1%');
+  assert.equal(describePercentile({ pct: 11 }), '11th percentile (top 89%)');
+});

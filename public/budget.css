@@ -162,5 +162,11 @@ body.private #privacyBtn .i-eye-off { display: block; }
 .pie-legend tr.clickable:hover td { background: var(--surface-2); cursor: pointer; }
 .pie-legend tr.total td { border-top: 1px solid var(--border); font-weight: 600; }
 @media (max-width: 700px) { .pie-row { grid-template-columns: 1fr; } }
+.grid-2.tight { gap: 20px; align-items: center; margin-top: 10px; }
+.year-table { width: 100%; font-size: 13.5px; }
+.year-table td, .year-table th { padding: 6px 8px; text-align: right; font-variant-numeric: tabular-nums; }
+.year-table .left { text-align: left; }
+.year-table .swatch { margin-right: 8px; }
+.year-table .good { color: var(--good-text); } .year-table .bad { color: var(--critical, inherit); }
 .issue-list { list-style: none; padding: 0; margin: 10px 0 0; display: grid; gap: 8px; }
 .issue-list li { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }

@@ -465,3 +465,19 @@ test('a retried upload of the same scan returns the receipt it already made', as
   assert.equal(b.body.receipt.id, a.body.receipt.id);
   assert.equal((await req('/api/data')).body.receipts.filter((r) => r.store === 'Bakery').length, 1);
 });
+
+test('income history: saved per category and source, replaced on re-import, checked', async () => {
+  const cat = (await req('/api/categories', { method: 'POST', body: { kind: 'income', name: 'Old contract' } })).body.id;
+  const put = (rows, extra = {}) => req('/api/income-history', { method: 'PUT', body: { category_id: cat, source: 'Pay sheets', rows, ...extra } });
+  assert.equal((await put([{ month: '2024-04', amount: 1000.555 }, { month: '2024-05', amount: 2000 }])).status, 200);
+  assert.equal((await put([{ month: '2024-04', amount: 1500 }])).status, 200);                 // a re-import replaces, never doubles
+  let h = (await req('/api/data')).body.incomeHistory.filter((r) => r.category_id === cat);
+  assert.deepEqual(h.map((r) => [r.month, r.amount]), [['2024-04', 1500]]);
+  assert.equal((await put([{ month: '2024-13', amount: 5 }])).status, 400);
+  assert.equal((await put([{ month: '2024-04', amount: 'lots' }])).status, 400);
+  assert.equal((await put([], { source: '' })).status, 400);
+  const exp = (await req('/api/categories', { method: 'POST', body: { kind: 'expense', name: 'Not income' } })).body.id;
+  assert.equal((await req('/api/income-history', { method: 'PUT', body: { category_id: exp, source: 'x', rows: [] } })).status, 400);
+  await put([]);                                                                              // empty clears it
+  assert.equal((await req('/api/data')).body.incomeHistory.filter((r) => r.category_id === cat).length, 0);
+});

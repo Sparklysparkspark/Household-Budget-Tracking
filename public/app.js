@@ -1,5 +1,6 @@
 import { shopName, localDay, addDay, formsFor, PROVINCES, businessReport, taxSummary, personalTax, TAX_ITEM_KINDS, taxKindLabel, T2125_LINES, CCA_CLASSES, lineLabel, classLabel, splitGroceryBudget, buildModel, recurring, enrich, money, MONTHS, flowPart } from './finance.js?v=13';
 import { taxPlan } from './tax.js?v=3';
+import { incomeByYear, yearOverYear, LADDERS, percentileOf, describePercentile } from './compare.js?v=1';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -193,6 +194,75 @@ function taxByMonth(year) {
   return out;
 }
 const afterTaxOn = () => localStorage.getItem('afterTax') !== '0';
+
+// ---------- income by year ----------
+// earned income categories with at least one year of money in them (transactions or imported history)
+function incomeYearCats() {
+  const d = state.data;
+  return d.categories.filter((c) => c.kind === 'income' && c.role === 'earned' && !c.archived)
+    .map((c) => ({ c, rows: incomeByYear({ transactions: d.transactions, history: d.incomeHistory || [], categoryId: c.id }) }))
+    .filter((x) => x.rows.length).sort((a, b) => b.rows.reduce((s, r) => s + r.total, 0) - a.rows.reduce((s, r) => s + r.total, 0));
+}
+function incomeYearsCard() {
+  const cats = incomeYearCats();
+  if (!cats.length) return '';
+  const pick = cats.find((x) => x.c.id === state.incomeCat) || cats[0];
+  const last = state.data.transactions.reduce((m, t) => (t.date > m ? t.date : m), '');
+  const cur = +last.slice(0, 4), through = +last.slice(5, 7) - 1;
+  const Y = yearOverYear(pick.rows, { currentYear: cur, throughMonth: through });
+  state.incomeYears = { Y, cur, through };
+  const hist = Y.some((r) => r.from === 'history');
+  return `<div class="card"><div class="section-title"><div><h2>Income by year</h2><p>Running total through each year, so you can see where you are against the same point last year.${hist ? ' Earlier years come from imported pay history; they only appear here.' : ''}</p></div>
+      ${cats.length > 1 ? `<select id="incomeCat" aria-label="Income category">${cats.map((x) => `<option value="${x.c.id}" ${x === pick ? 'selected' : ''}>${esc(x.c.name)}</option>`).join('')}</select>` : ''}</div>
+    <div class="grid-2 tight"><div class="chart-wrap short"><canvas id="incomeYearsChart" aria-label="Running total of ${esc(pick.c.name)} income by month, one line per year"></canvas></div>
+    <table class="year-table"><thead><tr><th class="left">Year</th><th>Total</th><th>vs the year before</th></tr></thead><tbody>
+      ${Y.map((r, i) => `<tr><td class="left"><i class="swatch" style="background:${yearColor(i)}"></i>${r.year}${r.partial ? ` <span class="muted">to ${MONTHS[through]}</span>` : ''}</td><td>${m0(r.partial ? r.cum[through] : r.total)}</td>
+        <td>${r.growth == null ? '<span class="muted">—</span>' : `<b class="${r.growth >= 0 ? 'good' : 'bad'}">${r.growth >= 0 ? '+' : ''}${pct(r.growth)}</b>${r.partial ? ` <span class="muted">vs ${m0(r.prevSamePoint)} by ${MONTHS[through]} ${r.year - 1}</span>` : ''}`}</td></tr>`).join('')}
+    </tbody></table></div></div>`;
+}
+const yearColor = (i) => css(`--series-${(i % 6) + 1}`);
+function bindIncomeYears(el) {
+  if ($('#incomeCat', el)) $('#incomeCat', el).onchange = (e) => { state.incomeCat = +e.target.value; renderOverview(); };
+  const I = state.incomeYears;
+  if (!I || !$('#incomeYearsChart', el)) return;
+  makeChart($('#incomeYearsChart', el), {
+    type: 'line',
+    data: { labels: MONTHS.map((m) => m.slice(0, 3)), datasets: I.Y.map((r, i) => ({ label: String(r.year), data: r.cum.map((v, k) => (r.year === I.cur && k > I.through ? null : v)),
+      borderColor: yearColor(i), backgroundColor: yearColor(i), borderWidth: 2, pointRadius: 0, pointHoverRadius: 4 })) },
+    options: chartOpts(),
+  });
+}
+
+// ---------- how you compare ----------
+// Everyone's yearly income for the comparison: business owners from the tax plan (profit, before and after tax),
+// other earned income (e.g. a paycheque) as take-home, a year still going scaled up to twelve months.
+function comparePeople(year) {
+  const d = state.data, last = d.transactions.reduce((m, t) => (t.date > m ? t.date : m), '');
+  const dayOf = (s) => (Date.UTC(+s.slice(0, 4), +s.slice(5, 7) - 1, +s.slice(8, 10)) - Date.UTC(+s.slice(0, 4), 0, 1)) / 864e5 + 1;
+  const f = +last.slice(0, 4) === year ? Math.min(1, dayOf(last) / 365) : 1;
+  const out = taxPlans(year).map((p) => ({ name: state.users.get(p.person) || 'You', before: p.projNet, after: p.projNet - p.estimate.total, how: 'business profit' }));
+  for (const c of d.categories.filter((x) => x.kind === 'income' && x.role === 'earned' && !x.business && !x.archived)) {
+    const got = d.transactions.filter((t) => t.kind === 'income' && t.category_id === c.id && t.date.startsWith(String(year))).reduce((a, t) => a + t.amount, 0);
+    if (got >= 3000) out.push({ name: c.name, before: got / f, after: got / f, how: 'take-home pay' });
+  }
+  return { people: out, projected: f < 1 };
+}
+function compareCard(year) {
+  const { people, projected } = comparePeople(year);
+  if (!people.length) return '';
+  const before = people.reduce((a, p) => a + p.before, 0), after = people.reduce((a, p) => a + p.after, 0), each = after / people.length;
+  const row = (name, amount, canada, world) => `<tr><td class="left">${name}</td><td>${amount}</td><td class="left">${canada}</td><td class="left">${world}</td></tr>`;
+  return `<div class="card"><h2>How you compare · ${year}</h2>
+    <p>Where this year's income sits among people in Canada and around the world.${projected ? ' The year isn\'t over, so it\'s scaled up to twelve months.' : ''}</p>
+    <div class="table-wrap"><table><thead><tr><th class="left">Who</th><th>Income used</th><th class="left">In Canada</th><th class="left">In the world</th></tr></thead><tbody>
+      ${people.map((p) => row(`${esc(p.name)} <span class="muted">(${p.how})</span>`, `${m0(p.before)}${p.after !== p.before ? ` <span class="muted">· ${m0(p.after)} after tax</span>` : ''}`,
+        describePercentile(percentileOf(p.before, LADDERS.canadaPerson)), describePercentile(percentileOf(p.after, LADDERS.worldPerson)))).join('')}
+      ${people.length > 1 ? row('<b>Household</b>', `${m0(before)} <span class="muted">· ${m0(each)} each after tax</span>`,
+        `${describePercentile(percentileOf(before, LADDERS.canadaHousehold))} of households`, describePercentile(percentileOf(each, LADDERS.worldPerson))) : ''}
+    </tbody></table></div>
+    <p class="meta">Approximate. Canada compares income before tax (a take-home figure sits a little low here), using Statistics Canada's 2021 Census and 2023 tax-filer figures for people and its 2024 Canadian Income Survey for households. The world compares income after tax per person, using the World Bank's 2024 figures adjusted for living costs. All are raised to 2026 prices.</p>
+  </div>`;
+}
 function renderOverview() {
   const M = state.model, T = M.tithe;
   const el = $('#tab-overview');
@@ -267,7 +337,10 @@ function renderOverview() {
         </div>
         <p style="margin-top:10px"><a href="#reimbursements">See who owes what →</a>${M.suggestions.length ? ` · <b>${M.suggestions.length}</b> purchases to check` : ''}</p>
       </div>
-    </div>`;
+    </div>
+    ${incomeYearsCard()}
+    ${compareCard(M.year)}`;
+  bindIncomeYears(el);
 
   const s1 = css('--series-1'), s2 = css('--series-2'), s3 = css('--series-3');
   makeChart($('#monthChart'), {

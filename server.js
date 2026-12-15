@@ -131,6 +131,7 @@ function loadAll(user) {
     categories: db.prepare('SELECT * FROM categories ORDER BY kind, sort, name').all(),
     transactions: withShopKey(db.prepare('SELECT id, date, description, amount, kind, category_id, note, account, reimb_from, reimb_amount, reimb_suggested, biz, biz_entity, biz_pct, biz_project, biz_tax, biz_class, split_of, source, import_id, version, created_by, updated_by, updated_at FROM transactions ORDER BY date DESC, id DESC').all()),
     shopNames: db.prepare('SELECT key, name FROM shop_names ORDER BY key').all(),
+    incomeHistory: db.prepare('SELECT category_id, month, amount, source FROM income_history ORDER BY month').all(),
     receipts: R.list(db),
     documents: DOC.list(db),
     entities: db.prepare('SELECT * FROM biz_entities ORDER BY sort, name').all(),
@@ -475,6 +476,24 @@ async function api(req, res, p, user) {
   if (mm && m === 'DELETE') { db.prepare('DELETE FROM biz_assets WHERE id = ?').run(+mm[1]); D.audit(db, user.id, 'asset delete', { id: +mm[1] }); return send(res, 200, { ok: true }); }
 
   // personal tax items: contributions, moving costs, instalments, where you lived
+  // past income for one category from one source: the rows given replace that source's rows (none given clears them)
+  if (p === '/api/income-history' && m === 'PUT') {
+    const b = await json(req, 2e6);
+    const cat = db.prepare("SELECT id FROM categories WHERE id = ? AND kind = 'income'").get(Number(b.category_id));
+    if (!cat) throw bad('Pick an income category');
+    const source = String(b.source || '').trim().slice(0, 80);
+    if (!source) throw bad('Say where these figures come from');
+    const rows = Array.isArray(b.rows) ? b.rows : [];
+    for (const r of rows) if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(r.month || '') || !Number.isFinite(Number(r.amount))) throw bad('Each row needs a month (YYYY-MM) and an amount');
+    const stamp = new Date().toISOString();
+    D.tx(db, () => {
+      db.prepare('DELETE FROM income_history WHERE category_id = ? AND source = ?').run(cat.id, source);
+      const ins = db.prepare('INSERT INTO income_history (category_id, month, amount, source, updated_by, updated_at) VALUES (?, ?, ?, ?, ?, ?)');
+      for (const r of rows) ins.run(cat.id, r.month, Math.round(Number(r.amount) * 100) / 100, source, user.id, stamp);
+    });
+    D.audit(db, user.id, 'income history', { category_id: cat.id, source, months: rows.length });
+    return send(res, 200, { saved: rows.length });
+  }
   if (p === '/api/shop-names' && m === 'PUT') {
     const b = await json(req);
     const key = String(b.key || '').trim().slice(0, 80), name = String(b.name || '').trim().slice(0, 80);

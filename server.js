@@ -108,6 +108,8 @@ function cleanAsset(b) {
   if (!ASSET_CLASSES.includes(cls)) throw bad('Pick a CCA class');
   const months = cls === 'plan' ? Number(b.months) : null;
   if (cls === 'plan' && !(Number.isInteger(months) && months >= 1 && months <= 120)) throw bad('Enter how many months the plan covers');
+  const num = (v, what) => { if (v == null || v === '') return null; const n = Math.round(Number(v) * 100) / 100; if (!(n >= 0 && n < 1e7)) throw bad(`${what} must be a number`); return n; };
+  const gst = num(b.gst, 'GST paid'), reg_value = num(b.reg_value, 'Its value when GST registration started');
   const bought = +date.slice(0, 4);
   const claim_from = b.claim_from == null || b.claim_from === '' ? null : Number(b.claim_from);
   if (claim_from != null && !(Number.isInteger(claim_from) && claim_from >= bought && claim_from <= bought + 50)) throw bad("The first year claimed can't be before the year it was bought");
@@ -115,7 +117,7 @@ function cleanAsset(b) {
   if (entity != null && !db.prepare('SELECT 1 FROM biz_entities WHERE id = ?').get(entity)) throw bad('That business no longer exists');
   const doc_id = b.doc_id == null || b.doc_id === '' ? null : Number(b.doc_id);
   if (doc_id != null && !db.prepare('SELECT 1 FROM documents WHERE id = ?').get(doc_id)) throw bad('That document no longer exists');
-  return { name, date, cost, pct, cls, months, claim_from: claim_from === bought ? null : claim_from, entity, doc_id, note: String(b.note || '').slice(0, 1000) };
+  return { name, date, cost, pct, cls, months, gst, reg_value, claim_from: claim_from === bought ? null : claim_from, entity, doc_id, note: String(b.note || '').slice(0, 1000) };
 }
 
 // ---------- data ----------
@@ -371,6 +373,20 @@ async function api(req, res, p, user) {
       if (through) cur[name] = through; else delete cur[name];
       D.setSetting(db, 'settledThrough', cur);
     }
+    // GST/HST registration, per person: the date it starts, whether sales are zero-rated, and sales by year for years not tracked here
+    if (b.gst && typeof b.gst === 'object') {
+      const person = Number(b.gst.person);
+      if (!db.prepare('SELECT 1 FROM users WHERE id = ?').get(person)) throw bad('Whose GST registration?');
+      const all = { ...(D.getSettings(db).gst || {}) }, cur = { sales: {}, ...(all[person] || {}) };
+      if ('from' in b.gst) { const f = b.gst.from || null; if (f !== null && !/^\d{4}-\d{2}-\d{2}$/.test(f)) throw bad('Pick the date GST registration starts'); cur.from = f; }
+      if ('zeroRated' in b.gst) cur.zeroRated = !!b.gst.zeroRated;
+      if (b.gst.sales && typeof b.gst.sales === 'object') for (const [y, v] of Object.entries(b.gst.sales)) {
+        if (!/^\d{4}$/.test(y)) throw bad('Pick a year');
+        if (v === null || v === '') delete cur.sales[y]; else { const n = Math.round(Number(v) * 100) / 100; if (!(n >= 0 && n < 1e8)) throw bad('Sales must be a number'); cur.sales[y] = n; }
+      }
+      if (cur.from) all[person] = cur; else delete all[person];
+      D.setSetting(db, 'gst', all);
+    }
     if ('dismissed' in b && Array.isArray(b.dismissed)) D.setSetting(db, 'dismissed', b.dismissed.map(String).slice(0, 2000));
     D.audit(db, user.id, 'settings', Object.keys(b));
     return send(res, 200, { ok: true });
@@ -462,8 +478,8 @@ async function api(req, res, p, user) {
   // the equipment list: capital purchases entered directly, with the first year CCA is claimed on each
   if (p === '/api/assets' && m === 'POST') {
     const a = cleanAsset(await json(req));
-    const r = db.prepare('INSERT INTO biz_assets (entity, name, date, cost, pct, cls, months, claim_from, doc_id, note, updated_by, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(a.entity, a.name, a.date, a.cost, a.pct, a.cls, a.months, a.claim_from, a.doc_id, a.note, user.id, new Date().toISOString());
+    const r = db.prepare('INSERT INTO biz_assets (entity, name, date, cost, pct, cls, months, gst, reg_value, claim_from, doc_id, note, updated_by, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(a.entity, a.name, a.date, a.cost, a.pct, a.cls, a.months, a.gst, a.reg_value, a.claim_from, a.doc_id, a.note, user.id, new Date().toISOString());
     D.audit(db, user.id, 'asset add', { id: Number(r.lastInsertRowid), name: a.name });
     return send(res, 200, db.prepare('SELECT * FROM biz_assets WHERE id = ?').get(r.lastInsertRowid));
   }
@@ -472,8 +488,8 @@ async function api(req, res, p, user) {
     const id = +mm[1], cur = db.prepare('SELECT * FROM biz_assets WHERE id = ?').get(id);
     if (!cur) throw bad('Not found', 404);
     const a = cleanAsset({ ...cur, ...(await json(req)) });
-    db.prepare('UPDATE biz_assets SET entity = ?, name = ?, date = ?, cost = ?, pct = ?, cls = ?, months = ?, claim_from = ?, doc_id = ?, note = ?, updated_by = ?, updated_at = ? WHERE id = ?')
-      .run(a.entity, a.name, a.date, a.cost, a.pct, a.cls, a.months, a.claim_from, a.doc_id, a.note, user.id, new Date().toISOString(), id);
+    db.prepare('UPDATE biz_assets SET entity = ?, name = ?, date = ?, cost = ?, pct = ?, cls = ?, months = ?, gst = ?, reg_value = ?, claim_from = ?, doc_id = ?, note = ?, updated_by = ?, updated_at = ? WHERE id = ?')
+      .run(a.entity, a.name, a.date, a.cost, a.pct, a.cls, a.months, a.gst, a.reg_value, a.claim_from, a.doc_id, a.note, user.id, new Date().toISOString(), id);
     D.audit(db, user.id, 'asset edit', { id });
     return send(res, 200, db.prepare('SELECT * FROM biz_assets WHERE id = ?').get(id));
   }

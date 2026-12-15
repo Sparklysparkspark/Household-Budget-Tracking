@@ -473,8 +473,46 @@ export function planShare(a, from, to) {
   return { date: dayStr(lo), vendor: 'Equipment list', what: `${a.name} (${Math.round(share * 1000) / 10}% of a ${a.months}-month plan)`, type: 'expense', line: '9270', cls: null,
     project: '', amount: Math.round(a.cost * share * 100) / 100, pct: a.pct, deductible: Math.round(a.cost * share * a.pct) / 100, tax: null, txId: null, receiptId: null, assetId: a.id, docId: a.doc_id ?? null };
 }
-export function businessReport({ transactions, receipts = [], from, to, project = '', entity = null, person = null, entities = [], shares = [], categories = [], assets = [] }) {
+// ---------- GST/HST input tax credits ----------
+// gst (a setting): { [personId]: { from: 'YYYY-MM-DD', zeroRated, sales: { [year]: amount } } }
+export const gstReg = (gst, person) => (person != null && gst?.[person]?.from ? gst[person] : null);
+export const ITC_RULES = {
+  expense: 'The business share of the GST',
+  capital: 'Equipment used mostly (over 50%) for business: all of its GST',
+  'on hand': 'Owned before registering and still used for business: the GST on its value on the start date',
+  'mostly personal': 'Equipment used half or less for business: no GST back',
+  home: 'Home office costs: no GST back unless the home is used mostly for business',
+  'no GST': 'No claimable GST on this one',
+  before: 'A cost used up before registering: no GST back',
+  missing: 'GST paid not entered yet',
+  'needs value': 'Owned before registering: enter its value on the start date to claim its GST',
+  'not registered': 'Not registered for GST at the time',
+};
+/**
+ * The input tax credit (GST you get back) on one business cost, under the rules for a sole proprietor:
+ * ordinary costs at their business share, equipment all-or-nothing on the over-50% test, nothing on a
+ * home office, and for equipment owned before registering, the GST on its value on the start date.
+ */
+export function itcFor({ type, gst, pct = 100, line = null, date, cost = 0, regValue = null }, regFrom) {
+  if (!regFrom) return { itc: 0, rule: 'not registered' };
+  // the rules that rule a cost out whatever its GST was
+  if (type === 'home') return { itc: 0, rule: 'home' };
+  if (date < regFrom && type !== 'capital') return { itc: 0, rule: 'before' };
+  if (type === 'capital' && !(pct > 50)) return { itc: 0, rule: 'mostly personal' };
+  if (gst == null) return { itc: 0, rule: 'missing' };
+  if (!(gst > 0)) return { itc: 0, rule: 'no GST' };
+  if (date < regFrom) {
+    if (regValue == null) return { itc: 0, rule: 'needs value' };
+    return { itc: Math.round(gst * Math.min(1, cost > 0 ? regValue / cost : 0) * 100) / 100, rule: 'on hand' };
+  }
+  if (type === 'capital') return { itc: Math.round(gst * 100) / 100, rule: 'capital' };
+  return { itc: Math.round(gst * (pct / 100) * (line === '8523' ? 0.5 : 1) * 100) / 100, rule: 'expense' };
+}
+
+export function businessReport({ transactions, receipts = [], from, to, project = '', entity = null, person = null, entities = [], shares = [], categories = [], assets = [], gst = {} }) {
   const owner = new Map(entities.map((e) => [e.id, e.owner]));
+  // GST you get back isn't also a cost for income tax: costs after registration count without it
+  const regFrom = (ent) => gstReg(gst, owner.get(ent))?.from || null;
   const onlyEnt = entities.length === 1 ? entities[0].id : null;
   const keep = (ent) => (entity == null || ent === entity) && (person == null || (ent != null && owner.get(ent) === person));
   const inRange = (d) => d && d >= from && d <= to;
@@ -490,8 +528,10 @@ export function businessReport({ transactions, receipts = [], from, to, project 
     const pct = t.biz_pct ?? 100;
     const line = t.biz === 'expense' ? t.biz_class || '9270' : null;
     const share = (pct / 100) * (line === '8523' ? 0.5 : 1);
+    const g = itcFor({ type: t.biz, gst: t.biz_tax, pct, line, date: t.date }, regFrom(ent));
+    const deductible = t.biz === 'capital' ? (t.amount - g.itc) * (pct / 100) : t.amount * share - g.itc;
     rows.push({ entity: ent, date: t.date, vendor: t.description, what: t.note || '', type: t.biz, line, cls: t.biz === 'capital' ? t.biz_class || '' : null,
-      project: t.biz_project || '', amount: t.amount, pct, deductible: Math.round(t.amount * share * 100) / 100, tax: t.biz_tax ?? null, txId: t.id, receiptId: rcByTx.get(t.id)?.id ?? null });
+      project: t.biz_project || '', amount: t.amount, pct, deductible: Math.round(deductible * 100) / 100, tax: t.biz_tax ?? null, itc: g.itc, itcRule: g.rule, txId: t.id, receiptId: rcByTx.get(t.id)?.id ?? null });
   }
   // a share of whole categories (rent, internet…), for every purchase in them not already marked
   if (!proj) for (const sh of shares) {
@@ -501,8 +541,9 @@ export function businessReport({ transactions, receipts = [], from, to, project 
       if (t.kind !== 'expense' || t.category_id !== sh.category_id || t.biz || !inRange(t.date)) continue;
       if ((sh.from_date && t.date < sh.from_date) || (sh.to_date && t.date > sh.to_date)) continue;
       const home = sh.line === '9945';
+      const g = itcFor({ type: home ? 'home' : 'expense', gst: t.biz_tax, pct: sh.pct, line: sh.line, date: t.date }, regFrom(sh.entity ?? onlyEnt));
       rows.push({ entity: sh.entity ?? onlyEnt, date: t.date, vendor: t.description, what: `${sh.pct}% of ${cname}${home ? ' (home office)' : ''}`, type: home ? 'home' : 'expense', line: sh.line, cls: null,
-        project: '', amount: t.amount, pct: sh.pct, deductible: Math.round(t.amount * sh.pct) / 100, tax: null, txId: t.id, receiptId: rcByTx.get(t.id)?.id ?? null, share: true });
+        project: '', amount: t.amount, pct: sh.pct, deductible: Math.round(t.amount * sh.pct - g.itc * 100) / 100, tax: t.biz_tax ?? null, itc: g.itc, itcRule: g.rule, txId: t.id, receiptId: rcByTx.get(t.id)?.id ?? null, share: true });
     }
   }
   if (!proj) for (const r of receipts) {
@@ -522,19 +563,26 @@ export function businessReport({ transactions, receipts = [], from, to, project 
   }
   // equipment from the equipment list (bought before you tracked it here, or before you started claiming)
   if (!proj) for (const a of assets) {
-    if (a.cls === 'plan') { const r = planShare(a, from, to); if (r && keep(a.entity ?? onlyEnt)) rows.push({ entity: a.entity ?? onlyEnt, ...r }); continue; }
+    const reg = regFrom(a.entity ?? onlyEnt);
+    if (a.cls === 'plan') {
+      const g = itcFor({ type: 'expense', gst: a.gst, pct: a.pct, date: a.date }, reg);
+      const r = planShare(g.itc > 0 ? { ...a, cost: a.cost - a.gst } : a, from, to);
+      if (r && keep(a.entity ?? onlyEnt)) rows.push({ entity: a.entity ?? onlyEnt, ...r });
+      continue;
+    }
     if (!inRange(a.date) || !keep(a.entity ?? onlyEnt)) continue;
+    const g = itcFor({ type: 'capital', gst: a.gst, pct: a.pct, date: a.date, cost: a.cost, regValue: a.reg_value }, reg);
     rows.push({ entity: a.entity ?? onlyEnt, date: a.date, vendor: 'Equipment list', what: a.name, type: 'capital', line: null, cls: a.cls,
-      project: '', amount: a.cost, pct: a.pct, deductible: Math.round(a.cost * a.pct) / 100, tax: null, txId: null, receiptId: null, assetId: a.id, docId: a.doc_id ?? null, claimFrom: a.claim_from ?? null });
+      project: '', amount: a.cost, pct: a.pct, deductible: Math.round((a.cost - g.itc) * a.pct) / 100, tax: a.gst ?? null, itc: g.itc, itcRule: g.rule, txId: null, receiptId: null, assetId: a.id, docId: a.doc_id ?? null, claimFrom: a.claim_from ?? null });
   }
   return rows.sort((a, b) => a.date.localeCompare(b.date));
 }
 
 /** The numbers to fill in for a tax year. */
-export function taxSummary({ transactions, receipts = [], categories, year, entity = null, person = null, entities = [], documents = [], shares = [], assets = [] }) {
+export function taxSummary({ transactions, receipts = [], categories, year, entity = null, person = null, entities = [], documents = [], shares = [], assets = [], gst = {} }) {
   const from = `${year}-01-01`, to = `${year}-12-31`;
-  const rows = businessReport({ transactions, receipts, from, to, entity, person, entities, shares, categories, assets });
-  const everCapital = businessReport({ transactions, receipts, from: '1900-01-01', to, entity, person, entities, assets }).filter((r) => r.type === 'capital');
+  const rows = businessReport({ transactions, receipts, from, to, entity, person, entities, shares, categories, assets, gst });
+  const everCapital = businessReport({ transactions, receipts, from: '1900-01-01', to, entity, person, entities, assets, gst }).filter((r) => r.type === 'capital');
   const owner = new Map(entities.map((e) => [e.id, e.owner]));
   const isBizIncome = (c) => c && c.kind === 'income' && (c.business || c.entity) && (entity == null || c.entity === entity) && (person == null || (c.entity != null && owner.get(c.entity) === person));
   const cat = new Map(categories.map((c) => [c.id, c]));
@@ -563,11 +611,49 @@ export function taxSummary({ transactions, receipts = [], categories, year, enti
     expenseLines: T2125_LINES.filter(([l]) => lines.has(l)).map(([l, label]) => ({ line: l, label, amount: r2(lines.get(l)) })),
     expenses: r2(expenses), netBeforeCCA: r2(income - expenses),
     capital: [...classes.entries()].map(([cls, amount]) => ({ cls, label: classLabel(cls), amount: r2(amount) })).sort((a, b) => b.amount - a.amount),
-    tax: r2(rows.reduce((a, r) => a + (r.tax || 0), 0)), donations: r2(donations), rows,
+    tax: r2(rows.filter((r) => !r.assetId).reduce((a, r) => a + (r.tax || 0), 0)), itc: r2(rows.filter((r) => !r.assetId).reduce((a, r) => a + (r.itc || 0), 0)), donations: r2(donations), rows,
     cca, ccaTotal: r2(ccaTotal), ccaWaiting: waiting, home: r2(home), homeAllowed: r2(homeAllowed), homeCarry: r2(home - homeAllowed),
     homeLines: [...new Set(homeRows.map((r) => r.what))].map((w) => ({ what: w, amount: r2(homeRows.filter((r) => r.what === w).reduce((a, r) => a + r.deductible, 0)) })),
     netIncome: r2(beforeHome - homeAllowed),
     donationReceipts, donationReceipted: r2(donationReceipts.reduce((a, d) => a + (d.amount || 0), 0)),
+  };
+}
+
+/**
+ * One year's GST/HST return (GST34) for a person, from the start of their registration:
+ * sales (line 101), GST charged (103/105), input tax credits (106/108), and the net (109).
+ * Sales come from business income tracked here, or for years before tracking, the amount entered.
+ * Each cost lists the GST paid, the credit and the rule behind it; equipment owned before
+ * registering is claimed on the first return.
+ */
+export function gstReturn({ transactions, receipts = [], categories, entities = [], shares = [], assets = [], person, year, gst = {} }) {
+  const reg = gstReg(gst, person);
+  if (!reg) return null;
+  const from = reg.from > `${year}-01-01` ? reg.from : `${year}-01-01`, to = `${year}-12-31`;
+  if (from > to) return null;
+  const owner = new Map(entities.map((e) => [e.id, e.owner]));
+  const mine = (ent) => ent != null && owner.get(ent) === person;
+  const items = businessReport({ transactions, receipts, from, to, person, entities, shares, categories, assets: [], gst })
+    .map((r) => ({ date: r.date, vendor: r.vendor, what: r.what, gst: r.tax, pct: r.pct, itc: r.itc || 0, rule: r.itcRule || 'missing', txId: r.txId, receiptId: r.receiptId }));
+  for (const a of assets) {
+    if (!mine(a.entity)) continue;
+    const bought = a.date >= from && a.date <= to, onHand = a.date < reg.from && reg.from >= from && reg.from <= to && a.cls !== 'plan';
+    if (!bought && !onHand) continue;
+    const g = itcFor({ type: a.cls === 'plan' ? 'expense' : 'capital', gst: a.gst, pct: a.pct, date: a.date, cost: a.cost, regValue: a.reg_value }, reg.from);
+    items.push({ date: a.date, vendor: 'Equipment list', what: a.name, gst: a.gst ?? null, pct: a.pct, itc: g.itc, rule: g.rule, assetId: a.id, onHand });
+  }
+  items.sort((a, b) => a.date.localeCompare(b.date));
+  const tracked = taxSummary({ transactions, categories, year, person, entities }).incomeRows.filter((t) => t.date >= from).reduce((s, t) => s + t.amount, 0);
+  const entered = reg.sales?.[year] ?? null;
+  const sales = r2(tracked || entered || 0);
+  const l103 = reg.zeroRated ? 0 : r2(sales * 0.05);
+  const l106 = r2(items.reduce((s, i) => s + i.itc, 0));
+  const l109 = r2(l103 - l106);
+  return {
+    year, from, to, regFrom: reg.from, zeroRated: !!reg.zeroRated, sales, salesFrom: tracked ? 'tracked' : entered != null ? 'entered' : 'none',
+    l101: sales, l103, l105: l103, l106, l108: l106, l109, refund: l109 < 0 ? -l109 : 0, owing: l109 > 0 ? l109 : 0,
+    items, missing: items.filter((i) => i.rule === 'missing' || i.rule === 'needs value'),
+    fileBy: `${year + 1}-06-15`, payBy: `${year + 1}-04-30`,
   };
 }
 

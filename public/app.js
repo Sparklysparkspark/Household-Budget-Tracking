@@ -1,4 +1,4 @@
-import { lifeOf, guessLife, shopName, localDay, addDay, formsFor, PROVINCES, businessReport, taxSummary, personalTax, TAX_ITEM_KINDS, taxKindLabel, T2125_LINES, CCA_CLASSES, lineLabel, classLabel, splitGroceryBudget, buildModel, recurring, enrich, money, MONTHS, flowPart } from './finance.js?v=19';
+import { gstReturn, gstReg, ITC_RULES, lifeOf, guessLife, shopName, localDay, addDay, formsFor, PROVINCES, businessReport, taxSummary, personalTax, TAX_ITEM_KINDS, taxKindLabel, T2125_LINES, CCA_CLASSES, lineLabel, classLabel, splitGroceryBudget, buildModel, recurring, enrich, money, MONTHS, flowPart } from './finance.js?v=20';
 import { priceObservations, priceBook, overpaid, storeSavings, unitShow, parseSize, prefKey, STAPLES, WEIGHED } from './prices.js?v=1';
 import { taxPlan } from './tax.js?v=3';
 import { incomeByYear, yearOverYear, LADDERS, percentileOf, describePercentile } from './compare.js?v=1';
@@ -866,7 +866,7 @@ function openTx(id) {
         <label class="field biz-only">Tax line / CCA class<select name="biz_class">${bizClassOptions(t.biz, t.biz_class)}</select></label>
         <label class="field biz-only">Business share %<input type="number" name="biz_pct" min="1" max="100" step="1" value="${t.biz_pct ?? ''}" placeholder="100"><small>e.g. 50 for a phone you also use personally</small></label>
         <label class="field biz-only">Client or project<input type="text" name="biz_project" list="projectList" value="${esc(t.biz_project || '')}" placeholder="Optional"><datalist id="projectList">${[...new Set(state.data.transactions.map((x) => x.biz_project).filter(Boolean))].map((p) => `<option value="${esc(p)}">`).join('')}</datalist></label>
-        <label class="field biz-only">GST/HST paid<input type="number" step="0.01" name="biz_tax" value="${t.biz_tax ?? ''}" placeholder="Optional"><small>For input tax credits, if you're registered</small></label>
+        <label class="field ${(state.data.shares || []).some((s) => s.category_id === t.category_id) ? '' : 'biz-only'}">GST/HST paid<input type="number" step="0.01" name="biz_tax" value="${t.biz_tax ?? ''}" placeholder="Optional"><small>For input tax credits, if you're registered (0 if none you can claim)</small></label>
       </div>
     </fieldset>
     ${splitBlock(t)}
@@ -920,7 +920,7 @@ function openTx(id) {
     if (body.reimb_from) body.reimb_suggested = null;
     body.life_years = v.kind === 'expense' && v.life_years !== '' && v.life_years != null ? +v.life_years : null;
     const biz = v.kind === 'expense' && v.biz_pick ? v.biz || 'expense' : null;
-    Object.assign(body, { biz, biz_entity: biz && /^\d+$/.test(v.biz_pick) ? +v.biz_pick : null, biz_class: biz ? v.biz_class || null : null, biz_pct: biz && v.biz_pct !== '' ? +v.biz_pct : null, biz_project: biz ? v.biz_project || null : null, biz_tax: biz && v.biz_tax !== '' ? +v.biz_tax : null });
+    Object.assign(body, { biz, biz_entity: biz && /^\d+$/.test(v.biz_pick) ? +v.biz_pick : null, biz_class: biz ? v.biz_class || null : null, biz_pct: biz && v.biz_pct !== '' ? +v.biz_pct : null, biz_project: biz ? v.biz_project || null : null, biz_tax: v.biz_tax != null && v.biz_tax !== '' ? +v.biz_tax : null });
     act(async () => {
       if (id) await patch(`/api/transactions/${id}`, { patch: body, version: t.version }); else await post('/api/transactions', body);
       if (id && t.shop_key && v.shop_name != null && v.shop_name.trim() !== (state.shopNames.get(t.shop_key) || '')) await api('/api/shop-names', { method: 'PUT', body: JSON.stringify({ key: t.shop_key, name: v.shop_name }) });
@@ -1489,6 +1489,8 @@ function equipmentCard(entity) {
         <label class="field">Business %<input type="number" id="asPct" min="1" max="100" step="1" value="${ed?.pct ?? 100}"></label>
         <label class="field">CCA class<select id="asCls">${CCA_CLASSES.map(([c, l]) => `<option value="${c}" ${(ed?.cls || '8') === c ? 'selected' : ''}>Class ${c}: ${esc(l)}</option>`).join('')}<option value="plan" ${ed?.cls === 'plan' ? 'selected' : ''}>Service plan or extended warranty (claimed over the months it covers)</option></select></label>
         <label class="field" id="asMonthsF" ${ed?.cls === 'plan' ? '' : 'hidden'}>Months covered<input type="number" id="asMonths" min="1" max="120" step="1" value="${ed?.months ?? 36}"></label>
+        <label class="field">GST paid<input type="number" id="asGst" min="0" step="0.01" value="${ed?.gst ?? ''}" placeholder="from the receipt"></label>
+        <label class="field">Value when GST registration started<input type="number" id="asRegValue" min="0" step="0.01" value="${ed?.reg_value ?? ''}" placeholder="only if owned before"></label>
         <label class="field">First year claimed<input type="number" id="asFrom" min="1990" max="2100" step="1" value="${ed ? claimed(ed) : claimDefault()}"></label>
         <label class="field">Receipt on file<select id="asDoc"><option value="">None</option>${docs.map((x) => `<option value="${x.id}" ${ed?.doc_id === x.id ? 'selected' : ''}>${esc(x.title)}${x.date ? ` (${fmtDate(x.date)})` : ''}</option>`).join('')}</select></label>
         <label class="field">Note<input id="asNote" value="${esc(ed?.note || '')}" placeholder="optional"></label>
@@ -1504,12 +1506,60 @@ function bindEquipment(entity) {
   if ($('#asCancel')) $('#asCancel').onclick = () => { state.assetEdit = null; renderBusiness(); };
   $('#asCls').onchange = () => { $('#asMonthsF').hidden = $('#asCls').value !== 'plan'; };
   $('#asSave').onclick = () => {
-    const body = { name: $('#asName').value, date: $('#asDate').value, cost: $('#asCost').value, pct: $('#asPct').value, cls: $('#asCls').value, months: $('#asCls').value === 'plan' ? +$('#asMonths').value : null,
+    const body = { name: $('#asName').value, date: $('#asDate').value, cost: $('#asCost').value, pct: $('#asPct').value, cls: $('#asCls').value, months: $('#asCls').value === 'plan' ? +$('#asMonths').value : null, gst: $('#asGst').value, reg_value: $('#asRegValue').value,
       claim_from: $('#asFrom').value ? +$('#asFrom').value : null, doc_id: $('#asDoc').value ? +$('#asDoc').value : null, note: $('#asNote').value,
       entity: $('#asEnt') ? +$('#asEnt').value : entity ?? (d.entities || [])[0]?.id ?? null };
     const id = state.assetEdit;
     act(async () => { if (id) await patch(`/api/assets/${id}`, body); else await post('/api/assets', body); state.assetEdit = null; await reload(); }, id ? 'Saved' : 'Added');
   };
+}
+// GST/HST: the registration, and the year's return with the credit on each business cost
+function gstCard(filer, year) {
+  const d = state.data, gst = d.settings?.gst || {}, reg = gstReg(gst, filer.id);
+  const R = reg ? gstReturn({ transactions: d.transactions, receipts: d.receipts, categories: d.categories, entities: d.entities || [], shares: d.shares || [], assets: d.assets || [], person: filer.id, year, gst }) : null;
+  const ruleTag = (i) => `<span class="${i.rule === 'missing' || i.rule === 'needs value' ? 'neg' : 'muted'}">${esc(ITC_RULES[i.rule] || i.rule)}</span>`;
+  const open = (i) => (i.txId ? `<a href="#" data-opentx="${i.txId}">${esc(i.vendor)}</a>` : esc(i.vendor));
+  const line = (n, l, v, b) => `<tr${b ? ' class="total"' : ''}><td class="left">Line ${n} · ${l}</td><td>${v}</td></tr>`;
+  return `<div class="card no-print-controls" id="bzGst">
+      <div class="section-title"><div><h2>GST/HST · ${esc(filer.display_name)}</h2><p>GST registration covers the person, so every business they own is on one return. You have to register once sales pass $30,000 over four calendar quarters in a row (zero-rated sales count); registration starts after the end of the month following that quarter.</p></div></div>
+      <div class="form-grid asset-form">
+        <label class="field">Registered from<input type="date" id="gstFrom" value="${reg?.from || ''}"></label>
+        <label class="check"><input type="checkbox" id="gstZero" ${reg?.zeroRated ? 'checked' : ''}> My sales are zero-rated (for example, services to a business outside Canada), so I charge 0%</label>
+        <p><button type="button" class="btn" id="gstSave">Save</button></p>
+      </div>
+      ${!reg ? '<p class="meta">Not registered. Enter the date your registration starts to see your returns and the GST you get back.</p>' : !R ? `<p class="meta">Registration starts ${fmtDate(reg.from)}, after ${year}.</p>` : `
+      <h3 style="margin-top:12px">Return for ${fmtDate(R.from)} to ${fmtDate(R.to)} (GST34, filed once a year)</h3>
+      <div class="grid-2"><div>
+        <table><tbody>
+          ${line(101, 'Sales and other revenue', m2(R.l101))}
+          ${line(103, 'GST/HST collected', m2(R.l103))}
+          ${line(105, 'Total GST/HST and adjustments', m2(R.l105))}
+          ${line(106, 'Input tax credits (GST you paid on business costs)', m2(R.l106))}
+          ${line(108, 'Total input tax credits', m2(R.l108))}
+          ${line(109, 'Net tax', m2(R.l109), true)}
+          ${R.refund ? line(114, 'Refund claimed', `<b>${m2(R.refund)}</b>`, true) : R.owing ? line(115, 'Amount to pay', `<b>${m2(R.owing)}</b>`, true) : ''}
+        </tbody></table>
+        <p class="meta">File by ${fmtDate(R.fileBy)}${R.owing ? `; pay by ${fmtDate(R.payBy)}` : ''}. Online through CRA My Business Account (GST/HST NETFILE).</p>
+      </div><div>
+        ${R.salesFrom === 'tracked' ? `<p class="meta">Line 101 is the business income tracked here from ${fmtDate(R.from)}.</p>` : `
+        <label class="field">Sales from ${fmtDate(R.from)} to ${fmtDate(R.to)} (not tracked here)<input type="number" id="gstSales" min="0" step="0.01" value="${reg.sales?.[year] ?? ''}"></label>
+        <p><button type="button" class="btn small" id="gstSalesSave">Save sales</button></p>`}
+        ${R.missing.length ? `<p class="notice">${R.missing.length} business cost${R.missing.length === 1 ? ' needs' : 's need'} the GST paid (or the value on the start date) before the credits are complete.</p>` : ''}
+        <p class="meta">GST you get back isn't also an expense: costs after the start date count without it in the tax summary.</p>
+      </div></div>
+      ${R.items.length ? `<div class="table-wrap"><table><thead><tr><th class="left">Date</th><th class="left">Bought from</th><th class="left">What</th><th>GST paid</th><th>Business %</th><th>Credit</th><th class="left">Why</th></tr></thead><tbody>
+        ${R.items.map((i) => `<tr><td class="left nowrap">${fmtDate(i.date)}</td><td class="left">${open(i)}</td><td class="left wrap">${esc(i.what)}${i.onHand ? ' <span class="muted">(owned on the start date)</span>' : ''}</td><td>${i.gst == null ? '<span class="neg">?</span>' : m2(i.gst)}</td><td>${i.pct}%</td><td>${m2(i.itc)}</td><td class="left wrap">${ruleTag(i)}</td></tr>`).join('')}
+        <tr class="total"><td class="left" colspan="5">Line 106 · input tax credits</td><td>${m2(R.l106)}</td><td></td></tr>
+      </tbody></table></div>` : ''}
+      <p class="meta">Enter the GST on each cost from its receipt: open the purchase and fill in "GST/HST paid" (0 if there was none you can claim, such as a cost billed to someone else or charged by a foreign online service). For the equipment list, edit the item.</p>`}
+    </div>`;
+}
+function bindGst(filer, year) {
+  const el = $('#bzGst');
+  if (!el) return;
+  $('#gstSave').onclick = () => act(async () => { await post('/api/settings', { gst: { person: filer.id, from: $('#gstFrom').value || null, zeroRated: $('#gstZero').checked } }); await reload(); }, 'Saved');
+  if ($('#gstSalesSave')) $('#gstSalesSave').onclick = () => act(async () => { await post('/api/settings', { gst: { person: filer.id, sales: { [year]: $('#gstSales').value } } }); await reload(); }, 'Saved');
+  $$('[data-opentx]', el).forEach((a) => (a.onclick = (e) => { e.preventDefault(); openTx(+a.dataset.opentx); }));
 }
 // personal tax items: things on your return that aren't part of the business statement
 function personalCard(filer, year) {
@@ -1595,7 +1645,7 @@ function taxCard(filer, year) {
 // the return, section by section in the order tax software asks, with the number for each box
 function checklistCard(filer, year) {
   const d = state.data, ents = (d.entities || []).filter((e) => e.owner === filer.id || e.owner == null);
-  const base = { transactions: d.transactions, receipts: d.receipts, categories: d.categories, documents: d.documents || [], year, entities: d.entities || [], shares: d.shares || [], assets: d.assets || [] };
+  const base = { transactions: d.transactions, receipts: d.receipts, categories: d.categories, documents: d.documents || [], year, entities: d.entities || [], shares: d.shares || [], assets: d.assets || [], gst: d.settings?.gst || {} };
   const biz = ents.map((e) => ({ e, S: taxSummary({ ...base, entity: e.id }) })).filter(({ S }) => S.income || S.rows.length || S.cca.length);
   const P = personalTax({ items: d.taxItems || [], transactions: d.transactions, year, person: filer.id, incomeRows: biz.flatMap(({ S }) => S.incomeRows) });
   const row = (label, value, hint = '') => `<tr><td class="left">${label}${hint ? `<div class="muted">${hint}</div>` : ''}</td><td class="nowrap">${value}</td></tr>`;
@@ -1653,7 +1703,7 @@ function renderBusiness() {
   const B = state.biz || (state.biz = { year: years.includes(state.model.year) ? state.model.year : thisYear, from: '', to: '', project: '', photos: true, entity: null, person: null });
   const from = B.from || `${B.year}-01-01`, to = B.to || `${B.year}-12-31`;
   const ents = d.entities || [];
-  const scope = { entity: B.entity, person: B.person, entities: ents, shares: d.shares || [], categories: d.categories, assets: d.assets || [] };
+  const scope = { entity: B.entity, person: B.person, entities: ents, shares: d.shares || [], categories: d.categories, assets: d.assets || [], gst: d.settings?.gst || {} };
   const rows = businessReport({ transactions: d.transactions, receipts: d.receipts, from, to, project: B.project, ...scope });
   const S = taxSummary({ transactions: d.transactions, receipts: d.receipts, categories: d.categories, year: B.year, documents: d.documents || [], ...scope });
   const unassigned = ents.length > 1 ? businessReport({ transactions: d.transactions, receipts: d.receipts, from, to, entities: ents }).filter((r) => r.entity == null).length : 0;
@@ -1730,7 +1780,7 @@ function renderBusiness() {
             <p class="meta">Purchases on or after Apr 16, 2024 in classes 44, 46 and 50 may qualify for immediate expensing if that measure became law; ask your accountant before claiming more than shown.</p>` : (S.ccaWaiting.length ? '' : '<p class="meta">No equipment bought for this business yet.</p>')}
           ${S.ccaWaiting.length ? `<p class="meta">Not claimed until a later year (from the equipment list): ${S.ccaWaiting.map((w) => `${esc(w.what)} ${m2(w.amount)} from ${w.from}`).join(' · ')}.</p>` : ''}
           <h3 style="margin-top:14px">GST/HST paid on business purchases</h3>
-          <p>${S.tax ? `<b>${m2(S.tax)}</b> (input tax credits, if you're registered for GST/HST)` : '<span class="meta">None entered.</span>'}</p>
+          <p>${S.tax ? `<b>${m2(S.tax)}</b>${S.itc ? `, of which <b>${m2(S.itc)}</b> comes back as input tax credits. The expenses above already leave that part out.` : ' (input tax credits, if you\'re registered for GST/HST)'}` : '<span class="meta">None entered.</span>'}</p>
           <h3 style="margin-top:14px">Charitable donations</h3>
           <p>${S.donations ? `<b>${m2(S.donations)}</b> given in ${S.year} (your "Giving" categories).` : '<span class="meta">No giving recorded for this year.</span>'}</p>
           ${(() => { const dr = S.donationReceipts, sum = S.donationReceipted;
@@ -1739,7 +1789,7 @@ function renderBusiness() {
         </div>
       </div>
     </div>
-    ${filer ? personalCard(filer, B.year) + taxCard(filer, B.year) + checklistCard(filer, B.year) : ''}`;
+    ${filer ? gstCard(filer, B.year) + personalCard(filer, B.year) + taxCard(filer, B.year) + checklistCard(filer, B.year) : ''}`;
   const set = (k, v) => { B[k] = v; renderBusiness(); };
   if ($('#bzEntity')) $('#bzEntity').onchange = (e) => { B.person = null; set('entity', e.target.value ? +e.target.value : null); };
   if ($('#bzPerson')) $('#bzPerson').onchange = (e) => { B.entity = null; set('person', e.target.value ? +e.target.value : null); };
@@ -1751,7 +1801,7 @@ function renderBusiness() {
   $('#bzAddContract').onclick = () => openDoc(null, { kind: 'contract', entity: B.entity });
   $$('#bzContracts [data-doc]', el).forEach((b) => (b.onclick = () => openDoc(+b.dataset.doc)));
   bindEquipment(B.entity);
-  if (filer) bindPersonal(filer, B.year);
+  if (filer) { bindPersonal(filer, B.year); bindGst(filer, B.year); }
   $('#bzPhotos').onchange = (e) => set('photos', e.target.checked);
   $$('[data-rc]', el).forEach((b) => (b.onclick = () => openReceipt(+b.dataset.rc)));
   $('#bzPrint').onclick = () => window.print();

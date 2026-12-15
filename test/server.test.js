@@ -382,6 +382,9 @@ test('the equipment list: add, check, edit, remove', async () => {
   const plan = await add({ cls: 'plan', months: 36 });
   assert.deepEqual([plan.body.cls, plan.body.months], ['plan', 36]);
   assert.equal((await add({ months: 36 })).body.months, null); // only plans keep months
+  const g = await add({ gst: 37.5, reg_value: 400 });
+  assert.deepEqual([g.body.gst, g.body.reg_value], [37.5, 400]);
+  assert.equal((await add({ gst: -1 })).status, 400);
   const p = await req(`/api/assets/${r.body.id}`, { method: 'PATCH', body: { pct: 90, note: 'Office chair' } });
   assert.deepEqual([p.body.pct, p.body.note, p.body.name], [90, 'Office chair', 'Chair']);
   assert.ok((await req('/api/data')).body.assets.some((a) => a.id === r.body.id));
@@ -389,6 +392,17 @@ test('the equipment list: add, check, edit, remove', async () => {
   assert.equal((await req('/api/data')).body.assets.find((a) => a.id === r.body.id).entity, null);
   await req(`/api/assets/${r.body.id}`, { method: 'DELETE' });
   assert.ok(!(await req('/api/data')).body.assets.some((a) => a.id === r.body.id));
+});
+
+test('GST registration settings', async () => {
+  const me = (await req('/api/data')).body.me.id;
+  assert.equal((await req('/api/settings', { method: 'POST', body: { gst: { person: me, from: 'May' } } })).status, 400);
+  assert.equal((await req('/api/settings', { method: 'POST', body: { gst: { person: 9999, from: '2025-05-01' } } })).status, 400);
+  await req('/api/settings', { method: 'POST', body: { gst: { person: me, from: '2025-05-01', zeroRated: true } } });
+  await req('/api/settings', { method: 'POST', body: { gst: { person: me, sales: { 2025: '20000.5' } } } });
+  assert.deepEqual((await req('/api/data')).body.settings.gst[me], { sales: { 2025: 20000.5 }, from: '2025-05-01', zeroRated: true });
+  await req('/api/settings', { method: 'POST', body: { gst: { person: me, from: null } } });
+  assert.equal((await req('/api/data')).body.settings.gst[me], undefined);
 });
 
 test('personal tax items: add, check, edit, remove', async () => {

@@ -1,4 +1,4 @@
-import { taxSummary, personalTax } from './finance.js?v=19';
+import { taxSummary, personalTax } from './finance.js?v=20';
 
 // Estimated income tax for a self-employed person in Canada: federal + provincial tax and CPP on business income.
 // An estimate to plan with, not a return. Rates change every January: add the new year to RATES when they're published.
@@ -96,7 +96,7 @@ const daysIn = (y) => ((y % 4 === 0 && y % 100 !== 0) || y % 400 === 0 ? 366 : 3
  */
 export function taxPlan(data, { person, year, asOf }) {
   const ents = (data.entities || []).filter((e) => e.owner === person);
-  const base = { transactions: data.transactions, receipts: data.receipts || [], categories: data.categories, documents: data.documents || [], year, entities: data.entities || [], shares: data.shares || [], assets: data.assets || [] };
+  const base = { transactions: data.transactions, receipts: data.receipts || [], categories: data.categories, documents: data.documents || [], year, entities: data.entities || [], shares: data.shares || [], assets: data.assets || [], gst: data.settings?.gst || {} };
   const biz = ents.map((e) => taxSummary({ ...base, entity: e.id })).filter((S) => S.income);
   if (!biz.length) return null;
   const rows = biz.flatMap((S) => S.incomeRows);

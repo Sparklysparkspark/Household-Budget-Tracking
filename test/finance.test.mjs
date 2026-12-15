@@ -300,6 +300,55 @@ test('a prepaid service plan is an expense spread over the months it covers', as
   assert.equal(S.expenses, S.rows[0].deductible);
 });
 
+test('GST: input tax credits by rule, costs net of them, and the return', async () => {
+  const { itcFor, taxSummary, gstReturn } = await import('../public/finance.js');
+  const reg = '2025-05-01';
+  assert.deepEqual(itcFor({ type: 'expense', gst: 10, pct: 60, date: '2026-01-05' }, reg), { itc: 6, rule: 'expense' });
+  assert.equal(itcFor({ type: 'expense', gst: 10, pct: 100, line: '8523', date: '2026-01-05' }, reg).itc, 5); // meals: half
+  assert.deepEqual(itcFor({ type: 'capital', gst: 80, pct: 70, date: '2026-03-01' }, reg), { itc: 80, rule: 'capital' }); // over 50%: all of it
+  assert.deepEqual(itcFor({ type: 'capital', gst: 80, pct: 20, date: '2026-03-01' }, reg), { itc: 0, rule: 'mostly personal' });
+  assert.equal(itcFor({ type: 'home', gst: 10, pct: 19, date: '2026-03-01' }, reg).rule, 'home');
+  assert.equal(itcFor({ type: 'expense', gst: null, date: '2026-03-01' }, reg).rule, 'missing');
+  assert.equal(itcFor({ type: 'expense', gst: 0, date: '2026-03-01' }, reg).rule, 'no GST');
+  assert.equal(itcFor({ type: 'expense', gst: 10, date: '2025-04-01' }, reg).rule, 'before');
+  assert.equal(itcFor({ type: 'capital', gst: 40, pct: 100, date: '2024-05-01', cost: 800 }, reg).rule, 'needs value');
+  assert.deepEqual(itcFor({ type: 'capital', gst: 40, pct: 100, date: '2024-05-01', cost: 800, regValue: 400 }, reg), { itc: 20, rule: 'on hand' });
+  assert.equal(itcFor({ type: 'expense', gst: 10, date: '2026-01-05' }, null).rule, 'not registered');
+
+  const ents = [{ id: 1, name: 'Contracting', owner: 1 }];
+  const cats = [{ id: 5, name: 'Contract pay', kind: 'income', role: 'earned', entity: 1 }, { id: 6, name: 'Internet', kind: 'expense', role: 'spending' }];
+  const transactions = [
+    { id: 1, date: '2026-02-01', kind: 'income', amount: 10000, category_id: 5 },
+    { id: 2, date: '2026-03-01', kind: 'expense', amount: 1050, biz: 'capital', biz_class: '50', biz_pct: 70, biz_entity: 1, biz_tax: 50, description: 'Phone' },
+    { id: 3, date: '2026-03-02', kind: 'expense', amount: 105, biz: 'expense', biz_class: '8810', biz_entity: 1, biz_tax: 5, description: 'Supplies' },
+    { id: 4, date: '2026-03-03', kind: 'expense', amount: 112, category_id: 6, biz_tax: 5, description: 'Internet bill' },
+  ];
+  const shares = [{ id: 1, entity: 1, category_id: 6, pct: 60, line: '9220' }];
+  const assets = [{ id: 1, entity: 1, name: 'Desk', date: '2024-05-10', cost: 840, pct: 100, cls: '8', gst: 40, reg_value: 420, claim_from: 2026 }];
+  const gst = { 1: { from: reg, zeroRated: true, sales: { 2025: 20000 } } };
+  const base = { transactions, categories: cats, entities: ents, shares, assets };
+  // income tax: costs count without the GST that comes back
+  const plain = taxSummary({ ...base, year: 2026 }), net = taxSummary({ ...base, year: 2026, gst });
+  const row = (S, id) => S.rows.find((r) => r.txId === id);
+  assert.equal(row(plain, 3).deductible, 105);
+  assert.equal(row(net, 3).deductible, 100);
+  assert.equal(row(net, 2).deductible, 700); // (1050 - 50) x 70%
+  assert.equal(row(net, 4).deductible, Math.round((112 * 0.6 - 3) * 100) / 100);
+  assert.equal(net.itc, 50 + 5 + 3);
+  // the first return (May to Dec 2025): sales entered, the desk owned on the start date
+  const r25 = gstReturn({ ...base, person: 1, year: 2025, gst });
+  assert.deepEqual([r25.from, r25.l101, r25.l103, r25.l106, r25.refund, r25.salesFrom], ['2025-05-01', 20000, 0, 20, 20, 'entered']);
+  assert.ok(r25.items.some((i) => i.onHand && i.itc === 20));
+  // 2026: tracked sales, the three costs
+  const r26 = gstReturn({ ...base, person: 1, year: 2026, gst });
+  assert.deepEqual([r26.l101, r26.l106, r26.l109, r26.salesFrom], [10000, 58, -58, 'tracked']);
+  assert.equal(r26.items.some((i) => i.onHand), false);
+  // not zero-rated: 5% charged on sales
+  assert.equal(gstReturn({ ...base, person: 1, year: 2026, gst: { 1: { ...gst[1], zeroRated: false } } }).l103, 500);
+  assert.equal(gstReturn({ ...base, person: 1, year: 2024, gst }), null);
+  assert.equal(gstReturn({ ...base, person: 2, year: 2026, gst }), null);
+});
+
 test('personal tax items: totals, moving costs and the province split', async () => {
   const { personalTax } = await import('../public/finance.js');
   const items = [

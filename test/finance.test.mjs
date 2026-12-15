@@ -299,3 +299,45 @@ test('personal tax items: totals, moving costs and the province split', async ()
   assert.deepEqual(P.moved, { date: '2026-05-01', to: 'BC', from: 'AB' });
   assert.deepEqual(P.split, [{ province: 'BC', income: 2000 }, { province: 'AB', income: 1500 }]);
 });
+
+test('tax estimate: CPP, tuition, deductions, province split', async () => {
+  const { estimateTax, cppSelfEmployed, ratesFor } = await import('../public/tax.js');
+  const R = ratesFor(2026);
+  // CPP at the ceilings: (74,600 − 3,500) × 11.9% + (85,000 − 74,600) × 8%
+  assert.equal(cppSelfEmployed(120000, R.cpp).total, 9292.9);
+  assert.equal(cppSelfEmployed(3000, R.cpp).total, 0);
+  const base = { year: 2026, netBusiness: 111276, province: 'BC' };
+  const plain = estimateTax(base);
+  const fhsa = estimateTax({ ...base, deductions: { fhsa: 16000 } });
+  assert.ok(plain.total - fhsa.total > 4000 && plain.total - fhsa.total < 5000);   // ~28% back on $16k
+  const tuition = estimateTax({ ...base, tuition: 33538 });
+  assert.equal(tuition.tuitionUsed, 33538);
+  assert.ok(Math.abs(plain.federal - tuition.federal - 33538 * 0.14) < 0.01);
+  const small = estimateTax({ ...base, netBusiness: 20000, tuition: 33538 });
+  assert.equal(small.federal, 0);                                                  // tuition only used as far as needed
+  assert.ok(small.tuitionLeft > 0);
+  const split = estimateTax({ ...base, split: [{ province: 'AB', share: 1 }, { province: 'BC', share: 3 }] });
+  assert.deepEqual(split.provincial.map((p) => [p.province, p.share]), [['AB', 0.25], ['BC', 0.75]]);
+  assert.ok(estimateTax({ ...base, instalments: 5000 }).owing === r(plain.total - 5000));
+  assert.deepEqual(estimateTax({ ...base, year: 2031 }).rates, { year: 2026, exact: false });  // falls back to the latest rates
+  function r(n) { return Math.round(n * 100) / 100; }
+});
+
+test('tax plan: projects a part year and sets the set-aside rate', async () => {
+  const { taxPlan } = await import('../public/tax.js');
+  const data = {
+    users: [{ id: 1, province: 'BC' }], entities: [{ id: 1, owner: 1, name: 'Work' }],
+    categories: [{ id: 5, kind: 'income', role: 'earned', name: 'Client', business: 1, entity: 1 }],
+    transactions: [{ id: 1, date: '2026-01-15', amount: 30000, kind: 'income', category_id: 5 }, { id: 2, date: '2026-06-15', amount: 30000, kind: 'income', category_id: 5 }],
+    taxItems: [{ id: 1, person: 1, year: 2026, kind: 'tuition_carry', amount: 1000 }],
+  };
+  const half = taxPlan(data, { person: 1, year: 2026, asOf: '2026-07-01' });
+  assert.ok(half.projected && half.projGross > 110000 && half.projGross < 125000);
+  assert.ok(half.rate > 0.15 && half.rate < 0.35);
+  assert.equal(half.setAsideSoFar, Math.round(60000 * half.rate * 100) / 100);
+  assert.equal(half.estimate.tuitionUsed, 1000);
+  const full = taxPlan(data, { person: 1, year: 2026, asOf: '2027-02-01' });
+  assert.ok(!full.projected && full.projGross === 60000);
+  assert.ok(taxPlan(data, { person: 1, year: 2027, asOf: '2027-02-01' }) === null);   // no income that year
+  assert.ok(taxPlan({ ...data, taxItems: [] }, { person: 1, year: 2026, asOf: '2027-02-01' }).missingTuition);
+});

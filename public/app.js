@@ -1,4 +1,5 @@
-import { formsFor, PROVINCES, businessReport, taxSummary, personalTax, TAX_ITEM_KINDS, taxKindLabel, T2125_LINES, CCA_CLASSES, lineLabel, classLabel, splitGroceryBudget, buildModel, recurring, enrich, money, MONTHS, flowPart } from './finance.js?v=10';
+import { formsFor, PROVINCES, businessReport, taxSummary, personalTax, TAX_ITEM_KINDS, taxKindLabel, T2125_LINES, CCA_CLASSES, lineLabel, classLabel, splitGroceryBudget, buildModel, recurring, enrich, money, MONTHS, flowPart } from './finance.js?v=11';
+import { taxPlan } from './tax.js?v=1';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -177,9 +178,23 @@ function makeChart(canvas, config, meta = {}) {
 const bar = (o) => ({ type: 'bar', borderRadius: 3, borderSkipped: 'start', borderWidth: 0, categoryPercentage: 0.72, barPercentage: 0.92, ...o });
 
 // ---------- overview ----------
+// tax estimates for everyone who owns a business, for a year (null entries dropped)
+function taxPlans(year) {
+  const d = state.data, asOf = d.transactions.reduce((m, t) => (t.date > m ? t.date : m), '');
+  const owners = [...new Set((d.entities || []).map((e) => e.owner).filter(Boolean))];
+  return owners.map((person) => taxPlan(d, { person, year, asOf })).filter(Boolean);
+}
+const afterTaxOn = () => localStorage.getItem('afterTax') !== '0';
 function renderOverview() {
-  const M = state.model, A = M.avg, T = M.tithe;
+  const M = state.model, T = M.tithe;
   const el = $('#tab-overview');
+  // business income has no tax taken off: estimate it and, if asked, show income and savings after it
+  const plans = taxPlans(M.year), AT = plans.length > 0 && afterTaxOn();
+  const taxIn = (key) => plans.reduce((a, p) => a + p.rate * (p.byMonth.get(key) || 0), 0);
+  const doneTax = M.months.filter((m) => m.complete).reduce((a, m) => a + taxIn(m.key), 0) / (M.avg.months || 1);
+  const A = AT ? { ...M.avg, earned: M.avg.earned - doneTax, income: M.avg.income - doneTax, saved: M.avg.saved - doneTax } : M.avg;
+  if (AT) A.savingsRate = A.income ? A.saved / A.income : null;
+  const setAside = plans.reduce((a, p) => a + p.setAsideSoFar, 0), bill = plans.reduce((a, p) => a + p.estimate.owing, 0);
   const top = M.insights.slice(0, 3);
   const catRows = M.categories.filter((c) => c.ytd || c.budget).map((c) => {
     const ratio = c.budget ? c.avg / c.budget : null;
@@ -197,17 +212,19 @@ function renderOverview() {
 
   el.innerHTML = `
     ${M.uncategorized ? `<div class="banner">${M.uncategorized} transaction${M.uncategorized === 1 ? ' needs' : 's need'} a category. <a href="#transactions" data-view="uncat">Sort them →</a></div>` : ''}
-    <div class="group-label">${M.year} · monthly averages over ${A.months} finished month${A.months === 1 ? '' : 's'}</div>
-    <div class="kpis">
-      <div class="kpi"><div class="label">Earned income</div><div class="value">${m0(A.earned)}</div><div class="sub">a month · ${m0(M.ytd.earned)} so far this year</div></div>
+    <div class="group-label">${M.year} · monthly averages over ${A.months} finished month${A.months === 1 ? '' : 's'}${plans.length ? ` · <label class="check" style="display:inline-flex;text-transform:none;letter-spacing:0"><input type="checkbox" id="ovAfterTax" ${AT ? 'checked' : ''}> after tax</label>` : ''}</div>
+    <div class="kpis${plans.length ? ' five' : ''}">
+      <div class="kpi"><div class="label">Earned income${AT ? ' after tax' : ''}</div><div class="value">${m0(A.earned)}</div><div class="sub">a month · ${AT ? `${m0(M.avg.earned)} before tax · ` : ''}${m0(M.ytd.earned)} so far this year${AT ? ' before tax' : ''}</div></div>
       <div class="kpi"><div class="label">Your spending</div><div class="value">${m0(A.spending)}</div><div class="sub">a month. Leaves out ${m0(A.flowOut)}/mo of purchases that were paid back (a plain total would say ${m0(A.gross)})</div></div>
-      <div class="kpi"><div class="label">Saved</div><div class="value">${m0(A.saved)}</div><div class="sub">a month · ${pct(A.savingsRate)} of income, after spending and giving</div></div>
+      <div class="kpi"><div class="label">Saved</div><div class="value">${m0(A.saved)}</div><div class="sub">a month · ${pct(A.savingsRate)} of income, after ${AT ? 'tax, ' : ''}spending and giving</div></div>
       <div class="kpi tithe"><div class="label">Tithe (${pct(T.pct)} of earned income)</div><div class="value">${m0(T.owedYTD)}</div>
         <div class="sub">${T.hasGivingCategory ? `${m0(T.givenYTD)} given · <b class="${T.balance > 1 ? 'neg' : 'pos'}">${T.balance > 1 ? `${m0(T.balance)} left` : T.balance < -1 ? `${m0(-T.balance)} ahead` : 'all given'}</b>` : 'Add a "Giving" category in Settings to track what you give'}${T.thisMonthOwed != null ? `<br>This month: ${m0(T.thisMonthOwed)} on ${m0(T.thisMonthOwed / T.pct)} earned so far` : ''}</div></div>
+      ${plans.length ? `<div class="kpi"><div class="label">Tax to set aside</div><div class="value">${m0(setAside)}</div>
+        <div class="sub">${plans.map((p) => `${pct(p.rate, 1)} of ${esc(state.users.get(p.person) || '')}'s business income`).join(' · ')} so far this year<br>Estimated ${M.year} bill ${m0(bill)}${plans.some((p) => p.projected) ? ' (full year)' : ''}, due Apr 30, ${M.year + 1} · <a href="#business">details</a></div></div>` : ''}
     </div>
 
     <div class="card">
-      <div class="section-title"><div><h2>Month by month · ${M.year}</h2><p>Earned income, your own spending (paid-back purchases left out), and giving. Tap or hover over a month for details.</p></div></div>
+      <div class="section-title"><div><h2>Month by month · ${M.year}</h2><p>Earned income${AT ? ' (after the tax to set aside on business income)' : ''}, your own spending (paid-back purchases left out), and giving. Tap or hover over a month for details.</p></div></div>
       <div class="chart-wrap"><canvas id="monthChart" aria-label="Income, spending and giving by month"></canvas></div>
       <div class="legend"><span><i class="swatch" style="background:var(--series-1)"></i>Earned income</span><span><i class="swatch" style="background:var(--series-2)"></i>Your spending</span><span><i class="swatch" style="background:var(--series-3)"></i>Giving</span><span><i class="swatch line"></i>Tithe owed</span></div>
     </div>
@@ -250,13 +267,13 @@ function renderOverview() {
       labels: MONTHS,
       datasets: [
         { type: 'line', label: 'Tithe owed', data: M.months.map((m) => (m.hasData ? m.titheOwed : null)), borderColor: css('--target'), borderDash: [5, 4], borderWidth: 2, pointRadius: 0, pointHoverRadius: 4, order: 0 },
-        bar({ label: 'Earned income', data: M.months.map((m) => (m.hasData ? m.earned : null)), backgroundColor: s1, order: 1 }),
+        bar({ label: AT ? 'Earned income after tax' : 'Earned income', data: M.months.map((m) => (m.hasData ? m.earned - (AT ? taxIn(m.key) : 0) : null)), backgroundColor: s1, order: 1 }),
         bar({ label: 'Your spending', data: M.months.map((m) => (m.hasData ? m.spending : null)), backgroundColor: s2, order: 1 }),
         bar({ label: 'Giving', data: M.months.map((m) => (m.hasData ? m.giving : null)), backgroundColor: s3, order: 1 }),
       ],
     },
     options: chartOpts(),
-  }, { extra: (i) => { const m = M.months[i]; return m.hasData ? `<div class="t-sep"></div><div class="t-row"><span class="k">Saved</span><span class="v">${m0(m.saved)}</span></div>${m.flowOut ? `<div class="t-row"><span class="k">Paid for others (left out)</span><span class="v">${m0(m.flowOut)}</span></div>` : ''}${m.reimbIn ? `<div class="t-row"><span class="k">Paid back to you (left out)</span><span class="v">${m0(m.reimbIn)}</span></div>` : ''}${m.otherIn ? `<div class="t-row"><span class="k">Other money in</span><span class="v">${m0(m.otherIn)}</span></div>` : ''}` : ''; } });
+  }, { extra: (i) => { const m = M.months[i]; const tx = AT ? taxIn(m.key) : 0; return m.hasData ? `<div class="t-sep"></div>${tx ? `<div class="t-row"><span class="k">Tax set aside</span><span class="v">${m0(tx)}</span></div>` : ''}<div class="t-row"><span class="k">Saved${AT ? ' after tax' : ''}</span><span class="v">${m0(m.saved - tx)}</span></div>${m.flowOut ? `<div class="t-row"><span class="k">Paid for others (left out)</span><span class="v">${m0(m.flowOut)}</span></div>` : ''}${m.reimbIn ? `<div class="t-row"><span class="k">Paid back to you (left out)</span><span class="v">${m0(m.reimbIn)}</span></div>` : ''}${m.otherIn ? `<div class="t-row"><span class="k">Other money in</span><span class="v">${m0(m.otherIn)}</span></div>` : ''}` : ''; } });
   makeChart($('#titheChart'), {
     type: 'line',
     data: { labels: MONTHS, datasets: [
@@ -266,6 +283,7 @@ function renderOverview() {
     options: chartOpts(),
   });
   $$('tr[data-cat]', el).forEach((tr) => (tr.onclick = () => { state.tx = { ...state.tx, cat: tr.dataset.cat, view: 'all', month: '', since: '', ids: null }; location.hash = 'transactions'; }));
+  if ($('#ovAfterTax')) $('#ovAfterTax').onchange = (e) => { localStorage.setItem('afterTax', e.target.checked ? '1' : '0'); renderOverview(); };
   bindInsightButtons(el);
   bindViewLinks(el);
 }
@@ -1110,6 +1128,38 @@ function bindPersonal(filer, year) {
     act(async () => { if (id) await patch(`/api/tax-items/${id}`, body); else await post('/api/tax-items', body); state.taxEdit = null; state.taxKind = null; await reload(); }, id ? 'Saved' : 'Added');
   };
 }
+// estimated tax for the year, from the business numbers and personal items
+function taxCard(filer, year) {
+  const p = taxPlans(year).find((x) => x.person === filer.id);
+  if (!p) return '';
+  const E = p.estimate, row = (l, v, hint = '', cls = '') => `<tr class="${cls}"><td class="left" style="white-space:normal">${l}${hint ? `<div class="muted">${hint}</div>` : ''}</td><td class="nowrap">${v}</td></tr>`;
+  const D = E.deductions;
+  return `<div class="card no-print-controls" id="bzTax">
+      <div class="section-title"><div><h2>Estimated tax · ${esc(filer.display_name)} · ${year}</h2><p>No tax comes off business income when it's paid, so this is what to set aside for the April bill. An estimate to plan with, using ${E.rates.year} rates${E.rates.exact ? '' : ` (${year} rates aren't in the app yet)`}.</p></div></div>
+      <div class="grid-2"><div>
+      <div class="table-wrap"><table><tbody>
+        ${row(`Net business income${p.projected ? ' (projected for the full year)' : ''}`, m2(E.net), p.projected ? `${m2(p.net)} so far, with data up to ${fmtDate(p.asOf)}` : '')}
+        ${row('CPP, both halves', m2(E.cpp.total), 'Self-employed people pay the employee and employer share. Part of it is deducted from income below, the rest is a credit.')}
+        ${row('Less: CPP deduction', `−${m2(E.cpp.deduction)}`)}
+        ${D.fhsa ? row('Less: FHSA', `−${m2(D.fhsa)}`) : ''}${D.rrsp ? row('Less: RRSP', `−${m2(D.rrsp)}`) : ''}${D.moving ? row('Less: moving expenses', `−${m2(D.moving)}`) : ''}
+        ${row('Taxable income', `<b>${m2(E.taxable)}</b>`, '', 'total')}
+        ${row('Federal tax', m2(E.federal), E.tuitionUsed ? `After using ${m2(E.tuitionUsed)} of unused tuition${E.tuitionLeft ? ` (${m2(E.tuitionLeft)} left for later years)` : ''}` : '')}
+        ${E.provincial.map((x) => row(`${PROVINCES[x.province] || x.province} tax`, m2(x.tax), E.provincial.length > 1 ? `${pct(x.share)} of business income earned while the office was there` : '')).join('')}
+        ${row('CPP', m2(E.cpp.total))}
+        ${row('Total for the year', `<b>${m2(E.total)}</b>`, '', 'total')}
+        ${E.instalments ? row('Already paid (instalments)', `−${m2(E.instalments)}`) : ''}
+        ${row(`Left to pay by Apr 30, ${year + 1}`, `<b>${m2(E.owing)}</b>`, '', 'total')}
+      </tbody></table></div>
+      </div><div>
+        <h3>Set aside</h3>
+        <p><b>${pct(p.rate, 1)}</b> of every business payment. So far this year that's <b>${m2(p.setAsideSoFar)}</b> of ${m2(p.gross)} received.</p>
+        <p class="meta">Each extra dollar of business income costs about ${pct(E.marginal)} in tax and CPP; each extra dollar of FHSA or RRSP saves about ${pct(Math.max(0, E.marginal - (E.net < 85000 ? 0.119 : 0)))}.</p>
+        ${p.missingTuition ? '<p class="notice">Got unused tuition? Add "Unused tuition carried in" above, from your last notice of assessment. It can cut your federal tax a lot.</p>' : ''}
+        ${p.tuitionStale ? `<p class="notice">The unused tuition on file is from ${p.personal.tuition.year}. Add this year's amount from your latest notice of assessment; until then it isn't counted.</p>` : ''}
+        <p class="meta">Counts federal and provincial tax and CPP on business income, the FHSA, RRSP and moving costs listed above, and unused federal tuition. Leaves out other income (interest, investments), other credits, and the B.C. low-income reduction, so the real figure can differ by a few hundred dollars.</p>
+      </div></div>
+    </div>`;
+}
 // the return, section by section in the order tax software asks, with the number for each box
 function checklistCard(filer, year) {
   const d = state.data, ents = (d.entities || []).filter((e) => e.owner === filer.id || e.owner == null);
@@ -1257,7 +1307,7 @@ function renderBusiness() {
         </div>
       </div>
     </div>
-    ${filer ? personalCard(filer, B.year) + checklistCard(filer, B.year) : ''}`;
+    ${filer ? personalCard(filer, B.year) + taxCard(filer, B.year) + checklistCard(filer, B.year) : ''}`;
   const set = (k, v) => { B[k] = v; renderBusiness(); };
   if ($('#bzEntity')) $('#bzEntity').onchange = (e) => { B.person = null; set('entity', e.target.value ? +e.target.value : null); };
   if ($('#bzPerson')) $('#bzPerson').onchange = (e) => { B.entity = null; set('person', e.target.value ? +e.target.value : null); };

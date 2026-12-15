@@ -12,6 +12,8 @@
 .kpi.tithe .value { color: var(--series-3); }
 .kpis.compact { grid-template-columns: repeat(3, 1fr); margin: 10px 0 0; }
 .kpis.compact .value { font-size: 20px; }
+.kpis.five { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+@media (max-width: 1000px) { .kpis.five { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 .bar.small { height: 8px; min-width: 80px; }
 td.barcell, th.barcell { width: 110px; }
 tfoot td { font-weight: 600; border-top: 1px solid var(--border); }
@@ -61,7 +63,7 @@ details summary { cursor: pointer; color: var(--accent); }
   .controls { width: 100%; justify-content: space-between; }
   .tabs { overflow-x: auto; white-space: nowrap; -webkit-overflow-scrolling: touch; }
   main { padding: 10px; }
-  .kpis, .kpis.compact { grid-template-columns: 1fr 1fr; }
+  .kpis, .kpis.compact, .kpis.five { grid-template-columns: 1fr 1fr; }
   .grid-2 { grid-template-columns: 1fr; }
   .receipt-layout { grid-template-columns: 1fr; padding: 12px; }
   table.tx td.check, table.tx th.check, table.tx td:nth-child(6), table.tx th:nth-child(6) { display: none; }

@@ -70,7 +70,7 @@ function noteFail(key) { const f = fails.get(key); if (!f || Date.now() - f.t > 
 
 const validPassword = (pw) => typeof pw === 'string' && pw.length >= 10 && pw.length <= 200;
 
-const TAX_KINDS = ['fhsa', 'rrsp', 'moving_transport', 'moving_vehicle', 'moving_meals', 'moving_lodging', 'moving_other', 'instalment', 'residence'];
+const TAX_KINDS = ['fhsa', 'rrsp', 'moving_transport', 'moving_vehicle', 'moving_meals', 'moving_lodging', 'moving_other', 'instalment', 'residence', 'tuition_carry'];
 function cleanTaxItem(b) {
   const kind = String(b.kind || '');
   if (!TAX_KINDS.includes(kind)) throw bad('Pick what kind of item it is');

@@ -497,7 +497,7 @@ export const TAX_ITEM_KINDS = [
   ['fhsa', 'FHSA contribution'], ['rrsp', 'RRSP contribution'],
   ['moving_transport', 'Moving: movers, truck rental, truck fuel, storage'], ['moving_vehicle', 'Moving: driving your own vehicle (km × CRA rate)'],
   ['moving_meals', 'Moving: meals on the way'], ['moving_lodging', 'Moving: hotels and temporary living'], ['moving_other', 'Moving: other (lease cancellation, utility hookups…)'],
-  ['instalment', 'Tax instalment paid to the CRA'], ['residence', 'Moved to a province (lived and worked there from this date)'],
+  ['instalment', 'Tax instalment paid to the CRA'], ['tuition_carry', 'Unused tuition carried in (federal, from your last notice of assessment)'], ['residence', 'Moved to a province (lived and worked there from this date)'],
 ];
 export const taxKindLabel = (k) => (TAX_ITEM_KINDS.find((x) => x[0] === k) || [k, k])[1];
 /** Where someone lived on a date, from their "moved to" items: null when it's before the first one. */
@@ -515,7 +515,9 @@ export function personalTax({ items = [], transactions = [], year, person = null
   const txById = new Map(transactions.map((t) => [t.id, t]));
   const mine = items.filter((i) => person == null || i.person == null || i.person === person);
   const amt = (i) => i.amount ?? txById.get(i.tx_id)?.amount ?? 0;
-  const inYear = mine.filter((i) => i.year === year && i.kind !== 'residence').map((i) => ({ ...i, value: r2(amt(i)) }));
+  // unused tuition: this year's entry, or the latest earlier one
+  const tuitionItem = mine.filter((i) => i.kind === 'tuition_carry' && i.year <= year).sort((a, b) => b.year - a.year)[0] || null;
+  const inYear = mine.filter((i) => i.year === year && i.kind !== 'residence' && i.kind !== 'tuition_carry').map((i) => ({ ...i, value: r2(amt(i)) }));
   const sum = (pred) => r2(inYear.filter(pred).reduce((a, i) => a + i.value, 0));
   const moving = inYear.filter((i) => i.kind.startsWith('moving_'));
   const residences = mine.filter((i) => i.kind === 'residence' && i.date);
@@ -524,7 +526,7 @@ export function personalTax({ items = [], transactions = [], year, person = null
   for (const t of incomeRows) { const p = provinceOn(residences, t.date) || '?'; split.set(p, r2((split.get(p) || 0) + t.amount)); }
   const moveDate = moveIn?.date || moving.map((i) => i.date).filter(Boolean).sort()[0] || null;
   return {
-    items: inYear,
+    items: inYear, tuition: tuitionItem ? { amount: amt(tuitionItem), year: tuitionItem.year } : null,
     fhsa: sum((i) => i.kind === 'fhsa'), rrsp: sum((i) => i.kind === 'rrsp'), instalments: sum((i) => i.kind === 'instalment'),
     moving: {
       total: sum((i) => i.kind.startsWith('moving_')),

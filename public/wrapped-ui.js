@@ -1,6 +1,8 @@
 // The Wrapped screen: one card at a time, like stories. Tap the right side (or →) for the next card,
 // the left side (or ←) to go back, hold to pause. "See them all" lists every card on one page.
 
+import { scene } from './wrapped-fx.js?v=1';
+
 const STEP_MS = 9000;
 const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -12,7 +14,8 @@ function fmt(v, f, money) {
   return Math.round(v).toLocaleString('en-CA');
 }
 
-function slideHtml(s, money, i, n) {
+function slideHtml(s, money, i, n, fx = false) {
+  const sc = fx ? scene(s) : null;
   const list = s.list ? `<ol class="wr-list">${s.list.map((l, k) => `<li><span class="wr-rank">${k + 1}</span><span class="wr-label">${esc(l.label)}</span><span class="wr-val">${fmt(l.value, l.fmt, money)}${l.unit ? `<small>${l.unit === '%' ? '%' : ` ${esc(l.unit)}`}</small>` : ''}</span></li>`).join('')}</ol>` : '';
   const big = s.value != null ? `<p class="wr-big"><span class="wr-num" data-to="${s.value}" data-fmt="${s.fmt}">${fmt(s.value, s.fmt, money)}</span>${s.unit ? `<span class="wr-unit">${esc(s.unit)}</span>` : ''}</p>` : '';
   const sum = s.summary ? `<div class="wr-sum">
@@ -21,8 +24,9 @@ function slideHtml(s, money, i, n) {
       ${s.summary.saved != null ? `<div><h4>Saved</h4><p>${s.summary.saved}%</p></div>` : `<div><h4>Purchases</h4><p>${s.summary.purchases.toLocaleString('en-CA')}</p></div>`}
       <div><h4>No-spend days</h4><p>${s.summary.nospend.toLocaleString('en-CA')}</p></div>
     </div>` : '';
-  return `<article class="wr-slide wr-t${s.theme}${s.summary ? ' wr-summary' : ''}" data-id="${esc(s.id)}" aria-roledescription="slide" aria-label="${i + 1} of ${n}">
+  return `<article class="wr-slide wr-t${s.theme}${s.summary ? ' wr-summary' : ''}${sc?.bottom ? ' wr-top' : ''}" data-id="${esc(s.id)}" aria-roledescription="slide" aria-label="${i + 1} of ${n}">
     <div class="wr-blob a" aria-hidden="true"></div><div class="wr-blob b" aria-hidden="true"></div>
+    ${sc ? `<div class="wr-fx ${sc.cls}" aria-hidden="true">${sc.html}</div>` : ''}
     <div class="wr-body">
       <p class="wr-kicker">${esc(s.kicker)}</p>
       ${s.summary ? `${big}<p class="wr-text">${esc(s.body)}</p><h2 class="wr-title">${esc(s.title)}</h2>${sum}` : `${big}${s.title ? `<h2 class="wr-title">${esc(s.title)}</h2>` : ''}<p class="wr-text">${esc(s.body)}</p>${list}`}
@@ -80,11 +84,12 @@ export function showWrapped(el, w, { money, view = 'story', onView }) {
 
   const view$ = el.querySelector('.wr-view'), bars = [...el.querySelectorAll('.wr-bars i')];
   let i = 0, paused = reduced(), held = false, started = 0, elapsed = 0, raf = 0;
-  const pauseBtn = el.querySelector('#wrPause');
-  const setPaused = (p) => { paused = p; pauseBtn.textContent = p ? 'Play' : 'Pause'; pauseBtn.setAttribute('aria-label', p ? 'Play' : 'Pause'); if (!p) started = performance.now() - elapsed; };
+  const pauseBtn = el.querySelector('#wrPause'), phone = el.querySelector('.wr-phone');
+  const freeze = () => phone.classList.toggle('paused', paused || held);
+  const setPaused = (p) => { paused = p; freeze(); pauseBtn.textContent = p ? 'Play' : 'Pause'; pauseBtn.setAttribute('aria-label', p ? 'Play' : 'Pause'); if (!p) started = performance.now() - elapsed; };
   const show = (k) => {
     i = Math.max(0, Math.min(n - 1, k));
-    view$.innerHTML = slideHtml(w.slides[i], money, i, n);
+    view$.innerHTML = slideHtml(w.slides[i], money, i, n, true);
     countUp(view$, money);
     bars.forEach((b, j) => (b.style.width = j < i ? '100%' : '0%'));
     el.querySelector('#wrCount').textContent = `${i + 1} / ${n}`;
@@ -106,10 +111,9 @@ export function showWrapped(el, w, { money, view = 'story', onView }) {
   el.querySelector('#wrNext').onclick = next;
   el.querySelector('#wrPrev').onclick = prev;
   pauseBtn.onclick = () => setPaused(!paused);
-  const phone = el.querySelector('.wr-phone');
   let downAt = 0;
-  phone.addEventListener('pointerdown', () => { downAt = performance.now(); held = true; });
-  const up = () => { held = false; };
+  phone.addEventListener('pointerdown', () => { downAt = performance.now(); held = true; freeze(); });
+  const up = () => { held = false; freeze(); };
   phone.addEventListener('pointerup', up); phone.addEventListener('pointercancel', up); phone.addEventListener('pointerleave', up);
   // a long press only pauses: don't also move on
   phone.addEventListener('click', (e) => { if (performance.now() - downAt > 400) { e.stopPropagation(); e.preventDefault(); } }, true);

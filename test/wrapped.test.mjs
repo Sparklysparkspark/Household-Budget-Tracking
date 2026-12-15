@@ -157,6 +157,12 @@ test('year over year and all time: only months both years have, only income both
   d.transactions.push(...last);
   const sameDay = (date) => last.find((t) => t.date === date && t.category_id === 1).id;
   d.receipts.push(...d.receipts.map((r) => ({ ...r, id: r.id + 100, date: `2029-03${r.date.slice(7)}`, tx_id: sameDay(`2029-03${r.date.slice(7)}`), items: r.items.filter((i) => !/EGGS/.test(i.name)) })));
+  // last year's receipts: no peppers, and a snack bought every time that's gone this year
+  for (const r of d.receipts.filter((x) => x.date.startsWith('2029'))) r.items = r.items.filter((i) => !/PEPPER/.test(i.name));
+  const lastCostco = last.filter((t) => t.category_id === 1 && /COSTCO/.test(t.description));
+  d.receipts.push(...lastCostco.slice(1).map((t, k) => ({ id: 300 + k, tx_id: t.id, store: 'Costco', date: t.date, total: 20, items: [{ name: 'MILK 2%', amount: 6, subcategory: 'Dairy & eggs' }, { name: 'TOBLERON 750', amount: 14, subcategory: 'Snacks & sweets' }] })));
+  // and this year, peppers twice
+  d.receipts.push({ id: 400, tx_id: 2 + 6 * 5, store: 'Big Grocer', date: '2030-06-10', total: 50, items: [{ name: 'SWEET PEPPER', amount: 8, subcategory: 'Produce' }] });
   d.incomeHistory = [{ month: '2028-06', category_id: 5, amount: 20000 }];
   const s = Object.fromEntries(wrapped(d, { year: 2030, today: '2030-12-31' }).slides.map((x) => [x.id, x]));
 
@@ -174,6 +180,8 @@ test('year over year and all time: only months both years have, only income both
   assert.match(s.allSpend.kicker, /since March 2029/);
   assert.ok(s.allFood);
   assert.ok(s.yoyFood.list.some((l) => /^Milk/.test(l.label)));
+  assert.equal(s.newFav.title, 'Sweet Pepper');
+  assert.equal(s.breakup.title, 'You and Tobleron 750');
   assert.ok(!s.yoyFood.list.some((l) => /^Eggs/.test(l.label))); // no eggs last year: nothing to compare
 });
 

@@ -247,17 +247,17 @@ export function wrapped(data, { year, today } = {}) {
 
   // ----- no-spend days -----
   const spendDays = new Set(spend.map((t) => t.date));
-  let free = 0, streak = 0, best = 0, bestEnd = null;
+  let free = 0, streak = 0, best = 0, bestEnd = null, cal = '';
   for (let d = dayNum(first); d <= dayNum(lastDay); d++) {
     const iso = new Date(d * DAY).toISOString().slice(0, 10);
-    if (spendDays.has(iso)) { streak = 0; continue; }
-    free++; streak++; if (streak > best) { best = streak; bestEnd = iso; }
+    if (spendDays.has(iso)) { streak = 0; cal += '0'; continue; }
+    free++; streak++; cal += '1'; if (streak > best) { best = streak; bestEnd = iso; }
   }
-  if (free) S({ id: 'nospend', theme: 1, kicker: 'No-spend days', value: free, fmt: 'int', unit: 'days', title: '', body: `Days the bank saw nothing go out. Your longest run was ${plural(best, 'day')}${bestEnd ? `, ending ${new Date(`${bestEnd}T12:00:00Z`).toLocaleDateString('en-CA', { month: 'long', day: 'numeric', timeZone: 'UTC' })}` : ''}.` });
+  if (free) S({ id: 'nospend', theme: 1, kicker: 'No-spend days', value: free, fmt: 'int', unit: 'days', title: '', calendar: { start: first, days: cal }, body: `Days the bank saw nothing go out. Your longest run was ${plural(best, 'day')}${bestEnd ? `, ending ${new Date(`${bestEnd}T12:00:00Z`).toLocaleDateString('en-CA', { month: 'long', day: 'numeric', timeZone: 'UTC' })}` : ''}.` });
 
   // ----- coffee, streaming, Amazon, gas, flights -----
   const coffee = spend.filter((t) => COFFEE.test(t.description));
-  if (coffee.length >= 3) S({ id: 'coffee', theme: 2, kicker: 'Coffee runs', value: coffee.length, fmt: 'int', unit: 'stops', title: '', body: `${money(sum(coffee, spent), 2)} in coffee shops, ${money(sum(coffee, spent) / coffee.length, 2)} a visit.` });
+  if (coffee.length >= 3) S({ id: 'coffee', theme: 2, kicker: 'Tea runs', value: coffee.length, fmt: 'int', unit: 'cups of tea', title: '', body: `${money(sum(coffee, spent), 2)} at the coffee shop, ${money(sum(coffee, spent) / coffee.length, 2)} a cup. Never coffee: always tea.` });
 
   const amazon = spend.filter((t) => /AMZN|AMAZON/i.test(t.description));
   if (amazon.length >= 5) S({ id: 'amazon', theme: 3, kicker: 'Amazon orders', value: amazon.length, fmt: 'int', unit: 'orders', title: '', body: `A box roughly every ${round(days / amazon.length, 1)} days, ${money(sum(amazon, spent))} in all.` });
@@ -328,7 +328,7 @@ function personality({ cats, topShops, coffee, amazon, flights, total, weekendSh
   if (/amazon/.test(top) || amazon >= days / 7) return { name: 'The Doorstep Collector', why: `${amazon} Amazon orders. The delivery driver knows your name.` };
   if (flights >= 4 || share(/travel/i) > 0.1) return { name: 'The Jet-Setter', why: 'Travel took a real slice of the year.' };
   if (share(/going out|restaurant|dining|dates|entertain/i) > 0.15) return { name: 'The Social Butterfly', why: 'Nights out and good times were a big part of the year.' };
-  if (coffee >= 50) return { name: 'The Caffeine Connoisseur', why: `${coffee} coffee stops. Enough said.` };
+  if (coffee >= 50) return { name: 'The Tea Connoisseur', why: `${coffee} cups of tea from the coffee shop. Steeped in habit.` };
   if (share(/grocer/i) > 0.2) return { name: 'The Home Chef', why: 'Groceries beat eating out. Your kitchen was busy.' };
   if (free / days > 0.4) return { name: 'The Minimalist', why: `${free} days without spending a cent.` };
   if (weekendShare > 0.45) return { name: 'The Weekend Warrior', why: 'Saturday and Sunday did most of the shopping.' };
@@ -480,6 +480,17 @@ function compareSlides(data, all, y, lastDay, partial, names, S) {
       const big = rows.reduce((x, z) => (Math.abs(z.p) > Math.abs(x.p) ? z : x));
       S({ id: 'yoyFood', theme: 6, kicker: `The kitchen, ${prevY} vs ${y}`, value: null, fmt: 'text', title: `${big.label}: ${upDown(big.p)}`, body: `A month, against a month of ${prevY}.`, list: rows.map((r) => ({ label: `${r.label}${r.unit ? ` (${r.unit})` : ''}`, value: r.a, fmt: r.d ? 'dec1' : 'int', unit: `was ${round(r.b, r.d)}` })), note: 'Per month of grocery shopping, each year scaled up the same way from its receipts.' });
     }
+  }
+
+  // a new favourite (bought most this year, never last year) and a breakup (a regular last year, gone this year)
+  if (G && P && P.lines.length >= 20) {
+    const name = (l) => normItem(l.name).replace(/\(.*?\)/g, '').replace(/\s+/g, ' ').trim();
+    const counts = (lines) => { const m = new Map(); for (const l of lines) { if (/FEE|DEPOSIT/i.test(l.name)) continue; const k = name(l); const v = m.get(k) || { k, days: new Set(), money: 0 }; v.days.add(l.date); v.money += l.amount; m.set(k, v); } return m; };
+    const A = counts(G.lines), B = counts(P.lines);
+    const fresh = [...A.values()].filter((v) => !B.has(v.k) && v.days.size >= 2).sort((x, z) => z.days.size - x.days.size || z.money - x.money)[0];
+    if (fresh) S({ id: 'newFav', theme: 7, kicker: 'New favourite of the year', value: null, fmt: 'text', title: titleCase(fresh.k), body: `Never on a ${prevY} receipt. This year: ${plural(fresh.days.size, 'trip')}, ${money(fresh.money, 2)}.` });
+    const gone = [...B.values()].filter((v) => !A.has(v.k) && v.days.size >= 3).sort((x, z) => z.days.size - x.days.size || z.money - x.money)[0];
+    if (gone) S({ id: 'breakup', theme: 3, kicker: 'Breakup of the year', value: null, fmt: 'text', title: `You and ${titleCase(gone.k)}`, body: `Bought on ${plural(gone.days.size, 'trip')} in ${prevY}, not once this year. It happens.` });
   }
 
   // income against the same point last year, for each source both years have

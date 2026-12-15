@@ -17,7 +17,8 @@ function fmt(v, f, money) {
 function slideHtml(s, money, i, n, fx = false) {
   const sc = fx ? scene(s) : null;
   const list = s.list ? `<ol class="wr-list">${s.list.map((l, k) => `<li><span class="wr-rank">${k + 1}</span><span class="wr-label">${esc(l.label)}</span><span class="wr-val">${fmt(l.value, l.fmt, money)}${l.unit ? `<small>${l.unit === '%' ? '%' : ` ${esc(l.unit)}`}</small>` : ''}</span></li>`).join('')}</ol>` : '';
-  const big = s.value != null ? `<p class="wr-big"><span class="wr-num" data-to="${s.value}" data-fmt="${s.fmt}">${fmt(s.value, s.fmt, money)}</span>${s.unit ? `<span class="wr-unit">${esc(s.unit)}</span>` : ''}</p>` : '';
+  // long numbers ($143,678) shrink to fit the card's width: the size comes from the finished number's length
+  const big = s.value != null ? `<p class="wr-big"><span class="wr-num" style="--chars:${fmt(s.value, s.fmt, money).length}" data-to="${s.value}" data-fmt="${s.fmt}">${fmt(s.value, s.fmt, money)}</span>${s.unit ? `<span class="wr-unit">${esc(s.unit)}</span>` : ''}</p>` : '';
   const sum = s.summary ? `<div class="wr-sum">
       <div><h4>Top shops</h4><ol>${s.summary.shops.map((x) => `<li>${esc(x)}</li>`).join('')}</ol></div>
       <div><h4>Top categories</h4><ol>${s.summary.cats.map((x) => `<li>${esc(x)}</li>`).join('')}</ol></div>

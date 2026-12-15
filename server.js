@@ -240,7 +240,7 @@ function csvCommit(body, user) {
     const imp = Number(db.prepare('INSERT INTO imports (filename, account, kind, added, skipped, by_user, at) VALUES (?, ?, ?, 0, 0, ?, ?)').run(String(body.filename || 'bank.csv').slice(0, 200), account, 'csv', user.id, D.now()).lastInsertRowid);
     let added = 0, skipped = 0;
     for (const r of rows) {
-      const t = cleanTx({ ...r, account }, false);
+      const t = cleanTx({ ...r, account: (typeof r.account === 'string' && r.account) || account }, false);
       t.fingerprint = typeof r.fingerprint === 'string' ? r.fingerprint.slice(0, 40) : D.fingerprint(t);
       if (fpExists.get(t.fingerprint)) { skipped++; continue; }
       D.insertTx(db, { ...t, source: 'csv', import_id: imp }, user.id); added++;

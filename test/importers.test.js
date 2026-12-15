@@ -45,3 +45,28 @@ test('credit card payments look like transfers', () => {
   assert.ok(I.TRANSFER_RE.test('PAYMENT - THANK YOU'));
   assert.ok(!I.TRANSFER_RE.test('COSTCO WHOLESALE'));
 });
+
+test('RBC export: header with "Description 1", CAD$ amounts, one account per row', () => {
+  const csv = '"Account Type","Account Number","Transaction Date","Cheque Number","Description 1","Description 2","CAD$","USD$"\r\n'
+    + 'Chequing,00000-1234567,11/23/2026,,"Email Trfs","E-TRANSFER SENT ",-540.00,,\r\n'
+    + 'Visa,4500000000000000,11/19/2026,,"PADDLE.NET* APP London","10.00 GBP @ 1.938000000000",-19.38,,\r\n'
+    + 'Visa,4500000000000000,12/11/2026,,"AUTOMATIC PAYMENT -THANK YOU",,2425.99,,\r\n';
+  const rows = I.parseCSV(csv);
+  const m = I.guessMapping(rows);
+  assert.equal(m.hasHeader, true);
+  assert.deepEqual([m.headers[m.date], m.headers[m.description], m.headers[m.amount], m.headers[m.account]], ['Transaction Date', 'Description 1', 'CAD$', 'Account Type']);
+  const { rows: out, errors } = I.applyMapping(rows, m);
+  assert.equal(errors.length, 0);
+  assert.deepEqual(out[0], { date: '2026-11-23', description: 'Email Trfs · E-TRANSFER SENT', amount: -540, account: 'Chequing' });
+  assert.equal(out[1].description, 'PADDLE.NET* APP London · 10.00 GBP @ 1.938000000000');
+  assert.ok(I.TRANSFER_RE.test(out[2].description));
+});
+
+test('numbers and dates are not guessed from ordinary words', () => {
+  assert.equal(I.num('Description 1'), null);
+  assert.equal(I.num('00000-1234567'), null);
+  assert.equal(I.num('(12.50)'), -12.5);
+  assert.equal(I.num('$1,234.56'), 1234.56);
+  assert.equal(I.parseDate('Description 1', 'mdy'), null);
+  assert.equal(I.parseDate('Nov 23, 2026', 'mdy'), '2026-11-23');
+});

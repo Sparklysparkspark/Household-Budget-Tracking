@@ -1,4 +1,4 @@
-import { shopName, localDay, addDay, formsFor, PROVINCES, businessReport, taxSummary, personalTax, TAX_ITEM_KINDS, taxKindLabel, T2125_LINES, CCA_CLASSES, lineLabel, classLabel, splitGroceryBudget, buildModel, recurring, enrich, money, MONTHS, flowPart } from './finance.js?v=13';
+import { lifeOf, guessLife, shopName, localDay, addDay, formsFor, PROVINCES, businessReport, taxSummary, personalTax, TAX_ITEM_KINDS, taxKindLabel, T2125_LINES, CCA_CLASSES, lineLabel, classLabel, splitGroceryBudget, buildModel, recurring, enrich, money, MONTHS, flowPart } from './finance.js?v=14';
 import { taxPlan } from './tax.js?v=3';
 import { incomeByYear, yearOverYear, LADDERS, percentileOf, describePercentile } from './compare.js?v=1';
 
@@ -194,6 +194,23 @@ function taxByMonth(year) {
   return out;
 }
 const afterTaxOn = () => localStorage.getItem('afterTax') !== '0';
+
+// ---------- big purchases ----------
+function bigCard(M) {
+  const B = M.bigPurchases;
+  if (!B.items.length) return '';
+  const shown = B.inYear.length ? B.inYear : B.items.filter((i) => i.active);
+  return `<div class="card" id="big"><div class="section-title"><div><h2>Big purchases · ${M.year}</h2>
+      <p>Things that last for years. They're left out of everyday spending, averages and budget suggestions, and spread over their life instead. Saved still counts them, because the money did go out.</p></div></div>
+    <div class="kpis compact">
+      <div class="kpi"><div class="label">Bought in ${M.year}</div><div class="value">${m0(B.yearTotal)}</div><div class="sub">${B.inYear.length} purchase${B.inYear.length === 1 ? '' : 's'}</div></div>
+      <div class="kpi"><div class="label">Set aside each month</div><div class="value">${m0(B.setAside)}</div><div class="sub">to replace everything still in use when it wears out</div></div>
+    </div>
+    <div class="table-wrap"><table><thead><tr><th class="left">Bought</th><th class="left">What</th><th>Cost</th><th>Lasts</th><th>A month</th></tr></thead><tbody>
+      ${shown.map((i) => `<tr data-tx="${i.id}" class="open-row"><td class="left nowrap">${fmtDate(i.date)}</td><td class="left wrap">${esc(i.name)} <span class="muted">· ${esc(i.category)}</span></td><td>${m0(i.amount)}</td><td>${i.life} yr</td><td>${m2(i.perMonth)}</td></tr>`).join('')}
+    </tbody></table></div>
+    <p class="meta">Mark one from its transaction ("Big purchase?"), or from the suggestions. Business equipment counts on its own.</p></div>`;
+}
 // On a touch screen a checkbox alone in a table cell is too small to hit: a tap anywhere in the cell toggles it.
 document.addEventListener('click', (e) => {
   const td = e.target.tagName === 'TD' && e.target;
@@ -299,7 +316,7 @@ function renderOverview() {
     <div class="group-label">${M.year} · monthly averages over ${A.months} finished month${A.months === 1 ? '' : 's'}${plans.length ? ` · <label class="check" style="display:inline-flex;text-transform:none;letter-spacing:0"><input type="checkbox" id="ovAfterTax" ${AT ? 'checked' : ''}> after tax</label>` : ''}</div>
     <div class="kpis${plans.length ? ' five' : ''}">
       <div class="kpi"><div class="label">Earned income${AT ? ' after tax' : ''}</div><div class="value">${m0(A.earned)}</div><div class="sub">a month · ${AT ? `${m0(M.avg.earned)} before tax · ` : ''}${m0(M.ytd.earned)} so far this year${AT ? ' before tax' : ''}</div></div>
-      <div class="kpi"><div class="label">Your spending</div><div class="value">${m0(A.spending)}</div><div class="sub">a month. Leaves out ${m0(A.flowOut)}/mo of purchases that were paid back (a plain total would say ${m0(A.gross)})</div></div>
+      <div class="kpi"><div class="label">Your spending</div><div class="value">${m0(A.spending)}</div><div class="sub">a month. Leaves out ${m0(A.flowOut)}/mo of purchases that were paid back (a plain total would say ${m0(A.gross)})${A.big > 0.5 ? `, and ${m0(A.big)}/mo of big purchases (below)` : ''}</div></div>
       <div class="kpi"><div class="label">Saved</div><div class="value">${m0(A.saved)}</div><div class="sub">a month · ${pct(A.savingsRate)} of income, after ${AT ? 'tax, ' : ''}spending and giving</div></div>
       <div class="kpi tithe"><div class="label">Tithe (${pct(T.pct)} of earned income${T.afterTax ? ' after tax' : ''})</div><div class="value">${m0(T.owedYTD)}</div>
         <div class="sub">${T.hasGivingCategory ? `${m0(T.givenYTD)} given · <b class="${T.balance > 1 ? 'neg' : 'pos'}">${T.balance > 1 ? `${m0(T.balance)} left` : T.balance < -1 ? `${m0(-T.balance)} ahead` : 'all given'}</b>` : 'Add a "Giving" category in Settings to track what you give'}${T.thisMonthOwed != null ? `<br>This month: ${m0(T.thisMonthOwed)} on ${m0(T.thisMonthOwed / T.pct)} earned so far` : ''}</div></div>
@@ -324,6 +341,7 @@ function renderOverview() {
         <tfoot><tr class="total"><td>Total</td><td>${m0(M.categories.reduce((s, c) => s + (c.budget || 0), 0))}</td><td>${m0(M.categories.reduce((s, c) => s + c.thisMonth, 0))}</td><td><b>${m0(A.spending)}</b></td><td></td><td></td><td>${m0(M.ytd.spending)}</td><td class="muted">${m0(M.flowYTD)}</td></tr></tfoot>
       </table></div>
     </div>
+    ${bigCard(M)}
 
     <div class="grid-2">
       <div class="card">
@@ -347,6 +365,7 @@ function renderOverview() {
     ${incomeYearsCard()}
     ${compareCard(M.year)}`;
   bindIncomeYears(el);
+  $$('#big tr[data-tx]', el).forEach((tr) => (tr.onclick = () => openTx(+tr.dataset.tx)));
 
   const s1 = css('--series-1'), s2 = css('--series-2'), s3 = css('--series-3');
   makeChart($('#monthChart'), {
@@ -380,12 +399,12 @@ const earnedNames = () => state.data.categories.filter((c) => c.kind === 'income
 function bindViewLinks(el) { $$('[data-view]', el).forEach((a) => (a.onclick = () => { state.tx = { ...state.tx, week: '', view: a.dataset.view, cat: '', month: '', since: '', ids: null }; })); }
 
 // ---------- insights ----------
-const KIND_LABEL = { tithe: 'Tithe', reimb: 'Paid back', budget: 'Budget', trend: 'Trend', fees: 'Fees', subs: 'Subscriptions', trim: 'Save' };
+const KIND_LABEL = { big: 'Big purchase', tithe: 'Tithe', reimb: 'Paid back', budget: 'Budget', trend: 'Trend', fees: 'Fees', subs: 'Subscriptions', trim: 'Save' };
 function insightCard(x) {
   return `<div class="insight ${x.kind}">
     <div class="insight-head"><span class="tag">${KIND_LABEL[x.kind] || ''}</span>${x.impact ? `<span class="impact">${m0(x.impact)} <span class="muted">${esc(x.label ?? '/yr')}</span></span>` : ''}</div>
     <h3>${esc(x.title)}</h3><p>${esc(x.detail)}</p>
-    <div class="actions">${x.action ? `<button class="btn small primary" data-apply="${x.action.categoryId}" data-budget="${x.action.budget}">Set budget to ${m0(x.action.budget)}</button>` : ''}${(x.see || []).map((s, k) => `<button class="btn small" data-see="${esc(x.id)}" data-k="${k}">${esc(s.label)}</button>`).join('')}${(x.see || []).filter((s) => s.cat && hasReceipts(s.cat)).slice(0, 1).map((s) => `<button class="btn small ghost" data-receipts="${s.cat}">What it went on</button>`).join('')}${x.link ? `<a class="btn small" href="${x.link}">Open</a>` : ''}<button class="btn small ghost" data-dismiss="${esc(x.id)}">Dismiss</button></div>
+    <div class="actions">${x.action ? `<button class="btn small primary" data-apply="${x.action.categoryId}" data-budget="${x.action.budget}">Set budget to ${m0(x.action.budget)}</button>` : ''}${(x.see || []).map((s, k) => `<button class="btn small" data-see="${esc(x.id)}" data-k="${k}">${esc(s.label)}</button>`).join('')}${(x.see || []).filter((s) => s.cat && hasReceipts(s.cat)).slice(0, 1).map((s) => `<button class="btn small ghost" data-receipts="${s.cat}">What it went on</button>`).join('')}${x.link ? `<a class="btn small" href="${x.link}">Open</a>` : ''}${x.markBig ? `<button class="btn small primary" data-bigtx="${x.markBig.id}" data-life="${x.markBig.life}">Big purchase, lasts ${x.markBig.life} years</button><button class="btn small" data-bigtx="${x.markBig.id}" data-life="0">Not a big purchase</button><button class="btn small ghost" data-openx="${x.markBig.id}">Change the years…</button>` : `<button class="btn small ghost" data-dismiss="${esc(x.id)}">Dismiss</button>`}</div>
   </div>`;
 }
 // a category whose expenses have scanned receipts (so the Receipts page can break it down)
@@ -399,6 +418,12 @@ function bindInsightButtons(el) {
   }));
   $$('[data-receipts]', el).forEach((b) => (b.onclick = () => { state.receiptCat = +b.dataset.receipts; state.bk = { ...(state.bk || {}), year: 'all' }; state.subPick = null; location.hash = 'receipts'; }));
   $$('[data-apply]', el).forEach((b) => (b.onclick = () => act(async () => { await patch(`/api/categories/${b.dataset.apply}`, { budget: +b.dataset.budget }); await reload(); }, 'Budget updated')));
+  $$('[data-bigtx]', el).forEach((b) => (b.onclick = () => act(async () => {
+    const t = state.data.transactions.find((x) => x.id === +b.dataset.bigtx);
+    await patch(`/api/transactions/${t.id}`, { patch: { life_years: +b.dataset.life }, version: t.version });
+    await reload();
+  })));
+  $$('[data-openx]', el).forEach((b) => (b.onclick = () => openTx(+b.dataset.openx)));
   $$('[data-dismiss]', el).forEach((b) => (b.onclick = () => act(async () => { const d = [...(state.data.settings.dismissed || []), b.dataset.dismiss]; await post('/api/settings', { dismissed: d }); state.data.settings.dismissed = d; rebuild(); }, 'Dismissed')));
 }
 function renderInsights() {
@@ -623,7 +648,7 @@ function txRow(t) {
   return `<tr data-tx="${t.id}" class="${t.kind}">
     <td class="check"><input type="checkbox" data-sel="${t.id}" aria-label="Select"></td>
     <td class="open nowrap">${fmtDate(t.date, { month: 'short', day: 'numeric' })}</td>
-    <td class="left open wrap">${shopOf(t) ? `<b>${esc(shopOf(t))}</b> <span class="muted bank-text">${esc(t.description)}</span>` : esc(t.description)}${t.account ? ` <span class="muted">· ${esc(t.account)}</span>` : ''} ${flow}${rc ? ' <span class="tag" title="Receipt attached">🧾</span>' : ''}${docsFor(t.id).length ? ` <span class="tag" title="${docsFor(t.id).length} document(s) attached">📎</span>` : ''}${t.split_of ? ' <span class="tag" title="One part of a bank charge that was split up">Split part</span>' : splitParts(t.id).length ? ' <span class="tag" title="The rest of a bank charge that was split up">Split</span>' : ''}${t.biz ? ` <span class="tag biz" title="${t.biz === 'capital' ? 'Capital purchase' : 'Business expense'}">${t.biz === 'capital' ? 'Capital' : 'Business'}${t.biz_entity ? ` · ${esc(entName(t.biz_entity))}` : ''}</span>` : ''}</td>
+    <td class="left open wrap">${shopOf(t) ? `<b>${esc(shopOf(t))}</b> <span class="muted bank-text">${esc(t.description)}</span>` : esc(t.description)}${t.account ? ` <span class="muted">· ${esc(t.account)}</span>` : ''} ${flow}${lifeOf(t) ? ` <span class="tag" title="Big purchase: spread over about ${lifeOf(t)} years">Big</span>` : ''}${rc ? ' <span class="tag" title="Receipt attached">🧾</span>' : ''}${docsFor(t.id).length ? ` <span class="tag" title="${docsFor(t.id).length} document(s) attached">📎</span>` : ''}${t.split_of ? ' <span class="tag" title="One part of a bank charge that was split up">Split part</span>' : splitParts(t.id).length ? ' <span class="tag" title="The rest of a bank charge that was split up">Split</span>' : ''}${t.biz ? ` <span class="tag biz" title="${t.biz === 'capital' ? 'Capital purchase' : 'Business expense'}">${t.biz === 'capital' ? 'Capital' : 'Business'}${t.biz_entity ? ` · ${esc(entName(t.biz_entity))}` : ''}</span>` : ''}</td>
     <td class="open ${t.kind === 'income' ? 'pos' : ''}">${t.kind === 'income' ? '+' : t.kind === 'transfer' ? '' : ''}${m2(t.amount)}</td>
     <td class="left">${t.kind === 'transfer' ? '<span class="muted">Transfer</span>' : `<select data-catfor="${t.id}" aria-label="Category" class="${c ? '' : 'needs'}">${catOptions(t.kind, t.category_id)}</select>`}</td>
     <td class="left open wrap muted">${esc(t.note)}</td>
@@ -728,6 +753,11 @@ function openTx(id) {
         <label class="field">How much<input type="number" step="0.01" name="reimb_amount" value="${t.reimb_amount ?? ''}" placeholder="All of it"></label>
       </div>
     </fieldset>
+    <fieldset class="bigset" ${t.kind === 'expense' ? '' : 'hidden'}>
+      <legend>Big purchase?</legend>
+      <p class="meta">Something that lasts for years: a phone, a monitor, a set of pots. It's kept out of everyday spending and spread over its life on the Overview.</p>
+      <label class="field">Lasts about (years)<input type="number" name="life_years" min="0" max="50" step="1" value="${t.life_years ?? ''}" placeholder="${t.life_years == null && lifeOf(t) ? `${lifeOf(t)}, as business equipment` : `Not a big purchase${t.amount >= 400 ? ` (about ${guessLife(`${t.note || ''} ${t.description}`)} if it is)` : ''}`}"><small>Leave blank to let the app decide (business equipment counts). 0 means it's not a big purchase.</small></label>
+    </fieldset>
     <fieldset class="bizset" ${t.kind === 'expense' ? '' : 'hidden'}>
       <legend>For your business?</legend>
       <p class="meta">Marked purchases go on the Business page, for expense reports and your taxes.</p>
@@ -757,7 +787,7 @@ function openTx(id) {
       <button type="submit" class="btn primary">${rv ? (rv.i + 1 < rv.ids.length ? 'Save &amp; next' : 'Save &amp; finish') : 'Save'}</button>
     </div>`;
   const kindSel = $('[name=kind]', f);
-  kindSel.onchange = () => { $('[name=category_id]', f).innerHTML = catOptions(kindSel.value === 'income' ? 'income' : 'expense', null); $('.flow', f).hidden = kindSel.value !== 'expense'; $('.bizset', f).hidden = kindSel.value !== 'expense'; };
+  kindSel.onchange = () => { $('[name=category_id]', f).innerHTML = catOptions(kindSel.value === 'income' ? 'income' : 'expense', null); $('.flow', f).hidden = kindSel.value !== 'expense'; $('.bizset', f).hidden = kindSel.value !== 'expense'; $('.bigset', f).hidden = kindSel.value !== 'expense'; };
   const bizSel = $('[name=biz]', f);
   const picked = () => $('[name=biz_pick]:checked', f)?.value || '';
   const showBiz = () => { $$('.biz-only', f).forEach((el) => (el.hidden = !picked())); $('[name=biz_class]', f).innerHTML = bizClassOptions(bizSel.value, $('[name=biz_class]', f).value); };
@@ -794,6 +824,7 @@ function openTx(id) {
     const body = { date: v.date, kind: v.kind, description: v.description, amount: +v.amount, category_id: v.kind === 'transfer' || !v.category_id ? null : +v.category_id, note: v.note, account: v.account,
       reimb_from: v.kind === 'expense' && v.reimb_from ? v.reimb_from : null, reimb_amount: v.kind === 'expense' && v.reimb_from && v.reimb_amount !== '' ? +v.reimb_amount : null };
     if (body.reimb_from) body.reimb_suggested = null;
+    body.life_years = v.kind === 'expense' && v.life_years !== '' && v.life_years != null ? +v.life_years : null;
     const biz = v.kind === 'expense' && v.biz_pick ? v.biz || 'expense' : null;
     Object.assign(body, { biz, biz_entity: biz && /^\d+$/.test(v.biz_pick) ? +v.biz_pick : null, biz_class: biz ? v.biz_class || null : null, biz_pct: biz && v.biz_pct !== '' ? +v.biz_pct : null, biz_project: biz ? v.biz_project || null : null, biz_tax: biz && v.biz_tax !== '' ? +v.biz_tax : null });
     act(async () => {

@@ -499,3 +499,13 @@ test('receipt matching: a day/month mix-up still finds the charge; same amount f
   // a different amount far away is not offered at all
   assert.ok(!c.some((x) => Math.abs(x.amount - 72.22) < 0.01));
 });
+
+test('big purchase: years it lasts is saved, checked, and cleared back to "decide for me"', async () => {
+  const cat = await req('/api/categories', { method: 'POST', body: { kind: 'expense', name: 'Kitchen' } });
+  const t = (await req('/api/transactions', { method: 'POST', body: { date: '2026-05-01', description: 'POTS AND PANS', amount: 480, kind: 'expense', category_id: cat.body.id, life_years: 10 } })).body.id;
+  const get = async () => (await req('/api/data')).body.transactions.find((x) => x.id === t);
+  assert.equal((await get()).life_years, 10);
+  assert.equal((await req(`/api/transactions/${t}`, { method: 'PATCH', body: { patch: { life_years: 99 }, version: 1 } })).status, 400);
+  assert.equal((await req(`/api/transactions/${t}`, { method: 'PATCH', body: { patch: { life_years: null }, version: 1 } })).status, 200);
+  assert.equal((await get()).life_years, null);
+});

@@ -1,4 +1,4 @@
-import { taxSummary, personalTax } from './finance.js?v=13';
+import { taxSummary, personalTax } from './finance.js?v=14';
 
 // Estimated income tax for a self-employed person in Canada: federal + provincial tax and CPP on business income.
 // An estimate to plan with, not a return. Rates change every January: add the new year to RATES when they're published.

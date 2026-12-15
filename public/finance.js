@@ -24,6 +24,25 @@ export function addDay(d, n) { const t = new Date(`${d}T12:00:00Z`); t.setUTCDat
 // The part of an expense that is someone else's (paid back to you).
 export const flowPart = (t) => (t.kind === 'expense' && t.reimb_from ? (t.reimb_amount ?? t.amount) : 0);
 
+// ---------- big purchases ----------
+// Things that last for years (a phone, a monitor, a set of pots) are kept out of everyday spending and spread over
+// their life instead, so one heavy year doesn't look like a new habit.
+const LIFE = [
+  [/\b(i ?phone|pixel|galaxy|cell ?phone)\b/i, 4], [/\b(laptop|macbook|notebook|ipad|tablet)\b/i, 5], [/\b(monitors?|display|tv|television)\b/i, 7],
+  [/\b(airpods|head ?phones?|ear ?phones?|earbuds?|speaker)\b/i, 3], [/\b(hard ?drives?|hdd|ssd|nas|ups)\b/i, 5],
+  [/\b(camera|lens|filter|canon|nikon)\b/i, 7], [/\b(3d ?printer|printer|ams)\b/i, 5],
+  [/\b(pots?|pans?|cookware|dutch oven|skillet|knives|knife set)\b/i, 10], [/\b(desk|chair|sofa|couch|mattress|bed frame|dresser|furniture)\b/i, 10],
+  [/\b(fridge|refrigerator|freezer|dishwasher|stove|range|appliance|vacuum)\b/i, 10], [/\b(bike|bicycle)\b/i, 8],
+];
+export const guessLife = (text) => (LIFE.find(([re]) => re.test(text || '')) || [null, 5])[1];
+export const BIG_MIN = 400; // a purchase this size or more is worth asking about
+// years a purchase lasts if it's a big one, else 0: what you set wins (0 = not one); business equipment counts on its own
+export function lifeOf(t) {
+  if (t.kind !== 'expense') return 0;
+  if (t.life_years != null) return t.life_years > 0 ? t.life_years : 0;
+  return t.biz === 'capital' ? guessLife(`${t.note || ''} ${t.description}`) : 0;
+}
+
 export function enrich(data) {
   const cats = new Map(data.categories.map((c) => [c.id, c]));
   const covered = new Set(data.categories.filter((c) => c.kind === 'income' && c.role === 'allowance' && c.covers).map((c) => c.covers));
@@ -43,9 +62,12 @@ export function enrich(data) {
     const c = cats.get(t.category_id) || null;
     const role = t.kind === 'transfer' ? 'transfer' : c ? c.role : t.kind === 'expense' ? 'spending' : 'other';
     const flow = flowPart(t);
+    const own = t.kind === 'expense' && role === 'spending' ? t.amount - flow : 0;
+    const life = own > 0 ? lifeOf(t) : 0;
     return {
-      ...t, cat: c, role, month: monthKey(t.date),
-      own: t.kind === 'expense' && role === 'spending' ? t.amount - flow : 0, // your real spending
+      ...t, cat: c, role, month: monthKey(t.date), life,
+      own: life ? 0 : own, // your real everyday spending
+      big: life ? own : 0, // a big purchase: spent, but not part of everyday spending
       giving: t.kind === 'expense' && role === 'giving' ? t.amount : 0,
       flowOut: flow,
       earned: t.kind === 'income' && role === 'earned' ? t.amount : 0,
@@ -63,7 +85,7 @@ function monthTotals(txs) {
   return {
     earned: sum(txs, (t) => t.earned), otherIn: sum(txs, (t) => t.otherIn), reimbIn: sum(txs, (t) => t.reimbIn),
     allowIn: sum(txs, (t) => t.allowIn), allowOut: sum(txs, (t) => t.allowOut),
-    spending: sum(txs, (t) => t.own), giving: sum(txs, (t) => t.giving), flowOut: sum(txs, (t) => t.flowOut), gross: sum(txs, (t) => t.gross),
+    spending: sum(txs, (t) => t.own), big: sum(txs, (t) => t.big), giving: sum(txs, (t) => t.giving), flowOut: sum(txs, (t) => t.flowOut), gross: sum(txs, (t) => t.gross),
   };
 }
 
@@ -99,7 +121,7 @@ export function buildModel(data, opts = {}) {
     m.tax = taxBy.get(key) || 0;
     const titheOwed = (m.earned - m.tax + m.allowExcess) * pct;
     cumOwed += titheOwed; cumGiven += m.giving;
-    return { key, name, ...m, saved: m.earned + m.otherIn - m.spending - m.giving, titheOwed, titheGiven: m.giving, cumOwed, cumGiven, complete: done.includes(key), current: key === curMonth, hasData: tx.length > 0 };
+    return { key, name, ...m, saved: m.earned + m.otherIn - m.spending - m.big - m.giving, titheOwed, titheGiven: m.giving, cumOwed, cumGiven, complete: done.includes(key), current: key === curMonth, hasData: tx.length > 0 };
   });
   const ytd = monthTotals(inYear);
   ytd.allowExcess = sum(months, (m) => m.allowExcess);
@@ -112,10 +134,10 @@ export function buildModel(data, opts = {}) {
   const avg = {
     months: done.length,
     earned: doneTotals.earned / n, income: (doneTotals.earned + doneTotals.otherIn) / n,
-    spending: doneTotals.spending / n, giving: doneTotals.giving / n,
+    spending: doneTotals.spending / n, big: doneTotals.big / n, giving: doneTotals.giving / n,
     gross: doneTotals.gross / n, flowOut: doneTotals.flowOut / n, reimbIn: doneTotals.reimbIn / n,
   };
-  avg.saved = avg.income - avg.spending - avg.giving;
+  avg.saved = avg.income - avg.spending - avg.big - avg.giving;
   avg.savingsRate = avg.income ? avg.saved / avg.income : null;
 
   // ----- tithe -----
@@ -141,7 +163,7 @@ export function buildModel(data, opts = {}) {
     return (t.category_id === cid ? 1 - moved : 0) + (t.category_id !== cid ? t.split.get(cid) || 0 : 0);
   };
   const categories = spendCats.map((c) => {
-    const tx = all.filter((t) => t.category_id === c.id || (t.split && t.split.has(c.id))).map((t) => (t.split ? { ...t, own: t.own * shareIn(t, c.id), gross: t.gross * shareIn(t, c.id) } : t));
+    const tx = all.filter((t) => t.category_id === c.id || (t.split && t.split.has(c.id))).map((t) => (t.split ? { ...t, own: t.own * shareIn(t, c.id), big: t.big * shareIn(t, c.id), gross: t.gross * shareIn(t, c.id) } : t));
     const byMonth = (k) => sum(tx.filter((t) => t.month === k), (t) => t.own);
     const monthly = months.map((m) => byMonth(m.key));
     const doneVals = done.map(byMonth);
@@ -154,12 +176,13 @@ export function buildModel(data, opts = {}) {
     const recentSteady = last6.map(steady);
     const ownYTD = sum(tx.filter((t) => t.date.startsWith(String(year))), (t) => t.own);
     const grossYTD = sum(tx.filter((t) => t.date.startsWith(String(year))), (t) => t.gross);
+    const bigYTD = sum(tx.filter((t) => t.date.startsWith(String(year))), (t) => t.big);
     const al = allowFor.get(c.id);
     // paid for by an allowance: its budget is whatever allowance came in this month
     const alThisMonth = al ? sum(all.filter((t) => t.category_id === al.id && t.month === curMonth), (t) => t.amount) : 0;
     return {
       id: c.id, name: c.name, budget: al ? alThisMonth : c.budget, allowance: al ? al.name : null, archived: !!c.archived, monthly,
-      ytd: ownYTD, grossYTD, flowYTD: grossYTD - ownYTD,
+      ytd: ownYTD, grossYTD, flowYTD: grossYTD - ownYTD - bigYTD, bigYTD,
       avg: sum(doneVals) / n, typical: median(doneVals),
       recentAvg: sum(recent) / 6, recentTypical: median(recent),
       last3: sum(recentSteady.slice(3)) / 3, prev3: sum(recentSteady.slice(0, 3)) / 3,
@@ -194,13 +217,25 @@ export function buildModel(data, opts = {}) {
     owedToYou: sum(ledger.filter((p) => p.balance > 0.005), (p) => p.balance),
     flowYTD: ytd.flowOut, reimbYTD: ytd.reimbIn,
     uncategorized: all.filter((t) => t.kind !== 'transfer' && !t.category_id).length,
+    bigPurchases: bigPurchases(all, year, today),
   };
   model.insights = insights(model, all, data, last6, dismissed);
   return model;
 }
 
+// Every big purchase with its cost spread over its life: what to set aside each month so the next one is paid for.
+export function bigPurchases(all, year, today) {
+  const items = all.filter((t) => t.big > 0).map((t) => {
+    const until = `${+t.date.slice(0, 4) + Math.floor(t.life)}${t.date.slice(4)}`;
+    return { id: t.id, date: t.date, name: t.note?.split(/[.·]/)[0].trim() || t.description, category: t.cat?.name || '', amount: r2(t.big), life: t.life, perMonth: t.big / (t.life * 12), until, active: until > today };
+  }).sort((a, b) => b.date.localeCompare(a.date));
+  const inYear = items.filter((i) => i.date.startsWith(String(year)));
+  return { items, inYear, yearTotal: sum(inYear, (i) => i.amount), setAside: sum(items.filter((i) => i.active), (i) => i.perMonth) };
+}
+
 // ---------- suggestions ----------
 
+const NOT_BIG = /rent|mortgage|insurance|tax|tuition|travel|vacation|holiday|gift|groceries|debt|loan/i;
 const ESSENTIAL = /rent|mortgage|debt|loan|insurance|utilit|phone|internet|tax|medical|groceries|gas|car maint|home maint|childcare|tuition/i;
 const roundUp = (x) => (x < 100 ? Math.ceil(x / 5) * 5 : x < 500 ? Math.ceil(x / 10) * 10 : Math.ceil(x / 25) * 25);
 
@@ -273,6 +308,13 @@ function insights(M, all, data, last6, dismissed) {
 
   // Subscriptions
   const rec = recurring(all, M.curMonth).filter((r) => !ESSENTIAL.test(r.category) && r.monthly < 300);
+  // a large one-time purchase nobody has said is (or isn't) a big purchase yet
+  const repeating = new Set(recurring(all, M.curMonth).flatMap((r) => r.ids));
+  const since = addMonths(M.curMonth, -12);
+  for (const t of all.filter((t) => t.kind === 'expense' && t.role === 'spending' && t.life_years == null && !t.life && t.amount >= BIG_MIN && t.month >= since && !repeating.has(t.id) && !NOT_BIG.test(t.cat?.name || '')).sort((a, b) => b.amount - a.amount)) {
+    const life = guessLife(`${t.note || ''} ${t.description}`), what = t.note?.split(/[.·]/)[0].trim() || t.description;
+    add({ id: `big-${t.id}`, kind: 'big', title: `${what.slice(0, 50)} (${money(t.amount)}) looks like a big purchase`, detail: `If it lasts for years, it's kept out of everyday spending and spread over about ${life} years instead (${money(t.amount / life / 12)} a month), so it doesn't make ${t.cat?.name || 'its category'} look high.`, impact: 0, markBig: { id: t.id, life } });
+  }
   if (rec.length) add({ id: `subs-${rec.length}-${Math.round(sum(rec, (r) => r.yearly))}`, kind: 'subs', label: 'a year', title: rec.length === 1 ? `${rec[0].name.slice(0, 40)} costs ${money(rec[0].yearly)} a year` : `${rec.length} repeating charges add up to ${money(sum(rec, (r) => r.yearly))} a year`, detail: rec.slice(0, 8).map((r) => `${r.name.slice(0, 32)} ~${money(r.typical)}`).join(' · ') + (rec.length === 1 ? '. Worth checking it\'s still used.' : '. Worth checking each one is still used.'), impact: sum(rec, (r) => r.yearly), see: [{ label: 'See the charges', ids: rec.flatMap((r) => r.ids) }] });
 
   // Biggest flexible categories

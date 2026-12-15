@@ -399,3 +399,32 @@ test('percentiles are read off the ladder, with the ends handled', async () => {
   assert.equal(describePercentile({ above: 99 }), 'top 1%');
   assert.equal(describePercentile({ pct: 11 }), '11th percentile (top 89%)');
 });
+
+test('big purchases: out of everyday spending, spread over their life, still counted in saved', async () => {
+  const { buildModel, guessLife, lifeOf } = await import('../public/finance.js');
+  const categories = [{ id: 1, kind: 'expense', name: 'Electronics', role: 'spending' }, { id: 2, kind: 'income', name: 'Pay', role: 'earned' }];
+  const tx = (id, date, amount, extra = {}) => ({ id, date, description: 'SHOP', amount, kind: 'expense', category_id: 1, version: 1, ...extra });
+  const transactions = [
+    tx(1, '2026-03-12', 2400, { note: 'New monitors', life_years: 8 }),          // marked: 8 years
+    tx(2, '2026-03-25', 1800, { biz: 'capital', note: 'New iPhone' }),            // business equipment counts on its own (phone: 4 years)
+    tx(3, '2026-03-28', 600, { life_years: 0 }),                                 // said no
+    tx(4, '2026-03-05', 100),
+    { id: 5, date: '2026-03-01', description: 'PAY', amount: 9000, kind: 'income', category_id: 2, version: 1 },
+  ];
+  const M = buildModel({ transactions, categories, receipts: [], settings: {} }, { today: '2026-04-15', year: 2026 });
+  const mar = M.months[2];
+  assert.equal(mar.spending, 700);                       // everyday: 100 + the 600 that isn't a big purchase
+  assert.equal(mar.big, 4200);
+  assert.equal(mar.saved, 9000 - 700 - 4200);            // the money did go out
+  const B = M.bigPurchases;
+  assert.equal(B.yearTotal, 4200);
+  assert.equal(Math.round(B.setAside * 100) / 100, Math.round((2400 / 96 + 1800 / 48) * 100) / 100);
+  assert.equal(M.categories.find((c) => c.id === 1).bigYTD, 4200);
+  assert.equal(guessLife('Le Creuset pots'), 10);
+  assert.equal(guessLife('AirPods Pro 3'), 3);
+  assert.equal(lifeOf({ kind: 'expense', life_years: null, biz: 'expense', description: 'x' }), 0);
+  // the 600 one was answered (0), so it isn't suggested; a new unmarked one over $400 is
+  const M2 = buildModel({ transactions: [...transactions, tx(6, '2026-04-02', 450, { description: 'COOKWARE SHOP', note: 'Set of pots' })], categories, receipts: [], settings: {} }, { today: '2026-04-15', year: 2026 });
+  const sug = M2.insights.filter((x) => x.kind === 'big');
+  assert.deepEqual(sug.map((x) => [x.markBig.id, x.markBig.life]), [[6, 10]]);
+});

@@ -129,7 +129,7 @@ function loadAll(user) {
     taxItems: db.prepare('SELECT * FROM tax_items ORDER BY year, date, id').all(),
     settings: D.getSettings(db),
     categories: db.prepare('SELECT * FROM categories ORDER BY kind, sort, name').all(),
-    transactions: withShopKey(db.prepare('SELECT id, date, description, amount, kind, category_id, note, account, reimb_from, reimb_amount, reimb_suggested, biz, biz_entity, biz_pct, biz_project, biz_tax, biz_class, split_of, source, import_id, version, created_by, updated_by, updated_at FROM transactions ORDER BY date DESC, id DESC').all()),
+    transactions: withShopKey(db.prepare('SELECT id, date, description, amount, kind, category_id, note, account, reimb_from, reimb_amount, reimb_suggested, biz, biz_entity, biz_pct, biz_project, biz_tax, biz_class, life_years, split_of, source, import_id, version, created_by, updated_by, updated_at FROM transactions ORDER BY date DESC, id DESC').all()),
     shopNames: db.prepare('SELECT key, name FROM shop_names ORDER BY key').all(),
     incomeHistory: db.prepare('SELECT category_id, month, amount, source FROM income_history ORDER BY month').all(),
     receipts: R.list(db),
@@ -162,6 +162,7 @@ function cleanTx(b, partial) {
     if (t.biz_entity != null && !db.prepare('SELECT 1 FROM biz_entities WHERE id = ?').get(t.biz_entity)) throw bad('That business no longer exists');
   }
   if ('biz_class' in b) t.biz_class = b.biz_class ? String(b.biz_class).slice(0, 10) : null;
+  if ('life_years' in b) { const v = b.life_years === '' || b.life_years == null ? null : Number(b.life_years); if (v != null && !(v >= 0 && v <= 50)) throw bad('Years it lasts must be between 0 and 50'); t.life_years = v; }
   return t;
 }
 

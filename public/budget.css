@@ -151,3 +151,14 @@ body.private #privacyBtn .i-eye-off { display: block; }
 .split-row { align-items: end; border-top: 1px solid var(--border); padding-top: 8px; margin-top: 8px; }
 .split-actions { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 8px 0 0; }
 .split-actions .bad { color: var(--critical-text); }
+/* transactions: pie / ranked views */
+.chart-controls { display: flex; gap: 8px; flex-wrap: wrap; }
+.pie-row { display: grid; grid-template-columns: minmax(220px, 300px) 1fr; gap: 24px; align-items: center; margin-top: 14px; }
+.chart-wrap.pie { height: 260px; margin-top: 0; }
+.pie-legend { width: 100%; font-size: 13px; }
+.pie-legend td { padding: 5px 8px; text-align: right; font-variant-numeric: tabular-nums; }
+.pie-legend td.left { text-align: left; }
+.pie-legend .swatch { margin-right: 8px; }
+.pie-legend tr.clickable:hover td { background: var(--surface-2); cursor: pointer; }
+.pie-legend tr.total td { border-top: 1px solid var(--border); font-weight: 600; }
+@media (max-width: 700px) { .pie-row { grid-template-columns: 1fr; } }

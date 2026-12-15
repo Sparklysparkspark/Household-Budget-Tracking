@@ -35,6 +35,9 @@ const LIFE = [
   [/\b(fridge|refrigerator|freezer|dishwasher|stove|range|appliance|vacuum)\b/i, 10], [/\b(bike|bicycle)\b/i, 8],
 ];
 export const guessLife = (text) => (LIFE.find(([re]) => re.test(text || '')) || [null, 5])[1];
+const namesDurable = (text) => LIFE.some(([re]) => re.test(text || ''));
+// categories where a big charge is usually something that lasts
+const DURABLE_CAT = /electronic|computer|household|furniture|furnishing|appliance|tools?\b|kitchen|home goods|camera|photo/i;
 export const BIG_MIN = 400; // a purchase this size or more is worth asking about
 // years a purchase lasts if it's a big one, else 0: what you set wins (0 = not one); business equipment counts on its own
 export function lifeOf(t) {
@@ -311,9 +314,10 @@ function insights(M, all, data, last6, dismissed) {
   // a large one-time purchase nobody has said is (or isn't) a big purchase yet
   const repeating = new Set(recurring(all, M.curMonth).flatMap((r) => r.ids));
   const since = addMonths(M.curMonth, -12);
-  for (const t of all.filter((t) => t.kind === 'expense' && t.role === 'spending' && t.life_years == null && !t.life && t.amount >= BIG_MIN && t.month >= since && !repeating.has(t.id) && !NOT_BIG.test(t.cat?.name || '')).sort((a, b) => b.amount - a.amount)) {
+  for (const t of all.filter((t) => t.kind === 'expense' && t.role === 'spending' && t.life_years == null && !t.life && t.own >= BIG_MIN && t.month >= since && !repeating.has(t.id) && !NOT_BIG.test(t.cat?.name || '')
+    && (DURABLE_CAT.test(t.cat?.name || '') || namesDurable(`${t.note || ''} ${t.description}`))).sort((a, b) => b.amount - a.amount)) {
     const life = guessLife(`${t.note || ''} ${t.description}`), what = t.note?.split(/[.·]/)[0].trim() || t.description;
-    add({ id: `big-${t.id}`, kind: 'big', title: `${what.slice(0, 50)} (${money(t.amount)}) looks like a big purchase`, detail: `If it lasts for years, it's kept out of everyday spending and spread over about ${life} years instead (${money(t.amount / life / 12)} a month), so it doesn't make ${t.cat?.name || 'its category'} look high.`, impact: 0, markBig: { id: t.id, life } });
+    add({ id: `big-${t.id}`, kind: 'big', title: `${what.slice(0, 50)} (${money(t.own)}) looks like a big purchase`, detail: `If it lasts for years, it's kept out of everyday spending and spread over about ${life} years instead (${money(t.own / life / 12)} a month), so it doesn't make ${t.cat?.name || 'its category'} look high.`, impact: 0, markBig: { id: t.id, life } });
   }
   if (rec.length) add({ id: `subs-${rec.length}-${Math.round(sum(rec, (r) => r.yearly))}`, kind: 'subs', label: 'a year', title: rec.length === 1 ? `${rec[0].name.slice(0, 40)} costs ${money(rec[0].yearly)} a year` : `${rec.length} repeating charges add up to ${money(sum(rec, (r) => r.yearly))} a year`, detail: rec.slice(0, 8).map((r) => `${r.name.slice(0, 32)} ~${money(r.typical)}`).join(' · ') + (rec.length === 1 ? '. Worth checking it\'s still used.' : '. Worth checking each one is still used.'), impact: sum(rec, (r) => r.yearly), see: [{ label: 'See the charges', ids: rec.flatMap((r) => r.ids) }] });
 

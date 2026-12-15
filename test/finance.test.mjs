@@ -425,6 +425,13 @@ test('big purchases: out of everyday spending, spread over their life, still cou
   assert.equal(lifeOf({ kind: 'expense', life_years: null, biz: 'expense', description: 'x' }), 0);
   // the 600 one was answered (0), so it isn't suggested; a new unmarked one over $400 is
   const M2 = buildModel({ transactions: [...transactions, tx(6, '2026-04-02', 450, { description: 'COOKWARE SHOP', note: 'Set of pots' })], categories, receipts: [], settings: {} }, { today: '2026-04-15', year: 2026 });
+  const other = { id: 3, kind: 'expense', name: 'Other', role: 'spending' };
+  const M3 = buildModel({ transactions: [...transactions,
+    { id: 7, date: '2026-04-03', description: 'TOWING CO', note: 'Tow fees', amount: 640, kind: 'expense', category_id: 3, version: 1 },              // not durable
+    { id: 8, date: '2026-04-04', description: 'CAMERA SHOP', note: 'Camera body for a friend', amount: 950, kind: 'expense', category_id: 3, reimb_from: 'Friend', version: 1 }, // paid back
+    { id: 9, date: '2026-04-05', description: 'CAMERA SHOP', note: 'Camera lens', amount: 650, kind: 'expense', category_id: 3, version: 1 }, // named durable
+  ], categories: [...categories, other], receipts: [], settings: {} }, { today: '2026-04-15', year: 2026 });
+  assert.deepEqual(M3.insights.filter((x) => x.kind === 'big').map((x) => x.markBig.id), [9]);
   const sug = M2.insights.filter((x) => x.kind === 'big');
   assert.deepEqual(sug.map((x) => [x.markBig.id, x.markBig.life]), [[6, 10]]);
 });

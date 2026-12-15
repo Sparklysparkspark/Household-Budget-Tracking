@@ -18,7 +18,7 @@ function slideHtml(s, money, i, n) {
   const sum = s.summary ? `<div class="wr-sum">
       <div><h4>Top shops</h4><ol>${s.summary.shops.map((x) => `<li>${esc(x)}</li>`).join('')}</ol></div>
       <div><h4>Top categories</h4><ol>${s.summary.cats.map((x) => `<li>${esc(x)}</li>`).join('')}</ol></div>
-      <div><h4>Purchases</h4><p>${s.summary.purchases.toLocaleString('en-CA')}</p></div>
+      ${s.summary.saved != null ? `<div><h4>Saved</h4><p>${s.summary.saved}%</p></div>` : `<div><h4>Purchases</h4><p>${s.summary.purchases.toLocaleString('en-CA')}</p></div>`}
       <div><h4>No-spend days</h4><p>${s.summary.nospend.toLocaleString('en-CA')}</p></div>
     </div>` : '';
   return `<article class="wr-slide wr-t${s.theme}${s.summary ? ' wr-summary' : ''}" data-id="${esc(s.id)}" aria-roledescription="slide" aria-label="${i + 1} of ${n}">

@@ -11,6 +11,7 @@
 import { enrich, shopName, money } from './finance.js?v=20';
 import { normItem, parseSize, prefKey, qtyOf, itemKey } from './prices.js?v=1';
 import { FROM as GAS_FROM, CENTS as GAS_CENTS } from './gas-data.js?v=1';
+import { taxPlan } from './tax.js?v=3';
 
 // ---------- guesses, shown on the slides that use them ----------
 export const GUESS = {
@@ -283,14 +284,26 @@ export function wrapped(data, { year, today } = {}) {
 
   // ----- giving, debt, saving -----
   const giving = sum(inYear, (t) => t.giving);
-  const earned = sum(inYear, (t) => t.earned), otherIn = sum(inYear, (t) => t.otherIn);
+  const earned = sum(inYear, (t) => t.earned);
   if (giving > 0) S({ id: 'giving', theme: 7, kicker: 'You gave', value: giving, fmt: 'money', title: '', body: earned ? `${Math.round((giving / earned) * 100)}% of what you earned.` : 'Thank you.' });
   const debt = spend.filter((t) => /debt|loan/i.test(t.cat?.name || ''));
   if (debt.length) S({ id: 'debt', theme: 0, kicker: 'Debt paid down', value: sum(debt, spent), fmt: 'money', title: '', body: `${plural(debt.length, 'payment')}. Every one of them makes next year lighter.` });
-  const income = earned + otherIn;
-  if (income > 0) {
-    const kept = income - total - giving - sum(inYear, (t) => t.taxPaid);
-    S({ id: 'kept', theme: 1, kicker: 'Money in vs. money out', value: income ? Math.round((kept / income) * 100) : 0, fmt: 'int', unit: '% kept', title: '', body: kept >= 0 ? `${money(income)} came in and ${money(kept)} of it stayed with you after spending, giving and tax.` : `${money(income)} came in and ${money(-kept)} more than that went out.`, note: 'Paybacks from other people aren\'t counted as income. Income tax counts only once it\'s paid, so tax still owing for the year isn\'t taken off.' });
+  // ----- what you made, the tax on it, and what you saved -----
+  // Business income comes in with no tax taken off: the app's own estimate (federal + provincial income tax and
+  // CPP, the one the tithe uses) is taken off it. Pay that arrives with tax already off counts as is.
+  if (earned > 0) {
+    const asOf = inYear.reduce((m, t) => (t.date > m ? t.date : m), '');
+    const owners = [...new Set((data.entities || []).map((e) => e.owner).filter(Boolean))];
+    const plans = owners.map((person) => taxPlan(data, { person, year: +year, asOf })).filter(Boolean);
+    const tax = sum(plans, (p) => p.setAsideSoFar);
+    const takeHome = earned - tax;
+    const byCat = new Map();
+    for (const t of inYear.filter((x) => x.earned > 0)) { const n = t.cat?.name || 'Pay'; byCat.set(n, (byCat.get(n) || 0) + t.earned); }
+    const months = Math.max(1, Math.min(12, (dayNum(lastDay) - dayNum(first) + 1) / 30.44));
+    S({ id: 'made', theme: 1, kicker: 'You made', value: earned, fmt: 'money', title: '', body: tax > 0 ? `About ${money(tax)} of it goes to income tax and CPP, leaving ${money(takeHome)} to take home: ${money(takeHome / months)} a month.` : `${money(earned / months)} a month.`, list: byCat.size > 1 ? [...byCat.entries()].sort((a, b) => b[1] - a[1]).slice(0, 4).map(([label, v]) => ({ label, value: v, fmt: 'money' })) : null, note: `${tax > 0 ? `Tax is the app's estimate for ${year} on business income (${plans.map((p) => `about ${Math.round(p.rate * 1000) / 10}%`).join(', ')} of it), counting your RRSP and FHSA deductions. ` : ''}Pay that arrives with tax already taken off counts as it came in. Paybacks, refunds and other money in aren't counted.` });
+    const saved = takeHome - total - giving;
+    const rate = takeHome > 0 ? saved / takeHome : 0;
+    S({ id: 'saved', theme: 2, kicker: 'You saved', value: Math.round(rate * 100), fmt: 'int', unit: '% of your take-home', title: '', body: saved >= 0 ? `${money(saved)} stayed with you after spending${giving ? ' and giving' : ''}. That's ${money(saved / months)} a month.` : `You spent ${money(-saved)} more than you took home.`, note: 'Take-home is what you made less the estimated tax. Everything you spent counts, big purchases too; tax payments don\'t, since the estimate already covers them.' });
   }
 
   // ----- groceries from receipts -----
@@ -299,7 +312,7 @@ export function wrapped(data, { year, today } = {}) {
   // ----- personality + summary -----
   const persona = personality({ cats, topShops, coffee: coffee.length, amazon: amazon.length, flights: flights.length, total, weekendShare, free, days });
   S({ id: 'persona', theme: 2, kicker: 'Your spending personality', value: null, fmt: 'text', title: persona.name, body: persona.why });
-  S({ id: 'summary', theme: 3, kicker: `${y} Wrapped`, value: total, fmt: 'money', title: persona.name, body: 'spent this year', summary: { shops: topShops.slice(0, 5).map((s) => s.name), cats: cats.slice(0, 5).map(([n]) => n), purchases: spend.length, nospend: free } });
+  S({ id: 'summary', theme: 3, kicker: `${y} Wrapped`, value: total, fmt: 'money', title: persona.name, body: 'spent this year', summary: { shops: topShops.slice(0, 5).map((s) => s.name), cats: cats.slice(0, 5).map(([n]) => n), purchases: spend.length, saved: out.slides.find((x) => x.id === 'saved')?.value ?? null, nospend: free } });
   return out;
 }
 

@@ -130,3 +130,20 @@ test('the gas slide uses your car when it is set', () => {
   assert.match(s.body, /the Test Wagon/);
   assert.match(s.note, /5 L per 100 km/);
 });
+
+test('what you made, the estimated tax on business income, and the share of take-home you saved', () => {
+  const plain = Object.fromEntries(wrapped(sample(), { year: 2030, today: '2030-12-31' }).slides.map((x) => [x.id, x]));
+  assert.equal(plain.made.value, 36000);
+  assert.doesNotMatch(plain.made.body, /tax/); // pay with tax already off: nothing more taken off
+  assert.equal(plain.saved.value, Math.round(((36000 - 3168 - 1200) / 36000) * 100));
+
+  const d = sample();
+  d.categories = d.categories.map((c) => (c.id === 5 ? { ...c, entity: 1 } : c)); // the pay is business income
+  d.entities = [{ id: 1, name: 'My business', owner: 1 }];
+  d.users = [{ id: 1, province: 'BC' }];
+  const s = Object.fromEntries(wrapped(d, { year: 2030, today: '2030-12-31' }).slides.map((x) => [x.id, x]));
+  const tax = +s.made.body.match(/About \$([\d,]+) of it goes to income tax and CPP/)[1].replace(/,/g, '');
+  assert.ok(tax > 0 && tax < 36000);
+  const takeHome = 36000 - tax;
+  assert.ok(Math.abs(s.saved.value - ((takeHome - 3168 - 1200) / takeHome) * 100) <= 1);
+});

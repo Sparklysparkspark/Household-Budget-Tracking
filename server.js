@@ -70,6 +70,28 @@ function noteFail(key) { const f = fails.get(key); if (!f || Date.now() - f.t > 
 
 const validPassword = (pw) => typeof pw === 'string' && pw.length >= 10 && pw.length <= 200;
 
+const ASSET_CLASSES = ['50', '8', '12', '10', '46'];
+function cleanAsset(b) {
+  const name = String(b.name || '').trim().slice(0, 160);
+  if (!name) throw bad('Say what it is');
+  const date = String(b.date || '');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw bad('Enter the date it was bought');
+  const cost = Math.round(Number(b.cost) * 100) / 100;
+  if (!(cost > 0)) throw bad('Enter what it cost');
+  const pct = b.pct == null || b.pct === '' ? 100 : Number(b.pct);
+  if (!(pct > 0 && pct <= 100)) throw bad('The business share must be between 1 and 100%');
+  const cls = String(b.cls || '');
+  if (!ASSET_CLASSES.includes(cls)) throw bad('Pick a CCA class');
+  const bought = +date.slice(0, 4);
+  const claim_from = b.claim_from == null || b.claim_from === '' ? null : Number(b.claim_from);
+  if (claim_from != null && !(Number.isInteger(claim_from) && claim_from >= bought && claim_from <= bought + 50)) throw bad("The first year claimed can't be before the year it was bought");
+  const entity = b.entity == null || b.entity === '' ? null : Number(b.entity);
+  if (entity != null && !db.prepare('SELECT 1 FROM biz_entities WHERE id = ?').get(entity)) throw bad('That business no longer exists');
+  const doc_id = b.doc_id == null || b.doc_id === '' ? null : Number(b.doc_id);
+  if (doc_id != null && !db.prepare('SELECT 1 FROM documents WHERE id = ?').get(doc_id)) throw bad('That document no longer exists');
+  return { name, date, cost, pct, cls, claim_from: claim_from === bought ? null : claim_from, entity, doc_id, note: String(b.note || '').slice(0, 1000) };
+}
+
 // ---------- data ----------
 function loadAll(user) {
   return {
@@ -77,6 +99,7 @@ function loadAll(user) {
     version: VERSION,
     users: db.prepare('SELECT id, username, display_name, province FROM users ORDER BY id').all(),
     shares: db.prepare('SELECT * FROM biz_shares ORDER BY id').all(),
+    assets: db.prepare('SELECT * FROM biz_assets ORDER BY date, id').all(),
     settings: D.getSettings(db),
     categories: db.prepare('SELECT * FROM categories ORDER BY kind, sort, name').all(),
     transactions: db.prepare('SELECT id, date, description, amount, kind, category_id, note, account, reimb_from, reimb_amount, reimb_suggested, biz, biz_entity, biz_pct, biz_project, biz_tax, biz_class, split_of, source, version, created_by, updated_by, updated_at FROM transactions ORDER BY date DESC, id DESC').all(),
@@ -367,6 +390,7 @@ async function api(req, res, p, user) {
       db.prepare('UPDATE receipts SET biz_entity = NULL WHERE biz_entity = ?').run(id);
       db.prepare('UPDATE documents SET entity = NULL WHERE entity = ?').run(id);
       db.prepare('DELETE FROM biz_shares WHERE entity = ?').run(id);
+      db.prepare('UPDATE biz_assets SET entity = NULL WHERE entity = ?').run(id);
       db.prepare('DELETE FROM biz_entities WHERE id = ?').run(id);
     });
     D.audit(db, user.id, 'entity delete', { id });
@@ -401,6 +425,26 @@ async function api(req, res, p, user) {
   }
   mm = p.match(/^\/api\/shares\/(\d+)$/);
   if (mm && m === 'DELETE') { db.prepare('DELETE FROM biz_shares WHERE id = ?').run(+mm[1]); D.audit(db, user.id, 'share delete', { id: +mm[1] }); return send(res, 200, { ok: true }); }
+
+  // the equipment list: capital purchases entered directly, with the first year CCA is claimed on each
+  if (p === '/api/assets' && m === 'POST') {
+    const a = cleanAsset(await json(req));
+    const r = db.prepare('INSERT INTO biz_assets (entity, name, date, cost, pct, cls, claim_from, doc_id, note, updated_by, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(a.entity, a.name, a.date, a.cost, a.pct, a.cls, a.claim_from, a.doc_id, a.note, user.id, new Date().toISOString());
+    D.audit(db, user.id, 'asset add', { id: Number(r.lastInsertRowid), name: a.name });
+    return send(res, 200, db.prepare('SELECT * FROM biz_assets WHERE id = ?').get(r.lastInsertRowid));
+  }
+  mm = p.match(/^\/api\/assets\/(\d+)$/);
+  if (mm && m === 'PATCH') {
+    const id = +mm[1], cur = db.prepare('SELECT * FROM biz_assets WHERE id = ?').get(id);
+    if (!cur) throw bad('Not found', 404);
+    const a = cleanAsset({ ...cur, ...(await json(req)) });
+    db.prepare('UPDATE biz_assets SET entity = ?, name = ?, date = ?, cost = ?, pct = ?, cls = ?, claim_from = ?, doc_id = ?, note = ?, updated_by = ?, updated_at = ? WHERE id = ?')
+      .run(a.entity, a.name, a.date, a.cost, a.pct, a.cls, a.claim_from, a.doc_id, a.note, user.id, new Date().toISOString(), id);
+    D.audit(db, user.id, 'asset edit', { id });
+    return send(res, 200, db.prepare('SELECT * FROM biz_assets WHERE id = ?').get(id));
+  }
+  if (mm && m === 'DELETE') { db.prepare('DELETE FROM biz_assets WHERE id = ?').run(+mm[1]); D.audit(db, user.id, 'asset delete', { id: +mm[1] }); return send(res, 200, { ok: true }); }
 
   // documents: the file is the raw request body, its details go in the X-Meta header (JSON, URI-encoded)
   if (p === '/api/documents' && m === 'POST') {

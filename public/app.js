@@ -1,4 +1,4 @@
-import { formsFor, PROVINCES, businessReport, taxSummary, T2125_LINES, CCA_CLASSES, lineLabel, classLabel, splitGroceryBudget, buildModel, recurring, enrich, money, MONTHS, flowPart } from './finance.js?v=8';
+import { formsFor, PROVINCES, businessReport, taxSummary, T2125_LINES, CCA_CLASSES, lineLabel, classLabel, splitGroceryBudget, buildModel, recurring, enrich, money, MONTHS, flowPart } from './finance.js?v=9';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -1017,6 +1017,50 @@ function contractsCard(entity) {
         </tbody></table></div>` : '<p class="muted">No contracts yet.</p>'}
     </div>`;
 }
+// equipment entered directly: things bought before they were tracked here, and the first year each is claimed
+const claimDefault = () => { const n = new Date(); return n.getMonth() < 4 ? n.getFullYear() - 1 : n.getFullYear(); };
+function equipmentCard(entity) {
+  const d = state.data, ents = d.entities || [];
+  const list = (d.assets || []).filter((a) => entity == null || a.entity === entity);
+  const ed = (d.assets || []).find((a) => a.id === state.assetEdit) || null;
+  const docs = (d.documents || []).filter((x) => x.kind !== 'contract').sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+  const docName = (id) => docs.find((x) => x.id === id);
+  const claimed = (a) => a.claim_from || +a.date.slice(0, 4);
+  return `<div class="card no-print-controls" id="bzEquip">
+      <div class="section-title"><div><h2>Equipment list</h2><p>Business equipment that isn't a transaction here: things bought before you tracked them in this app, paid in cash, or brought into the business later. Each one is written off over the years in the tax summary below, starting in its first claimed year.</p></div></div>
+      ${list.length ? `<div class="table-wrap"><table><thead><tr><th class="left">Item</th>${entity == null && ents.length > 1 ? '<th class="left">Business</th>' : ''}<th class="left">Bought</th><th>Cost</th><th>Business %</th><th class="left">Class</th><th class="left">First claimed</th><th class="left">Receipt</th><th></th></tr></thead><tbody>
+        ${list.map((a) => { const doc = a.doc_id ? docName(a.doc_id) : null; return `<tr><td class="left wrap">${esc(a.name)}${a.note ? `<div class="muted">${esc(a.note)}</div>` : ''}</td>${entity == null && ents.length > 1 ? `<td class="left">${esc(entName(a.entity)) || '<span class="muted">none</span>'}</td>` : ''}<td class="left nowrap">${fmtDate(a.date)}</td><td>${m2(a.cost)}</td><td>${a.pct}%</td><td class="left" title="${esc(classLabel(a.cls))}">Class ${esc(a.cls)}</td><td class="left">${claimed(a)}</td><td class="left">${doc ? (doc.has_file ? `<a href="/api/documents/${doc.id}/file" target="_blank" rel="noopener">${esc(doc.title)}</a>` : esc(doc.title)) : '<span class="muted">none</span>'}</td><td class="nowrap"><button class="btn small ghost" data-asedit="${a.id}">Edit</button><button class="btn small ghost" data-asdel="${a.id}" aria-label="Remove">×</button></td></tr>`; }).join('')}
+        <tr class="total"><td class="left">Total</td>${entity == null && ents.length > 1 ? '<td></td>' : ''}<td></td><td>${m2(list.reduce((s, a) => s + a.cost, 0))}</td><td colspan="5"></td></tr>
+        </tbody></table></div>` : '<p class="muted">Nothing on the list yet.</p>'}
+      <h3 style="margin-top:12px">${ed ? `Edit: ${esc(ed.name)}` : 'Add equipment'}</h3>
+      <div class="form-grid asset-form">
+        <label class="field">What it is<input id="asName" value="${esc(ed?.name || '')}" placeholder="e.g. Office chair (used)"></label>
+        ${ents.length > 1 ? `<label class="field">Business<select id="asEnt">${ents.map((e) => `<option value="${e.id}" ${(ed ? ed.entity : entity ?? ents[0].id) === e.id ? 'selected' : ''}>${esc(e.name)}</option>`).join('')}</select></label>` : ''}
+        <label class="field">Bought on<input type="date" id="asDate" value="${ed?.date || ''}"></label>
+        <label class="field">Cost (with tax)<input type="number" id="asCost" min="0" step="0.01" value="${ed?.cost ?? ''}"></label>
+        <label class="field">Business %<input type="number" id="asPct" min="1" max="100" step="1" value="${ed?.pct ?? 100}"></label>
+        <label class="field">CCA class<select id="asCls">${CCA_CLASSES.map(([c, l]) => `<option value="${c}" ${(ed?.cls || '8') === c ? 'selected' : ''}>Class ${c}: ${esc(l)}</option>`).join('')}</select></label>
+        <label class="field">First year claimed<input type="number" id="asFrom" min="1990" max="2100" step="1" value="${ed ? claimed(ed) : claimDefault()}"></label>
+        <label class="field">Receipt on file<select id="asDoc"><option value="">None</option>${docs.map((x) => `<option value="${x.id}" ${ed?.doc_id === x.id ? 'selected' : ''}>${esc(x.title)}${x.date ? ` (${fmtDate(x.date)})` : ''}</option>`).join('')}</select></label>
+        <label class="field">Note<input id="asNote" value="${esc(ed?.note || '')}" placeholder="optional"></label>
+        <p><button type="button" class="btn primary" id="asSave">${ed ? 'Save' : 'Add to the list'}</button>${ed ? ' <button type="button" class="btn ghost" id="asCancel">Cancel</button>' : ''}</p>
+      </div>
+      <p class="meta">"First year claimed" is the first tax year you write it off. If you didn't claim it on earlier returns, set it to the year you start (it then counts at its full cost from that year). If it's the year you bought it, the normal first-year rule applies.</p>
+    </div>`;
+}
+function bindEquipment(entity) {
+  const d = state.data;
+  $$('[data-asedit]').forEach((b) => (b.onclick = () => { state.assetEdit = +b.dataset.asedit; renderBusiness(); $('#asName')?.focus(); }));
+  $$('[data-asdel]').forEach((b) => (b.onclick = () => confirm('Remove this from the equipment list?') && act(async () => { await api(`/api/assets/${b.dataset.asdel}`, { method: 'DELETE' }); if (state.assetEdit === +b.dataset.asdel) state.assetEdit = null; await reload(); }, 'Removed')));
+  if ($('#asCancel')) $('#asCancel').onclick = () => { state.assetEdit = null; renderBusiness(); };
+  $('#asSave').onclick = () => {
+    const body = { name: $('#asName').value, date: $('#asDate').value, cost: $('#asCost').value, pct: $('#asPct').value, cls: $('#asCls').value,
+      claim_from: $('#asFrom').value ? +$('#asFrom').value : null, doc_id: $('#asDoc').value ? +$('#asDoc').value : null, note: $('#asNote').value,
+      entity: $('#asEnt') ? +$('#asEnt').value : entity ?? (d.entities || [])[0]?.id ?? null };
+    const id = state.assetEdit;
+    act(async () => { if (id) await patch(`/api/assets/${id}`, body); else await post('/api/assets', body); state.assetEdit = null; await reload(); }, id ? 'Saved' : 'Added');
+  };
+}
 const entName = (id) => (state.data.entities || []).find((e) => e.id === id)?.name || '';
 const userOpts = (cur, none = 'Nobody in particular') => `<option value="">${none}</option>${state.data.users.map((u) => `<option value="${u.id}" ${u.id === cur ? 'selected' : ''}>${esc(u.display_name)}</option>`).join('')}`;
 const ITEM_BIZ = [['', '—'], ['expense:8811', 'Business: supplies'], ['expense:8810', 'Business: office'], ['expense:9270', 'Business: other'],
@@ -1026,12 +1070,12 @@ const bizClassOptions = (type, cur) => (type === 'capital' ? CCA_CLASSES.map(([c
   + (type === 'capital' && !cur ? '' : '');
 function renderBusiness() {
   const d = state.data, el = $('#tab-business');
-  const years = [...new Set(d.transactions.map((t) => +t.date.slice(0, 4)))].sort((a, b) => b - a);
+  const years = [...new Set([...d.transactions, ...(d.assets || [])].map((t) => +t.date.slice(0, 4)))].sort((a, b) => b - a);
   const thisYear = new Date().getFullYear();
   const B = state.biz || (state.biz = { year: years.includes(state.model.year) ? state.model.year : thisYear, from: '', to: '', project: '', photos: true, entity: null, person: null });
   const from = B.from || `${B.year}-01-01`, to = B.to || `${B.year}-12-31`;
   const ents = d.entities || [];
-  const scope = { entity: B.entity, person: B.person, entities: ents, shares: d.shares || [], categories: d.categories };
+  const scope = { entity: B.entity, person: B.person, entities: ents, shares: d.shares || [], categories: d.categories, assets: d.assets || [] };
   const rows = businessReport({ transactions: d.transactions, receipts: d.receipts, from, to, project: B.project, ...scope });
   const S = taxSummary({ transactions: d.transactions, receipts: d.receipts, categories: d.categories, year: B.year, documents: d.documents || [], ...scope });
   const unassigned = ents.length > 1 ? businessReport({ transactions: d.transactions, receipts: d.receipts, from, to, entities: ents }).filter((r) => r.entity == null).length : 0;
@@ -1061,6 +1105,7 @@ function renderBusiness() {
       </div>
     </div>
     ${contractsCard(B.entity)}
+    ${equipmentCard(B.entity)}
     <div class="card print-report">
       <h2 class="print-only">Expense report${scopeName ? ` · ${esc(scopeName)}` : ''}${B.project ? ` · ${esc(B.project)}` : ''}</h2>
       ${unassigned ? `<p class="notice">${unassigned} business purchase${unassigned === 1 ? " isn't" : "s aren't"} assigned to a business yet, so ${unassigned === 1 ? "it's" : "they're"} only counted under "All businesses". Open ${unassigned === 1 ? 'it' : 'them'} and tap the business.</p>` : ''}
@@ -1102,8 +1147,10 @@ function renderBusiness() {
             <div class="table-wrap"><table class="cca"><thead><tr><th class="left">Class</th><th>Start of year</th><th>Added</th><th>Rate</th><th>CCA</th><th>End of year</th></tr></thead><tbody>
             ${S.cca.map((c) => `<tr><td class="left" title="${esc(classLabel(c.cls))}">${esc(c.cls)}</td><td>${m2(c.opening)}</td><td>${m2(c.additions)}</td><td>${c.rate != null ? Math.round(c.rate * 100) + '%' : '?'}${c.additions && c.factor !== 1 ? ` <span class="muted">(${c.factor === 0.5 ? 'half-year rule' : '1.5× first year'})</span>` : ''}</td><td>${m2(c.cca)}</td><td>${m2(c.closing)}</td></tr>`).join('')}
             <tr class="total"><td class="left" colspan="4">Line 9936 · total CCA</td><td>${m2(S.ccaTotal)}</td><td></td></tr></tbody></table></div>
+            ${S.cca.some((c) => c.brought) ? `<p class="meta">Start of year includes ${m2(S.cca.reduce((a, c) => a + c.brought, 0))} of equipment bought in earlier years and claimed for the first time in ${S.year}.</p>` : ''}
             ${S.cca.some((c) => c.rate == null) ? '<p class="meta">Some purchases have no CCA class set; open them and pick one.</p>' : ''}
-            <p class="meta">Purchases on or after Apr 16, 2024 in classes 44, 46 and 50 may qualify for immediate expensing if that measure became law; ask your accountant before claiming more than shown.</p>` : '<p class="meta">No equipment bought for this business yet.</p>'}
+            <p class="meta">Purchases on or after Apr 16, 2024 in classes 44, 46 and 50 may qualify for immediate expensing if that measure became law; ask your accountant before claiming more than shown.</p>` : (S.ccaWaiting.length ? '' : '<p class="meta">No equipment bought for this business yet.</p>')}
+          ${S.ccaWaiting.length ? `<p class="meta">Not claimed until a later year (from the equipment list): ${S.ccaWaiting.map((w) => `${esc(w.what)} ${m2(w.amount)} from ${w.from}`).join(' · ')}.</p>` : ''}
           <h3 style="margin-top:14px">GST/HST paid on business purchases</h3>
           <p>${S.tax ? `<b>${m2(S.tax)}</b> (input tax credits, if you're registered for GST/HST)` : '<span class="meta">None entered.</span>'}</p>
           <h3 style="margin-top:14px">Charitable donations</h3>
@@ -1124,6 +1171,7 @@ function renderBusiness() {
   $('#bzEach').onchange = (e) => set('eachShare', e.target.checked);
   $('#bzAddContract').onclick = () => openDoc(null, { kind: 'contract', entity: B.entity });
   $$('#bzContracts [data-doc]', el).forEach((b) => (b.onclick = () => openDoc(+b.dataset.doc)));
+  bindEquipment(B.entity);
   $('#bzPhotos').onchange = (e) => set('photos', e.target.checked);
   $$('[data-rc]', el).forEach((b) => (b.onclick = () => openReceipt(+b.dataset.rc)));
   $('#bzPrint').onclick = () => window.print();

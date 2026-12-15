@@ -251,3 +251,28 @@ test('a home office share can change on a move date', async () => {
   const S = taxSummary({ transactions: tx, categories, entities, shares, year: 2026 });
   assert.equal(S.home, 320 + 2584);                 // 10% of 4 x $800 + 19% of 8 x $1,700
 });
+
+test('equipment from earlier years waits until its first claimed year, then carries forward', async () => {
+  const { ccaSchedule, taxSummary } = await import('../public/finance.js');
+  // bought 2024, nothing claimed until 2026: full cost joins the opening balance, no first-year rule
+  const a = [{ cls: '8', year: 2024, amount: 1000, claimFrom: 2026 }];
+  assert.deepEqual(ccaSchedule(a, 2025), []);
+  assert.deepEqual(ccaSchedule(a, 2026).map((r) => [r.opening, r.brought, r.additions, r.cca, r.closing]), [[1000, 1000, 0, 200, 800]]);
+  assert.deepEqual(ccaSchedule(a, 2027).map((r) => [r.opening, r.brought, r.cca, r.closing]), [[800, 0, 160, 640]]);
+  // mixed with a purchase claimed normally in the same class
+  const mixed = [...a, { cls: '8', year: 2026, amount: 500 }];
+  assert.deepEqual(ccaSchedule(mixed, 2026).map((r) => [r.opening, r.additions, r.cca]), [[1000, 500, 300]]);
+  // through the tax summary, at the business share, waiting items listed in earlier years
+  const ents = [{ id: 1, name: 'Contracting', owner: 1 }];
+  const assets = [{ id: 1, entity: 1, name: 'Desk', date: '2024-05-10', cost: 750, pct: 100, cls: '8', claim_from: 2026 },
+    { id: 2, entity: 1, name: 'Headphones', date: '2024-06-06', cost: 1000, pct: 90, cls: '8', claim_from: 2026 },
+    { id: 3, entity: 1, name: 'Keyboard', date: '2025-03-21', cost: 200, pct: 100, cls: '50', claim_from: 2026 }];
+  const base = { transactions: [], categories: [], entities: ents, assets };
+  const y25 = taxSummary({ ...base, year: 2025 });
+  assert.equal(y25.ccaTotal, 0);
+  assert.equal(y25.ccaWaiting.length, 3);
+  const y26 = taxSummary({ ...base, year: 2026 });
+  assert.equal(y26.ccaTotal, Math.round((1650 * 0.2 + 200 * 0.55) * 100) / 100);
+  assert.equal(y26.rows.length, 0); // bought in earlier years, so not a 2026 purchase
+  assert.equal(taxSummary({ ...base, year: 2024 }).capital.reduce((s, c) => s + c.amount, 0), 1650);
+});

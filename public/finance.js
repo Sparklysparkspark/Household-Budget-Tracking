@@ -345,20 +345,27 @@ export const CCA_RATES = { 50: 0.55, 8: 0.2, 12: 1, 10: 0.3, 46: 0.3 };
 // First-year share of the normal rate: the half-year rule (0.5), suspended and boosted by the
 // Accelerated Investment Incentive for 2019-2023 (1.5), suspended only for 2024-2027 (1).
 export const firstYearFactor = (y) => (y <= 2018 ? 0.5 : y <= 2023 ? 1.5 : y <= 2027 ? 1 : 0.5);
-/** Capital cost allowance, class by class, year by year (the most you can claim; you may claim less). */
+/**
+ * Capital cost allowance, class by class, year by year (the most you can claim; you may claim less).
+ * An addition with `claimFrom` later than the year it was bought is held out of the pool (nothing
+ * claimed on it) until that year, then joins at full cost as part of the opening balance.
+ */
 export function ccaSchedule(additions, year) {
-  // additions: [{ cls, year, amount }]
+  // additions: [{ cls, year, amount, claimFrom? }]
   const out = [];
+  const starts = (a) => Math.max(a.year, a.claimFrom || a.year);
   for (const cls of [...new Set(additions.map((a) => a.cls || '?'))]) {
     const rate = CCA_RATES[cls];
+    const mine = additions.filter((a) => (a.cls || '?') === cls);
     let ucc = 0;
-    const first = Math.min(...additions.filter((a) => (a.cls || '?') === cls).map((a) => a.year));
+    const first = Math.min(...mine.map(starts));
     for (let y = first; y <= year; y++) {
-      const add = additions.filter((a) => (a.cls || '?') === cls && a.year === y).reduce((s, a) => s + a.amount, 0);
-      const opening = ucc;
+      const add = mine.filter((a) => a.year === y && starts(a) === y).reduce((s, a) => s + a.amount, 0);
+      const brought = mine.filter((a) => a.year < y && starts(a) === y).reduce((s, a) => s + a.amount, 0);
+      const opening = ucc + brought;
       const cca = rate == null ? 0 : Math.min(opening + add, Math.round(rate * (opening + add * firstYearFactor(y)) * 100) / 100);
       ucc = Math.round((opening + add - cca) * 100) / 100;
-      if (y === year) out.push({ cls, rate, opening: Math.round(opening * 100) / 100, additions: Math.round(add * 100) / 100, factor: firstYearFactor(y), cca, closing: ucc });
+      if (y === year) out.push({ cls, rate, opening: Math.round(opening * 100) / 100, brought: Math.round(brought * 100) / 100, additions: Math.round(add * 100) / 100, factor: firstYearFactor(y), cca, closing: ucc });
     }
   }
   return out.filter((r) => r.opening || r.additions).sort((a, b) => String(a.cls).localeCompare(String(b.cls), undefined, { numeric: true }));
@@ -389,7 +396,7 @@ export const classLabel = (c) => (CCA_CLASSES.find((x) => x[0] === c) || [c, c ?
  * marked as business, plus single items marked on receipts (when the whole
  * transaction isn't marked). Optional `project` filter (client / project).
  */
-export function businessReport({ transactions, receipts = [], from, to, project = '', entity = null, person = null, entities = [], shares = [], categories = [] }) {
+export function businessReport({ transactions, receipts = [], from, to, project = '', entity = null, person = null, entities = [], shares = [], categories = [], assets = [] }) {
   const owner = new Map(entities.map((e) => [e.id, e.owner]));
   const keep = (ent) => (entity == null || ent === entity) && (person == null || (ent != null && owner.get(ent) === person));
   const inRange = (d) => d && d >= from && d <= to;
@@ -434,14 +441,20 @@ export function businessReport({ transactions, receipts = [], from, to, project 
         project: '', amount: i.amount, pct: 100, deductible: Math.round(i.amount * (line === '8523' ? 0.5 : 1) * 100) / 100, tax: null, txId: t?.id ?? null, receiptId: r.id });
     }
   }
+  // equipment from the equipment list (bought before you tracked it here, or before you started claiming)
+  if (!proj) for (const a of assets) {
+    if (!inRange(a.date) || !keep(a.entity ?? (entities.length === 1 ? entities[0].id : null))) continue;
+    rows.push({ entity: a.entity ?? null, date: a.date, vendor: 'Equipment list', what: a.name, type: 'capital', line: null, cls: a.cls,
+      project: '', amount: a.cost, pct: a.pct, deductible: Math.round(a.cost * a.pct) / 100, tax: null, txId: null, receiptId: null, assetId: a.id, docId: a.doc_id ?? null, claimFrom: a.claim_from ?? null });
+  }
   return rows.sort((a, b) => a.date.localeCompare(b.date));
 }
 
 /** The numbers to fill in for a tax year. */
-export function taxSummary({ transactions, receipts = [], categories, year, entity = null, person = null, entities = [], documents = [], shares = [] }) {
+export function taxSummary({ transactions, receipts = [], categories, year, entity = null, person = null, entities = [], documents = [], shares = [], assets = [] }) {
   const from = `${year}-01-01`, to = `${year}-12-31`;
-  const rows = businessReport({ transactions, receipts, from, to, entity, person, entities, shares, categories });
-  const everCapital = businessReport({ transactions, receipts, from: '1900-01-01', to, entity, person, entities }).filter((r) => r.type === 'capital');
+  const rows = businessReport({ transactions, receipts, from, to, entity, person, entities, shares, categories, assets });
+  const everCapital = businessReport({ transactions, receipts, from: '1900-01-01', to, entity, person, entities, assets }).filter((r) => r.type === 'capital');
   const owner = new Map(entities.map((e) => [e.id, e.owner]));
   const isBizIncome = (c) => c && c.kind === 'income' && (c.business || c.entity) && (entity == null || c.entity === entity) && (person == null || (c.entity != null && owner.get(c.entity) === person));
   const cat = new Map(categories.map((c) => [c.id, c]));
@@ -455,7 +468,9 @@ export function taxSummary({ transactions, receipts = [], categories, year, enti
   const classes = new Map();
   for (const r of rows.filter((r) => r.type === 'capital')) classes.set(r.cls, (classes.get(r.cls) || 0) + r.deductible);
   const expenses = [...lines.values()].reduce((a, v) => a + v, 0);
-  const cca = ccaSchedule(everCapital.map((r) => ({ cls: r.cls, year: +r.date.slice(0, 4), amount: r.deductible })), year);
+  const cca = ccaSchedule(everCapital.map((r) => ({ cls: r.cls, year: +r.date.slice(0, 4), amount: r.deductible, claimFrom: r.claimFrom ?? null })), year);
+  // equipment bought by now whose first claim is a later year
+  const waiting = everCapital.filter((r) => r.claimFrom && r.claimFrom > year).map((r) => ({ what: r.what, from: r.claimFrom, amount: r.deductible }));
   const ccaTotal = cca.reduce((a, c) => a + c.cca, 0);
   const homeRows = rows.filter((r) => r.type === 'home');
   const home = homeRows.reduce((a, r) => a + r.deductible, 0);
@@ -469,7 +484,7 @@ export function taxSummary({ transactions, receipts = [], categories, year, enti
     expenses: r2(expenses), netBeforeCCA: r2(income - expenses),
     capital: [...classes.entries()].map(([cls, amount]) => ({ cls, label: classLabel(cls), amount: r2(amount) })).sort((a, b) => b.amount - a.amount),
     tax: r2(rows.reduce((a, r) => a + (r.tax || 0), 0)), donations: r2(donations), rows,
-    cca, ccaTotal: r2(ccaTotal), home: r2(home), homeAllowed: r2(homeAllowed), homeCarry: r2(home - homeAllowed),
+    cca, ccaTotal: r2(ccaTotal), ccaWaiting: waiting, home: r2(home), homeAllowed: r2(homeAllowed), homeCarry: r2(home - homeAllowed),
     homeLines: [...new Set(homeRows.map((r) => r.what))].map((w) => ({ what: w, amount: r2(homeRows.filter((r) => r.what === w).reduce((a, r) => a + r.deductible, 0)) })),
     netIncome: r2(beforeHome - homeAllowed),
     donationReceipts, donationReceipted: r2(donationReceipts.reduce((a, d) => a + (d.amount || 0), 0)),

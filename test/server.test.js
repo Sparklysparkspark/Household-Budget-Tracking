@@ -365,3 +365,24 @@ test('part-business shares can have dates, and overlapping ones are refused', as
   const mine = (await req('/api/data')).body.shares.filter((s) => s.category_id === cat.body.id).map((s) => [s.pct, s.from_date, s.to_date]);
   assert.deepEqual(mine, [[10, null, '2026-04-30'], [20, '2026-05-01', null]]);
 });
+
+test('the equipment list: add, check, edit, remove', async () => {
+  const e = await req('/api/entities', { method: 'POST', body: { name: 'Gear Co' } });
+  const add = (b) => req('/api/assets', { method: 'POST', body: { entity: e.body.id, name: 'Chair', date: '2025-11-05', cost: 500, cls: '8', claim_from: 2026, ...b } });
+  const r = await add({});
+  assert.equal(r.status, 200);
+  assert.deepEqual([r.body.cost, r.body.pct, r.body.cls, r.body.claim_from], [500, 100, '8', 2026]);
+  assert.equal((await add({ cost: 0 })).status, 400);
+  assert.equal((await add({ cls: '99' })).status, 400);
+  assert.equal((await add({ claim_from: 2024 })).status, 400);  // before it was bought
+  assert.equal((await add({ date: 'last year' })).status, 400);
+  assert.equal((await add({ doc_id: 99999 })).status, 400);
+  assert.equal((await add({ claim_from: 2025 })).body.claim_from, null); // same year as bought: the normal rule
+  const p = await req(`/api/assets/${r.body.id}`, { method: 'PATCH', body: { pct: 90, note: 'Office chair' } });
+  assert.deepEqual([p.body.pct, p.body.note, p.body.name], [90, 'Office chair', 'Chair']);
+  assert.ok((await req('/api/data')).body.assets.some((a) => a.id === r.body.id));
+  await req(`/api/entities/${e.body.id}`, { method: 'DELETE' });
+  assert.equal((await req('/api/data')).body.assets.find((a) => a.id === r.body.id).entity, null);
+  await req(`/api/assets/${r.body.id}`, { method: 'DELETE' });
+  assert.ok(!(await req('/api/data')).body.assets.some((a) => a.id === r.body.id));
+});

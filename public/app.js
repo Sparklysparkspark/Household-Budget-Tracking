@@ -778,6 +778,22 @@ const isGroceryReceipt = (r) => {
   return /grocer/i.test(state.cats.get(t.category_id)?.name || '');
 };
 const otherCount = () => { const o = state.data.buckets.find((b) => b.builtin === 'other')?.name || 'Other'; return state.data.receipts.reduce((n, r) => n + r.items.filter((i) => i.subcategory === o && i.category_id == null).length, 0); };
+// receipts that look wrong: saved twice, or linked to a charge of a different amount
+function receiptIssues(d, txById) {
+  const out = [], seen = new Map();
+  for (const r of d.receipts) {
+    if (r.date && r.total != null) {
+      const k = `${String(r.store || '').trim().toLowerCase()}|${r.date}|${r.total}`;
+      if (seen.has(k)) out.push({ r, why: `looks like a second copy of receipt #${seen.get(k)} (same store, date and total)` }); else seen.set(k, r.id);
+    }
+    const t = r.tx_id && txById.get(r.tx_id);
+    if (!r.date) out.push({ r, why: 'has no date (it was probably not read from the photo)' });
+    else if (t && Math.abs(new Date(r.date) - new Date(t.date)) > 10 * 864e5) out.push({ r, why: `is dated ${fmtDate(r.date)} but its charge is ${fmtDate(t.date)}: is the year or month misread?` });
+    if (t && r.total != null && Math.abs(r.total - t.amount) > 1 && !d.transactions.some((x) => x.split_of === t.id) && !t.split_of)
+      out.push({ r, why: `total ${m2(r.total)} doesn't match its charge, ${esc(t.description)} on ${fmtDate(t.date)} for ${m2(t.amount)}` });
+  }
+  return out;
+}
 function renderReceipts() {
   const d = state.data, M = state.model;
   const el = $('#tab-receipts');
@@ -816,7 +832,9 @@ function renderReceipts() {
   const subs = [...bySub.entries()].sort((a, b) => b[1] - a[1]);
   // spent in this bank category over the same period, for the "receipts cover" line
   const catTotal = d.transactions.filter((t) => t.kind === 'expense' && t.category_id === catSel && inPeriod(t.date.slice(0, 7))).reduce((a, t) => a + t.amount, 0);
-  const covered = linked.reduce((s, r) => s + (txById.get(r.tx_id)?.amount || 0), 0);
+  const covered = [...new Set(linked.map((r) => r.tx_id))].reduce((s, id) => s + (txById.get(id)?.amount || 0), 0); // a charge counts once, however many receipts point at it
+  const rcIssues = receiptIssues(d, txById);
+  const linkedAll = d.receipts.filter((r) => r.tx_id), shownRc = state.rcAll ? linkedAll : linkedAll.filter((r) => inPeriod(rcMonth(r)));
   // what was spent with no receipt goes in its own grey bar, last, so the bars add up to the whole category
   const NO_RECEIPT = 'Uncategorized (no receipt)';
   const noReceipt = Math.max(0, catTotal - covered);
@@ -852,15 +870,19 @@ function renderReceipts() {
       <div class="section-title"><div><h2>What the money went on</h2><p>Buckets for receipts linked to expenses in this bank category, ${monthName(month)}. Change the period at the top of Grocery buckets.</p></div>
         <select id="rcCat" aria-label="Category">${d.categories.filter((c) => c.kind === 'expense').map((c) => `<option value="${c.id}" ${c.id === catSel ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></div>
       ${subs.length ? `<div class="chart-wrap" style="height:${Math.max(160, bars.length * 30 + 50)}px"><canvas id="subChart"></canvas></div>
+        ${covered > catTotal + 0.5 ? `<p class="banner warn">Receipts add up to more than was spent here. That usually means a receipt was saved twice or linked to the wrong charge${rcIssues.length ? ': see "Check these receipts" below' : ''}.</p>` : ''}
         <p class="meta">Receipts cover ${m0(covered)} of ${m0(catTotal)} spent (${pct(catTotal ? covered / catTotal : 0)}). The grey bar is what was spent without a scanned receipt; the more receipts you scan, the smaller it gets. Click a bar to see what's in it.</p>
         <div id="subList"></div>` : `<p class="muted" style="margin-top:8px">No receipts linked in this category yet. Scan receipts with the iPhone app, or add a photo below.</p>`}
     </div>
     ${unlinked.length ? `<div class="card"><h2>Receipts waiting for a match</h2><p>No single expense clearly matched these (the bank may not have posted it yet). Pick the right one.</p>
       <div class="receipt-grid">${unlinked.map(receiptCard).join('')}</div>${unlinkedOther ? `<p class="meta" style="margin-top:8px">${unlinkedOther} more from other years. Pick that year at the top to see them.</p>` : ''}</div>` : ''}
-    <div class="card"><div class="section-title"><div><h2>All receipts</h2><p>${d.receipts.length} receipt${d.receipts.length === 1 ? '' : 's'}.</p></div>
+    ${rcIssues.length ? `<div class="card"><h2>Check these receipts</h2><p>These look wrong. Open one to fix its date or total, or delete it if it's a copy.</p>
+      <ul class="issue-list">${rcIssues.map((x) => `<li><button class="btn small" data-rc="${x.r.id}">🧾 ${esc(x.r.store || 'Receipt')} ${x.r.total != null ? m2(x.r.total) : ''}</button> <span>${x.why}</span></li>`).join('')}</ul></div>` : ''}
+    <div class="card"><div class="section-title"><div><h2>${state.rcAll ? 'All receipts' : `Receipts, ${esc(monthName(month))}`}</h2><p>${shownRc.length} receipt${shownRc.length === 1 ? '' : 's'}${state.rcAll ? '' : ` (by the date of the charge they're linked to)`}. <a href="#" id="rcAll">${state.rcAll ? 'Only show the period picked above' : `Show all ${linkedAll.length}`}</a></p></div>
       <label class="btn primary file-btn">Add a photo<input type="file" accept="image/*" capture="environment" id="rcFile" hidden></label></div>
-      <div class="receipt-grid">${d.receipts.filter((r) => r.tx_id).slice(0, 60).map(receiptCard).join('') || '<p class="muted">None yet.</p>'}</div>
+      <div class="receipt-grid">${shownRc.slice(0, state.rcAll ? 120 : 400).map(receiptCard).join('') || '<p class="muted">None in this period.</p>'}</div>
     </div>`;
+  $('#rcAll').onclick = (e) => { e.preventDefault(); state.rcAll = !state.rcAll; renderReceipts(); };
   $('#rcCat').onchange = (e) => { state.receiptCat = +e.target.value; state.subPick = null; renderReceipts(); };
   if ($('#rcResort')) $('#rcResort').onclick = () => act(async () => { const r = await post('/api/receipts/resort', {}); toast(r.moved ? `Moved ${r.moved} item${r.moved === 1 ? '' : 's'} out of Other.${r.left ? ` ${r.left} still there: open the receipt to pick a bucket or category.` : ''}` : 'Nothing more could be sorted. Open the receipt to pick a bucket or category.', 6000); await reload(); });
   if ($('#bkYear')) $('#bkYear').onchange = (e) => { bk.year = e.target.value; bk.month = ''; renderReceipts(); };

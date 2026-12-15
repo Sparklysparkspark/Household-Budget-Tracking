@@ -423,3 +423,13 @@ test('shop names: set, shown by key on every matching charge, cleared', async ()
   await req('/api/shop-names', { method: 'PUT', body: { key: 'SDM', name: '' } });   // blank clears it
   assert.ok(!(await req('/api/data')).body.shopNames.some((s) => s.key === 'SDM'));
 });
+
+test('the same receipt saved twice is refused, unless asked for on purpose', async () => {
+  const body = { store: 'Corner Market', date: '2026-10-18', total: 232.47, items: [{ name: 'APPLES', amount: 4.99 }] };
+  assert.equal((await req('/api/receipts', { method: 'POST', body })).status, 200);
+  const again = await req('/api/receipts', { method: 'POST', body: { ...body, store: ' corner market ' } });
+  assert.equal(again.status, 409);
+  assert.match(again.body.error, /already saved/);
+  assert.equal((await req('/api/receipts', { method: 'POST', body: { ...body, total: 232.48 } })).status, 200);   // a different total is a different receipt
+  assert.equal((await req('/api/receipts', { method: 'POST', body: { ...body, allow_duplicate: true } })).status, 200);
+});

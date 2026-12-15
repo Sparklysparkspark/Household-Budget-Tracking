@@ -60,6 +60,8 @@ test('RBC export: header with "Description 1", CAD$ amounts, one account per row
   assert.deepEqual(out[0], { date: '2026-11-23', description: 'Email Trfs · E-TRANSFER SENT', amount: -540, account: 'Chequing' });
   assert.equal(out[1].description, 'PADDLE.NET* APP London · 10.00 GBP @ 1.938000000000');
   assert.ok(I.TRANSFER_RE.test(out[2].description));
+  assert.ok(I.TRANSFER_RE.test('MISC PAYMENT RBC CREDIT CARD'));           // the chequing side of paying the card
+  assert.ok(!I.TRANSFER_RE.test('RBC VISA ANNUAL FEE'));
 });
 
 test('numbers and dates are not guessed from ordinary words', () => {

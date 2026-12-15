@@ -296,3 +296,38 @@ test('cheese-and-crackers items go to Charcuterie; everyday cheese stays in Dair
   const r = await req('/api/receipts', { method: 'POST', body: { store: 'COSTCO', items: items.map(([name]) => ({ name, amount: 9 })) } });
   assert.deepEqual(r.body.receipt.items.map((i) => [i.name, i.subcategory]), items);
 });
+
+test('one charge can be split into parts with their own category and business setting', async () => {
+  const shop = await req('/api/categories', { method: 'POST', body: { kind: 'expense', name: 'Shopping' } });
+  const phone = await req('/api/categories', { method: 'POST', body: { kind: 'expense', name: 'Phone gear' } });
+  const t = await req('/api/transactions', { method: 'POST', body: { date: '2026-06-19', description: 'AMZN Mktp CA', amount: 86.21, kind: 'expense', category_id: shop.body.id } });
+  const all = async () => (await req('/api/data')).body.transactions;
+  const v = (await all()).find((x) => x.id === t.body.id).version;
+  // parts can't take the whole charge
+  assert.equal((await req(`/api/transactions/${t.body.id}/split`, { method: 'POST', body: { parts: [{ amount: 86.21 }] } })).status, 400);
+  const s = await req(`/api/transactions/${t.body.id}/split`, { method: 'POST', body: { version: v, parts: [{ amount: 11.19, category_id: phone.body.id, note: 'iPhone screen protector', biz: 'expense' }, { amount: 13.43, note: 'Pixel protector' }] } });
+  assert.equal(s.status, 200);
+  let txs = await all();
+  const orig = txs.find((x) => x.id === t.body.id), parts = txs.filter((x) => x.split_of === t.body.id);
+  assert.equal(orig.amount, 61.59);
+  assert.equal(parts.length, 2);
+  assert.equal(Math.round((orig.amount + parts.reduce((a, x) => a + x.amount, 0)) * 100), 8621);
+  const pp = parts.find((x) => x.amount === 11.19);
+  assert.deepEqual([pp.category_id, pp.biz, pp.date, pp.description], [phone.body.id, 'expense', '2026-06-19', 'AMZN Mktp CA']);
+  // changing a part's amount moves the difference to the original
+  const pix = parts.find((x) => x.amount === 13.43);
+  assert.equal((await req(`/api/transactions/${pix.id}`, { method: 'PATCH', body: { patch: { amount: 15 }, version: pix.version } })).status, 200);
+  assert.equal((await all()).find((x) => x.id === t.body.id).amount, 60.02);
+  assert.equal((await req(`/api/transactions/${pix.id}`, { method: 'PATCH', body: { patch: { amount: 80 } } })).status, 400);
+  await req(`/api/transactions/${pix.id}`, { method: 'PATCH', body: { patch: { amount: 13.43 } } });
+  // a part can't be split again
+  assert.equal((await req(`/api/transactions/${pp.id}/split`, { method: 'POST', body: { parts: [{ amount: 1 }] } })).status, 400);
+  // removing a part hands its money back
+  await req(`/api/transactions/${pp.id}`, { method: 'DELETE' });
+  txs = await all();
+  assert.equal(txs.find((x) => x.id === t.body.id).amount, 72.78);
+  // deleting the original takes its parts with it
+  await req(`/api/transactions/${t.body.id}`, { method: 'DELETE' });
+  txs = await all();
+  assert.equal(txs.filter((x) => x.id === t.body.id || x.split_of === t.body.id).length, 0);
+});

@@ -380,6 +380,7 @@ function renderTransactions() {
     act(async () => { await post('/api/transactions/bulk', { ids: sel(), patch: p }); await reload(); }, v === 'none' ? 'Unmarked' : 'Marked as business'); };
   $('#bulkTransfer').onclick = () => act(async () => { await post('/api/transactions/bulk', { ids: sel(), patch: { kind: 'transfer', category_id: null } }); await reload(); }, 'Marked as transfers');
 }
+const splitParts = (id) => state.data.transactions.filter((x) => x.split_of === id);
 function txRow(t) {
   const c = state.cats.get(t.category_id);
   const flow = t.reimb_from ? `<span class="tag ok" title="Paid back by ${esc(t.reimb_from)}">${esc(t.reimb_from)} pays ${t.reimb_amount != null && t.reimb_amount !== t.amount ? m2(t.reimb_amount) : 'back'}</span>` : t.reimb_suggested ? `<span class="tag warn" title="Might be paid back">${esc(t.reimb_suggested)}?</span>` : '';
@@ -387,7 +388,7 @@ function txRow(t) {
   return `<tr data-tx="${t.id}" class="${t.kind}">
     <td class="check"><input type="checkbox" data-sel="${t.id}" aria-label="Select"></td>
     <td class="open nowrap">${fmtDate(t.date, { month: 'short', day: 'numeric' })}</td>
-    <td class="left open wrap">${esc(t.description)}${t.account ? ` <span class="muted">· ${esc(t.account)}</span>` : ''} ${flow}${rc ? ' <span class="tag" title="Receipt attached">🧾</span>' : ''}${docsFor(t.id).length ? ` <span class="tag" title="${docsFor(t.id).length} document(s) attached">📎</span>` : ''}${t.biz ? ` <span class="tag biz" title="${t.biz === 'capital' ? 'Capital purchase' : 'Business expense'}">${t.biz === 'capital' ? 'Capital' : 'Business'}${t.biz_entity ? ` · ${esc(entName(t.biz_entity))}` : ''}</span>` : ''}</td>
+    <td class="left open wrap">${esc(t.description)}${t.account ? ` <span class="muted">· ${esc(t.account)}</span>` : ''} ${flow}${rc ? ' <span class="tag" title="Receipt attached">🧾</span>' : ''}${docsFor(t.id).length ? ` <span class="tag" title="${docsFor(t.id).length} document(s) attached">📎</span>` : ''}${t.split_of ? ' <span class="tag" title="One part of a bank charge that was split up">Split part</span>' : splitParts(t.id).length ? ' <span class="tag" title="The rest of a bank charge that was split up">Split</span>' : ''}${t.biz ? ` <span class="tag biz" title="${t.biz === 'capital' ? 'Capital purchase' : 'Business expense'}">${t.biz === 'capital' ? 'Capital' : 'Business'}${t.biz_entity ? ` · ${esc(entName(t.biz_entity))}` : ''}</span>` : ''}</td>
     <td class="open ${t.kind === 'income' ? 'pos' : ''}">${t.kind === 'income' ? '+' : t.kind === 'transfer' ? '' : ''}${m2(t.amount)}</td>
     <td class="left">${t.kind === 'transfer' ? '<span class="muted">Transfer</span>' : `<select data-catfor="${t.id}" aria-label="Category" class="${c ? '' : 'needs'}">${catOptions(t.kind, t.category_id)}</select>`}</td>
     <td class="left open wrap muted">${esc(t.note)}</td>
@@ -399,6 +400,67 @@ async function saveTx(id, p, quiet) {
   const r = await act(() => patch(`/api/transactions/${id}`, { patch: p, version: t?.version }), quiet ? null : 'Saved');
   Object.assign(t, p, { version: r.version });
   rebuild();
+}
+
+// ---------- splitting one charge into parts ----------
+// The bank shows one charge; the parts each get their own category (and business settings).
+// The original keeps what's left, so totals never change.
+function splitBlock(t) {
+  if (!t.id || t.kind === 'transfer') return '';
+  if (t.split_of) {
+    const o = state.data.transactions.find((x) => x.id === t.split_of);
+    const whole = o ? o.amount + splitParts(o.id).reduce((a, x) => a + x.amount, 0) : null;
+    return `<p class="banner">Part of a split charge${whole != null ? ` (the bank shows ${m2(whole)})` : ''}. ${o ? `<a href="#" data-opentx="${o.id}">Open the original</a>` : ''}</p>`;
+  }
+  const parts = splitParts(t.id);
+  const whole = t.amount + parts.reduce((a, x) => a + x.amount, 0);
+  return `<fieldset class="splitset">
+      <legend>Split this charge</legend>
+      ${parts.length ? `<p class="meta">The bank shows ${m2(whole)}. ${m2(t.amount)} stays here; split off:</p>
+        <ul class="split-parts">${parts.map((x) => `<li><a href="#" data-opentx="${x.id}">${m2(x.amount)} · ${esc(state.cats.get(x.category_id)?.name || 'Needs category')}${x.note ? ` · ${esc(x.note)}` : ''}${x.biz ? ' · business' : ''}</a></li>`).join('')}</ul>`
+        : '<p class="meta">When one charge covers things in different categories (an Amazon order, say), split off each part. What you don\'t split off stays on this charge.</p>'}
+      <div id="splitRows"></div>
+      <p class="split-actions"><button type="button" class="btn small" id="splitAdd">+ Add a part</button>
+        <span class="meta" id="splitLeft"></span>
+        <button type="button" class="btn small primary" id="splitSave" hidden>Save the split</button></p>
+    </fieldset>`;
+}
+function bindSplit(t, f) {
+  $$('[data-opentx]', f).forEach((a) => (a.onclick = (e) => { e.preventDefault(); $('#txDialog').close(); openTx(+a.dataset.opentx); }));
+  const add = $('#splitAdd', f);
+  if (!add) return;
+  const rows = $('#splitRows', f);
+  const kind = t.kind === 'income' ? 'income' : 'expense';
+  const left = () => {
+    const used = $$('.split-row [name=split_amount]', rows).reduce((a, i) => a + (+i.value || 0), 0);
+    const rest = Math.round((t.amount - used) * 100) / 100;
+    $('#splitLeft', f).textContent = rows.children.length ? `${m2(rest)} stays on this charge` : '';
+    $('#splitLeft', f).classList.toggle('bad', rest <= 0);
+    $('#splitSave', f).hidden = !rows.children.length;
+  };
+  add.onclick = () => {
+    const r = document.createElement('div');
+    r.className = 'split-row form-grid';
+    r.innerHTML = `<label class="field">Amount<input type="number" step="0.01" min="0.01" name="split_amount" placeholder="0.00"></label>
+      <label class="field">Category<select name="split_cat">${catOptions(kind, t.category_id)}</select></label>
+      <label class="field">Note<input type="text" name="split_note" placeholder="What it was"></label>
+      ${kind === 'expense' ? `<label class="field">Business?<select name="split_biz"><option value="">No</option>${(state.data.entities || []).length ? state.data.entities.map((e) => `<option value="${e.id}">${esc(e.name)}</option>`).join('') : '<option value="yes">Yes</option>'}</select></label>` : ''}
+      <button type="button" class="btn small ghost split-del" aria-label="Remove this part">Remove</button>`;
+    rows.append(r);
+    $('[name=split_amount]', r).oninput = left;
+    $('.split-del', r).onclick = () => { r.remove(); left(); };
+    $('[name=split_amount]', r).focus();
+    left();
+  };
+  $('#splitSave', f).onclick = () => {
+    const parts = $$('.split-row', rows).map((r) => {
+      const b = $('[name=split_biz]', r)?.value || '';
+      return { amount: +$('[name=split_amount]', r).value, category_id: $('[name=split_cat]', r).value ? +$('[name=split_cat]', r).value : null, note: $('[name=split_note]', r).value,
+        ...(b ? { biz: 'expense', biz_entity: /^\d+$/.test(b) ? +b : null } : {}) };
+    });
+    if (parts.some((p) => !(p.amount > 0))) return toast('Give each part an amount');
+    act(async () => { await post(`/api/transactions/${t.id}/split`, { parts, version: t.version }); $('#txDialog').close(); await reload(); }, 'Split saved');
+  };
 }
 
 // ---------- add / edit dialog ----------
@@ -445,11 +507,12 @@ function openTx(id) {
         <label class="field biz-only">GST/HST paid<input type="number" step="0.01" name="biz_tax" value="${t.biz_tax ?? ''}" placeholder="Optional"><small>For input tax credits, if you're registered</small></label>
       </div>
     </fieldset>
+    ${splitBlock(t)}
     ${id ? `<div class="receipt-mini">${docsFor(id).map((d) => `<a class="btn small" href="/api/documents/${d.id}/file" target="_blank" rel="noopener">${DOC_ICON[d.kind]} ${esc(d.title)}</a>`).join('')}<button type="button" class="btn small ghost" id="txAttach">📎 Attach a document</button></div>` : ''}
     ${rc.length ? `<div class="receipt-mini">${rc.map((r) => `<button type="button" class="btn small" data-receipt="${r.id}">🧾 Receipt: ${esc(r.store || 'receipt')} ${r.total != null ? m2(r.total) : ''} · ${r.items.length} items</button>`).join('')}</div>` : ''}
     <p class="meta">${by}</p>
     <div class="dialog-actions">
-      ${id ? '<button type="button" class="btn danger" id="txDelete">Delete</button>' : ''}
+      ${id ? `<button type="button" class="btn danger" id="txDelete">${t.split_of ? 'Remove this part' : 'Delete'}</button>` : ''}
       <span style="flex:1"></span>
       <button type="button" class="btn" id="txCancel">Cancel</button>
       <button type="submit" class="btn primary">Save</button>
@@ -463,7 +526,8 @@ function openTx(id) {
   $('#txCancel').onclick = () => $('#txDialog').close();
   if ($('#txAttach')) $('#txAttach').onclick = () => { $('#txDialog').close(); openDoc(null, { tx_id: id, date: t.date, amount: t.amount, vendor: t.description, kind: t.category_id && state.cats.get(t.category_id)?.role === 'giving' ? 'donation' : t.biz ? 'invoice' : 'receipt' }); };
   $$('[data-receipt]', f).forEach((b) => (b.onclick = () => { $('#txDialog').close(); openReceipt(+b.dataset.receipt); }));
-  if ($('#txDelete')) $('#txDelete').onclick = () => confirm('Delete this transaction?') && act(async () => { await api(`/api/transactions/${id}`, { method: 'DELETE' }); $('#txDialog').close(); await reload(); }, 'Deleted');
+  bindSplit(t, f);
+  if ($('#txDelete')) $('#txDelete').onclick = () => confirm(t.split_of ? 'Remove this part? Its amount goes back onto the original charge.' : splitParts(id).length ? `Delete this charge and its ${splitParts(id).length} split part(s)?` : 'Delete this transaction?') && act(async () => { await api(`/api/transactions/${id}`, { method: 'DELETE' }); $('#txDialog').close(); await reload(); }, 'Deleted');
   f.onsubmit = (e) => {
     e.preventDefault();
     const v = Object.fromEntries(new FormData(f));

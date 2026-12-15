@@ -79,7 +79,7 @@ function loadAll(user) {
     shares: db.prepare('SELECT * FROM biz_shares ORDER BY id').all(),
     settings: D.getSettings(db),
     categories: db.prepare('SELECT * FROM categories ORDER BY kind, sort, name').all(),
-    transactions: db.prepare('SELECT id, date, description, amount, kind, category_id, note, account, reimb_from, reimb_amount, reimb_suggested, biz, biz_entity, biz_pct, biz_project, biz_tax, biz_class, source, version, created_by, updated_by, updated_at FROM transactions ORDER BY date DESC, id DESC').all(),
+    transactions: db.prepare('SELECT id, date, description, amount, kind, category_id, note, account, reimb_from, reimb_amount, reimb_suggested, biz, biz_entity, biz_pct, biz_project, biz_tax, biz_class, split_of, source, version, created_by, updated_by, updated_at FROM transactions ORDER BY date DESC, id DESC').all(),
     receipts: R.list(db),
     documents: DOC.list(db),
     entities: db.prepare('SELECT * FROM biz_entities ORDER BY sort, name').all(),
@@ -231,16 +231,41 @@ async function api(req, res, p, user) {
     D.audit(db, user.id, 'bulk-edit', { ids: ids.length, fields: Object.keys(patch) });
     return send(res, 200, { ok: true, count: ids.length });
   }
-  let mm = p.match(/^\/api\/transactions\/(\d+)$/);
+  let mm = p.match(/^\/api\/transactions\/(\d+)\/split$/);
+  if (mm && m === 'POST') {
+    const b = await json(req);
+    if (!Array.isArray(b.parts) || !b.parts.length || b.parts.length > 50) throw bad('Add at least one part');
+    const parts = b.parts.map((x) => {
+      const t = cleanTx({ ...x, date: '2000-01-01', description: 'part', kind: 'expense' }, true);
+      if (!(t.amount > 0)) throw bad('Each part needs an amount above zero');
+      delete t.date; delete t.description; delete t.kind;
+      return t;
+    });
+    const ids = D.splitTx(db, +mm[1], parts, b.version ?? null, user.id);
+    D.audit(db, user.id, 'split', { id: +mm[1], parts: ids });
+    return send(res, 200, { ok: true, ids });
+  }
+  mm = p.match(/^\/api\/transactions\/(\d+)$/);
   if (mm && m === 'PATCH') {
     const b = await json(req);
-    const row = D.updateTx(db, +mm[1], cleanTx(b.patch || {}, true), b.version ?? null, user.id);
+    const t = cleanTx(b.patch || {}, true);
+    const cur = db.prepare('SELECT amount, split_of FROM transactions WHERE id = ?').get(+mm[1]);
+    // a split part's amount comes out of (or goes back to) its original, so the bank total holds
+    const delta = cur?.split_of && 'amount' in t ? Math.round((t.amount - cur.amount) * 100) : 0;
+    const row = D.tx(db, () => {
+      if (delta) {
+        const o = db.prepare('SELECT amount FROM transactions WHERE id = ?').get(cur.split_of);
+        if (Math.round(o.amount * 100) - delta <= 0) throw bad('That is more than is left on the original charge');
+        db.prepare('UPDATE transactions SET amount = ?, version = version + 1 WHERE id = ?').run((Math.round(o.amount * 100) - delta) / 100, cur.split_of);
+      }
+      return D.updateTx(db, +mm[1], t, b.version ?? null, user.id);
+    });
     D.audit(db, user.id, 'edit', { id: +mm[1], fields: Object.keys(b.patch || {}) });
     return send(res, 200, { ok: true, version: row.version });
   }
   if (mm && m === 'DELETE') {
     const t = db.prepare('SELECT date, description, amount FROM transactions WHERE id = ?').get(+mm[1]);
-    db.prepare('DELETE FROM transactions WHERE id = ?').run(+mm[1]);
+    D.deleteTx(db, +mm[1]);
     D.audit(db, user.id, 'delete', { id: +mm[1], ...t });
     return send(res, 200, { ok: true });
   }

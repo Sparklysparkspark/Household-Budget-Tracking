@@ -37,8 +37,8 @@ tr.transfer td { color: var(--text-tertiary); }
 .insight.reimb { border-left: 3px solid var(--series-2); }
 dialog.sheet { width: min(760px, 96vw); max-height: 92vh; overflow: auto; }
 .field.wide { grid-column: 1 / -1; }
-fieldset.flow { border: 1px solid var(--border); border-radius: 8px; margin: 12px 0; padding: 10px 12px; }
-fieldset.flow legend { font-weight: 600; padding: 0 4px; }
+fieldset.flow, fieldset.splitset { border: 1px solid var(--border); border-radius: 8px; margin: 12px 0; padding: 10px 12px; }
+fieldset.flow legend, fieldset.splitset legend { font-weight: 600; padding: 0 4px; }
 .receipt-mini { margin: 10px 0; display: flex; gap: 8px; flex-wrap: wrap; }
 .receipt-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; margin-top: 10px; }
 .receipt-card { display: flex; gap: 10px; text-align: left; background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; padding: 8px; color: inherit; font: inherit; cursor: pointer; }
@@ -141,3 +141,8 @@ body.private #privacyBtn .i-eye-off { display: block; }
 .sub-list { margin-top: 12px; border-top: 1px solid var(--border); padding-top: 10px; }
 .sub-list h3 { margin: 0; }
 .period-pick { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
+
+.splitset .split-parts { margin: 4px 0 8px; padding-left: 18px; }
+.split-row { align-items: end; border-top: 1px solid var(--border); padding-top: 8px; margin-top: 8px; }
+.split-actions { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 8px 0 0; }
+.split-actions .bad { color: var(--critical-text); }

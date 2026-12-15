@@ -150,6 +150,7 @@ final class Api: ObservableObject {
             guard let body = p.body else { p.remove(); continue }
             do { _ = try await request("/api/receipts", method: "POST", body: body); p.remove() }
             catch where Self.isUnreachable(error) { return }
+            catch ApiError.server(let msg) where msg.contains("already saved") { p.remove() } // it got through last time: nothing left to send
             catch { p.noting(error.localizedDescription) } // the server refused it: keep it and show why
         }
     }

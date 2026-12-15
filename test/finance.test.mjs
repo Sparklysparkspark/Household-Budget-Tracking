@@ -220,3 +220,20 @@ test('a returned item comes off the category it was in', async () => {
   const by = Object.fromEntries(M.categories.map((c) => [c.name, Math.round(c.ytd * 100) / 100]));
   assert.deepEqual(by, { Groceries: 0, Clothing: 30.06 });
 });
+
+test('settling up with someone squares everything up to that date, later purchases still count', () => {
+  const d = data();
+  d.transactions.push(tx('2026-01-20', 50, 'expense', 2, { reimb_from: 'Dad' }));     // paid back in cash, never recorded
+  d.transactions.push(tx('2026-02-01', 600, 'income', 11, { reimb_from: 'Dad' }));    // more than was marked for him
+  d.transactions.push(tx('2026-03-10', 47.04, 'expense', 2, { reimb_from: 'Dad' }));  // still owed
+  const before = buildModel(d, { year: 2026, month: 3 }).ledger.find((p) => p.name === 'Dad');
+  assert.equal(before.balance, -502.96);
+  d.settings.settledThrough = { Dad: '2026-03-01', Northwind: '2026-03-31' };
+  const M = buildModel(d, { year: 2026, month: 3 });
+  const dad = M.ledger.find((p) => p.name === 'Dad');
+  assert.equal(dad.balance, 47.04);
+  assert.equal(dad.settledThrough, '2026-03-01');
+  assert.equal(dad.items.length, 2); // still listed, just squared
+  assert.equal(M.ledger.find((p) => p.name === 'Northwind').balance, 0);
+  assert.equal(M.owedToYou, 47.04);
+});

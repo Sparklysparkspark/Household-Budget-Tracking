@@ -562,9 +562,9 @@ function renderReimb() {
       ${M.suggestions.map((t) => `<tr><td>${fmtDate(t.date)}</td><td class="left wrap">${esc(t.description)}</td><td>${m2(t.amount)}</td><td class="left wrap">${esc(t.note)}</td><td class="left"><input type="text" value="${esc(t.reimb_suggested)}" data-who="${t.id}" aria-label="Who pays back" size="12"></td>
         <td class="nowrap"><button class="btn small primary" data-yes="${t.id}">Paid back</button> <button class="btn small ghost" data-no="${t.id}">No</button></td></tr>`).join('')}
       </tbody></table></div></div>` : ''}
-    <div class="card"><h2>Who owes what</h2><p>Positive = still owed to you. Negative = they sent more than the purchases marked for them. Find those purchases and mark them (usually under Electronics, Travel or Gifts).</p>
+    <div class="card"><h2>Who owes what</h2><p>Positive = still owed to you. Negative = they sent more than the purchases marked for them. Find those purchases and mark them (usually under Electronics, Travel or Gifts), or open the person and settle up.</p>
       <div class="table-wrap"><table><thead><tr><th class="left">Person</th><th>Purchases</th><th>Paid for them</th><th>Paid back</th><th>Balance</th><th>Last</th></tr></thead><tbody>
-      ${people.map((p) => `<tr class="clickable" data-person="${esc(p.name)}"><td class="left"><b>${esc(p.name)}</b></td><td>${p.items.length}</td><td>${m2(p.owed)}</td><td>${m2(p.paid)}</td><td class="${p.balance > 0.005 ? 'neg' : p.balance < -0.005 ? 'warn-text' : 'pos'}"><b>${Math.abs(p.balance) < 0.005 ? 'Settled' : m2(p.balance)}</b></td><td>${fmtDate(p.last)}</td></tr>
+      ${people.map((p) => `<tr class="clickable" data-person="${esc(p.name)}"><td class="left"><b>${esc(p.name)}</b></td><td>${p.items.length}</td><td>${m2(p.owedAll)}</td><td>${m2(p.paidAll)}</td><td class="${p.balance > 0.005 ? 'neg' : p.balance < -0.005 ? 'warn-text' : 'pos'}"><b>${Math.abs(p.balance) < 0.005 ? 'Settled' : m2(p.balance)}</b>${p.settledThrough ? `<br><small class="muted">settled up to ${fmtDate(p.settledThrough)}</small>` : ''}</td><td>${fmtDate(p.last)}</td></tr>
         <tr class="detail" data-detail="${esc(p.name)}" hidden><td colspan="6" class="left">${personDetail(p)}</td></tr>`).join('') || '<tr><td colspan="6">Nothing marked yet.</td></tr>'}
       </tbody></table></div>
       ${unknown ? '<p class="meta" style="margin-top:8px">"Unknown" means the note said it would be paid back but not by whom. Open each one and fill in the name.</p>' : ''}
@@ -573,10 +573,18 @@ function renderReimb() {
   $$('[data-no]', el).forEach((b) => (b.onclick = () => saveTx(+b.dataset.no, { reimb_suggested: null }, true)));
   $$('tr[data-person]', el).forEach((tr) => (tr.onclick = () => { const d = $(`tr[data-detail="${CSS.escape(tr.dataset.person)}"]`, el); d.hidden = !d.hidden; }));
   $$('[data-open]', el).forEach((a) => (a.onclick = (e) => { e.stopPropagation(); openTx(+a.dataset.open); }));
+  const settle = (name, through) => act(async () => { await post('/api/settings', { settle: { name, through } }); await reload(); }, through ? 'Settled up' : 'Undone');
+  $$('[data-settle]', el).forEach((b) => (b.onclick = (e) => { e.stopPropagation(); settle(b.dataset.settle, $(`[data-settle-date="${CSS.escape(b.dataset.settle)}"]`, el).value); }));
+  $$('[data-unsettle]', el).forEach((b) => (b.onclick = (e) => { e.stopPropagation(); settle(b.dataset.unsettle, null); }));
+  $$('.settle-row input', el).forEach((i) => (i.onclick = (e) => e.stopPropagation()));
 }
 function personDetail(p) {
   const rows = [...p.items.map((t) => ({ t, out: true })), ...p.received.map((t) => ({ t, out: false }))].sort((a, b) => a.t.date.localeCompare(b.t.date));
-  return `<table class="inner"><tbody>${rows.map(({ t, out }) => `<tr><td>${fmtDate(t.date)}</td><td class="left wrap"><a href="#reimbursements" data-open="${t.id}">${esc(t.description.slice(0, 50))}</a> <span class="muted">${esc(t.note)}</span></td><td class="${out ? '' : 'pos'}">${out ? `paid ${m2(t.flowOut)}${t.flowOut !== t.amount ? ` of ${m2(t.amount)}` : ''}` : `got back ${m2(t.amount)}`}</td></tr>`).join('')}</tbody></table>`;
+  const done = (t) => p.settledThrough && t.date <= p.settledThrough;
+  const now = new Date(), today = new Date(now - now.getTimezoneOffset() * 60000).toISOString().slice(0, 10); // local date, not UTC
+  const settleRow = `<p class="settle-row">Squared up with ${esc(p.name)}? Everything up to <input type="date" data-settle-date="${esc(p.name)}" value="${p.settledThrough || today}" aria-label="Settled up to"> counts as settled, and anything after it still counts.
+    <button type="button" class="btn small" data-settle="${esc(p.name)}">Settle up</button>${p.settledThrough ? ` <button type="button" class="btn small ghost" data-unsettle="${esc(p.name)}">Undo</button>` : ''}</p>`;
+  return `${settleRow}<table class="inner"><tbody>${rows.map(({ t, out }) => `<tr class="${done(t) ? 'muted' : ''}"><td>${fmtDate(t.date)}${done(t) ? ' <small>settled</small>' : ''}</td><td class="left wrap"><a href="#reimbursements" data-open="${t.id}">${esc(t.description.slice(0, 50))}</a> <span class="muted">${esc(t.note)}</span></td><td class="${out ? '' : 'pos'}">${out ? `paid ${m2(t.flowOut)}${t.flowOut !== t.amount ? ` of ${m2(t.amount)}` : ''}` : `got back ${m2(t.amount)}`}</td></tr>`).join('')}</tbody></table>`;
 }
 
 // ---------- receipts ----------

@@ -175,7 +175,14 @@ export function buildModel(data, opts = {}) {
     if (t.kind === 'expense' && t.reimb_from) { const p = person(t.reimb_from); p.items.push(t); p.owed += t.flowOut; }
     if (t.kind === 'income' && t.role === 'reimbursement') { const p = person(t.reimb_from || 'Unknown'); p.received.push(t); p.paid += t.amount; }
   }
-  const ledger = [...people.values()].map((p) => ({ ...p, balance: r2(p.owed - p.paid), last: [...p.items, ...p.received].map((t) => t.date).sort().at(-1) || '' }))
+  // "settled up" with someone: nothing on or before that date counts toward what they owe
+  const settledThrough = data.settings?.settledThrough || {};
+  const ledger = [...people.values()].map((p) => {
+    const through = settledThrough[p.name] || '';
+    const open = (t) => !through || t.date > through;
+    const owed = sum(p.items.filter(open), (t) => t.flowOut), paid = sum(p.received.filter(open), (t) => t.amount);
+    return { ...p, owedAll: p.owed, paidAll: p.paid, owed, paid, settledThrough: through || null, balance: r2(owed - paid), last: [...p.items, ...p.received].map((t) => t.date).sort().at(-1) || '' };
+  })
     .sort((a, b) => Math.abs(b.balance) - Math.abs(a.balance));
   const dismissed = new Set(data.settings?.dismissed || []);
   const suggestions = all.filter((t) => t.kind === 'expense' && t.reimb_suggested && !t.reimb_from && !dismissed.has(`flow:${t.id}`));

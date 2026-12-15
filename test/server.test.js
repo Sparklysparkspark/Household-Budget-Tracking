@@ -344,3 +344,12 @@ test('a business contract keeps its business, start and end dates', async () => 
   const doc = (await req('/api/data')).body.documents.find((d) => d.id === r.body.id);
   assert.equal(doc.entity, null);
 });
+
+test('settle-up dates are saved per person and can be cleared', async () => {
+  assert.equal((await req('/api/settings', { method: 'POST', body: { settle: { name: 'Dad', through: '2026-11-03' } } })).status, 200);
+  await req('/api/settings', { method: 'POST', body: { settle: { name: 'Sam', through: '2026-05-01' } } });
+  assert.equal((await req('/api/settings', { method: 'POST', body: { settle: { name: 'Sam', through: 'soon' } } })).status, 400);
+  assert.deepEqual((await req('/api/data')).body.settings.settledThrough, { Dad: '2026-11-03', Sam: '2026-05-01' });
+  await req('/api/settings', { method: 'POST', body: { settle: { name: 'Sam', through: null } } });
+  assert.deepEqual((await req('/api/data')).body.settings.settledThrough, { Dad: '2026-11-03' });
+});

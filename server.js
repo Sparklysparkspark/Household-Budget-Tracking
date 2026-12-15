@@ -305,6 +305,16 @@ async function api(req, res, p, user) {
     if ('tithePct' in b) { const v = Number(b.tithePct); if (!(v >= 0 && v <= 1)) throw bad('Tithe must be between 0 and 100%'); D.setSetting(db, 'tithePct', v); }
     if ('groceryBudget' in b) { const v = b.groceryBudget === null || b.groceryBudget === '' ? null : Number(b.groceryBudget); if (v !== null && !(v >= 0 && v < 1e6)) throw bad('Grocery budget must be a positive number'); D.setSetting(db, 'groceryBudget', v); }
     if ('treatPct' in b) { const v = Number(b.treatPct); if (!(v >= 0 && v <= 1)) throw bad('Treats must be between 0 and 100%'); D.setSetting(db, 'treatPct', v); }
+    // settle up with someone: everything with them on or before this date counts as squared (null clears it)
+    if (b.settle && typeof b.settle === 'object') {
+      const name = String(b.settle.name || '').trim().slice(0, 60);
+      const through = b.settle.through == null || b.settle.through === '' ? null : String(b.settle.through);
+      if (!name) throw bad('Who are you settling up with?');
+      if (through !== null && !/^\d{4}-\d{2}-\d{2}$/.test(through)) throw bad('Pick a date');
+      const cur = { ...(D.getSettings(db).settledThrough || {}) };
+      if (through) cur[name] = through; else delete cur[name];
+      D.setSetting(db, 'settledThrough', cur);
+    }
     if ('dismissed' in b && Array.isArray(b.dismissed)) D.setSetting(db, 'dismissed', b.dismissed.map(String).slice(0, 2000));
     D.audit(db, user.id, 'settings', Object.keys(b));
     return send(res, 200, { ok: true });

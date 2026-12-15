@@ -864,16 +864,25 @@ function drawCsvPreview() {
 
 // ---------- settings ----------
 // ---------- documents ----------
-const DOC_KINDS = [['donation', 'Donation tax receipt'], ['warranty', 'Warranty / proof of purchase'], ['invoice', 'Invoice or bill'], ['tax', 'Tax slip (T4, T5, RRSP…)'], ['receipt', 'Receipt'], ['other', 'Other']];
-const DOC_ICON = { donation: '💝', warranty: '🛡️', invoice: '📄', tax: '🏛️', receipt: '🧾', other: '📁' };
-const docKind = (k) => (DOC_KINDS.find((x) => x[0] === k) || DOC_KINDS[5])[1];
+const DOC_KINDS = [['donation', 'Donation tax receipt'], ['warranty', 'Warranty / proof of purchase'], ['invoice', 'Invoice or bill'], ['tax', 'Tax slip (T4, T5, RRSP…)'], ['receipt', 'Receipt'], ['contract', 'Business contract'], ['other', 'Other']];
+const DOC_ICON = { donation: '💝', warranty: '🛡️', invoice: '📄', tax: '🏛️', receipt: '🧾', contract: '📝', other: '📁' };
+const docKind = (k) => (DOC_KINDS.find((x) => x[0] === k) || DOC_KINDS[DOC_KINDS.length - 1])[1];
 const docsFor = (txId) => (state.data.documents || []).filter((d) => d.tx_id === txId);
 const daysUntil = (iso) => Math.round((new Date(iso + 'T00:00:00') - new Date(new Date().toISOString().slice(0, 10) + 'T00:00:00')) / 864e5);
 function warrantyTag(d) {
+  if (d.kind === 'contract') return contractTag(d);
   if (!d.expires) return '';
   const n = daysUntil(d.expires);
   return n < 0 ? `<span class="tag" title="Ended ${fmtDate(d.expires)}">Warranty ended</span>` : `<span class="tag ${n <= 60 ? 'warn' : 'ok'}" title="Until ${fmtDate(d.expires)}">Warranty ${n <= 60 ? `ends in ${n} days` : `until ${fmtDate(d.expires)}`}</span>`;
 }
+// a contract's status: not started, running (until its end date, or ongoing), ending soon, ended
+function contractTag(d) {
+  if (d.date && daysUntil(d.date) > 0) return `<span class="tag" title="Starts ${fmtDate(d.date)}">Starts ${fmtDate(d.date)}</span>`;
+  if (!d.expires) return '<span class="tag ok" title="No end date">Ongoing</span>';
+  const n = daysUntil(d.expires);
+  return n < 0 ? `<span class="tag" title="Ended ${fmtDate(d.expires)}">Ended ${fmtDate(d.expires)}</span>` : `<span class="tag ${n <= 60 ? 'warn' : 'ok'}" title="Until ${fmtDate(d.expires)}">${n <= 60 ? `Ends in ${n} day${n === 1 ? '' : 's'}` : `Until ${fmtDate(d.expires)}`}</span>`;
+}
+const contractsEndingSoon = (all) => all.filter((x) => x.kind === 'contract' && x.expires && daysUntil(x.expires) >= 0 && daysUntil(x.expires) <= 60);
 function renderDocuments() {
   const d = state.data, el = $('#tab-documents');
   const all = d.documents || [];
@@ -882,12 +891,14 @@ function renderDocuments() {
   const q = F.q.trim().toLowerCase();
   const shown = all.filter((x) => (!F.kind || x.kind === F.kind) && (!F.year || (x.date || x.created_at).startsWith(F.year))
     && (!q || `${x.title} ${x.vendor} ${x.note} ${x.original_name || ''}`.toLowerCase().includes(q)));
-  const soon = all.filter((x) => x.expires && daysUntil(x.expires) >= 0 && daysUntil(x.expires) <= 60);
+  const soon = all.filter((x) => x.kind !== 'contract' && x.expires && daysUntil(x.expires) >= 0 && daysUntil(x.expires) <= 60);
+  const ending = contractsEndingSoon(all);
   const txOf = (id) => d.transactions.find((t) => t.id === id);
   el.innerHTML = `
     <div class="card drop-zone" id="docDrop">
-      <div class="section-title"><div><h2>Documents</h2><p>Donation tax receipts, warranties, invoices and tax slips in one place. Print an email to PDF, or snap a photo, and drop it here. Link it to the purchase so it's there when you need proof.</p></div>
+      <div class="section-title"><div><h2>Documents</h2><p>Donation tax receipts, warranties, invoices, tax slips and business contracts in one place. Print an email to PDF, or snap a photo, and drop it here. Link it to the purchase so it's there when you need proof.</p></div>
         <div><input type="file" id="docFile" accept="application/pdf,image/*" multiple hidden><button type="button" class="btn primary" id="docAdd">+ Add documents</button></div></div>
+      ${ending.length ? `<p class="notice">📝 ${ending.length === 1 ? 'A contract ends' : `${ending.length} contracts end`} in the next 60 days: ${ending.map((x) => `${esc(x.title)} (${fmtDate(x.expires)})`).join(', ')}.</p>` : ''}
       ${soon.length ? `<p class="notice">🛡️ ${soon.length} warrant${soon.length === 1 ? 'y ends' : 'ies end'} in the next 60 days: ${soon.map((x) => esc(x.title)).join(', ')}.</p>` : ''}
       <div class="form-grid doc-filters">
         <label class="field">Type<select id="dfKind"><option value="">All types</option>${DOC_KINDS.map(([k, l]) => `<option value="${k}" ${F.kind === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
@@ -897,10 +908,10 @@ function renderDocuments() {
       ${shown.length ? `<div class="table-wrap"><table><thead><tr><th class="left">Date</th><th class="left">Document</th><th class="left">From</th><th>Amount</th><th class="left">Purchase</th><th></th></tr></thead><tbody>
         ${shown.map((x) => { const t = x.tx_id && txOf(x.tx_id); return `<tr>
           <td class="left nowrap">${x.date ? fmtDate(x.date) : '<span class="muted">no date</span>'}</td>
-          <td class="left wrap">${DOC_ICON[x.kind] || ''} ${x.has_file ? `<a href="/api/documents/${x.id}/file" target="_blank" rel="noopener">${esc(x.title)}</a>` : esc(x.title)} <span class="muted">· ${docKind(x.kind)}${x.person ? ` · ${esc(state.users.get(x.person) || '')}` : ''}</span> ${warrantyTag(x)}${x.note ? `<br><span class="muted">${esc(x.note)}</span>` : ''}</td>
+          <td class="left wrap">${DOC_ICON[x.kind] || ''} ${x.has_file ? `<a href="/api/documents/${x.id}/file" target="_blank" rel="noopener">${esc(x.title)}</a>` : esc(x.title)} <span class="muted">· ${docKind(x.kind)}${x.entity ? ` · ${esc(entName(x.entity))}` : ''}${x.person ? ` · ${esc(state.users.get(x.person) || '')}` : ''}</span> ${warrantyTag(x)}${x.note ? `<br><span class="muted">${esc(x.note)}</span>` : ''}</td>
           <td class="left">${esc(x.vendor)}</td>
           <td>${x.amount != null ? m2(x.amount) : ''}</td>
-          <td class="left">${t ? `<button class="btn small ghost" data-tx="${t.id}">${fmtDate(t.date, { month: 'short', day: 'numeric' })} · ${esc(t.description.slice(0, 24))}</button>` : '<span class="muted">not linked</span>'}</td>
+          <td class="left">${t ? `<button class="btn small ghost" data-tx="${t.id}">${fmtDate(t.date, { month: 'short', day: 'numeric' })} · ${esc(t.description.slice(0, 24))}</button>` : x.kind === 'contract' ? '' : '<span class="muted">not linked</span>'}</td>
           <td class="nowrap">${x.has_file ? `<a class="btn small ghost" href="/api/documents/${x.id}/file?download=1" aria-label="Download">⬇</a>` : ''} <button class="btn small ghost" data-doc="${x.id}">Edit</button></td></tr>`; }).join('')}
         </tbody></table></div>` : `<p class="muted">${all.length ? 'Nothing matches.' : 'No documents yet. Drag PDFs or photos onto this box, or use "+ Add documents".'}</p>`}
     </div>`;
@@ -937,7 +948,7 @@ function txCandidates(amount, date, cur) {
   return list;
 }
 function openDoc(id, preset = {}, after) {
-  const x = id ? state.data.documents.find((d) => d.id === id) : { kind: preset.kind || '', title: preset.file ? preset.file.name.replace(/\.[a-z0-9]+$/i, '') : '', vendor: preset.vendor || '', date: preset.date || '', amount: preset.amount ?? '', expires: '', note: '', tx_id: preset.tx_id ?? null };
+  const x = id ? state.data.documents.find((d) => d.id === id) : { kind: preset.kind || '', title: preset.file ? preset.file.name.replace(/\.[a-z0-9]+$/i, '') : '', vendor: preset.vendor || '', date: preset.date || '', amount: preset.amount ?? '', expires: '', note: '', tx_id: preset.tx_id ?? null, entity: preset.entity ?? null };
   const f = $('#docForm');
   const txOpts = (amount, date, cur) => `<option value="">Not linked</option>${txCandidates(amount, date, cur).map((t) => `<option value="${t.id}" ${t.id === cur ? 'selected' : ''}>${fmtDate(t.date)} · ${esc(t.description.slice(0, 40))} · ${m2(t.amount)}</option>`).join('')}`;
   f.innerHTML = `
@@ -947,10 +958,12 @@ function openDoc(id, preset = {}, after) {
       <label class="field">Type<select name="kind" required>${!x.kind ? '<option value="">Choose…</option>' : ''}${DOC_KINDS.map(([k, l]) => `<option value="${k}" ${x.kind === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <label class="field wide">Title<input type="text" name="title" value="${esc(x.title)}" placeholder="e.g. Dell monitor, 2026 church receipt"></label>
       <label class="field">From<input type="text" name="vendor" value="${esc(x.vendor)}" placeholder="Store, charity or employer"></label>
-      <label class="field">Date<input type="date" name="date" value="${x.date || ''}"></label>
+      <label class="field">Date<input type="date" name="date" value="${x.date || ''}"><small class="contract-only">When the contract starts</small></label>
+      ${(state.data.entities || []).length ? `<label class="field contract-only">Business<select name="entity"><option value="">None</option>${state.data.entities.map((e) => `<option value="${e.id}" ${x.entity === e.id ? 'selected' : ''}>${esc(e.name)}</option>`).join('')}</select></label>` : ''}
+      <label class="field contract-only">Ends<input type="date" name="ends" value="${x.kind === 'contract' ? x.expires || '' : ''}"><small>Leave empty if it has no end date</small></label>
       <label class="field">Amount<input type="number" step="0.01" name="amount" value="${x.amount ?? ''}" placeholder="Optional"><small class="donation-only">The eligible amount on the official receipt</small></label>
       <label class="field warranty-only">Warranty until<input type="date" name="expires" value="${x.expires || ''}"></label>
-      <label class="field wide">Purchase it's for<select name="tx_id">${txOpts(x.amount, x.date, x.tx_id)}</select><small>Matches by amount first, then by date</small></label>
+      <label class="field wide not-contract">Purchase it's for<select name="tx_id">${txOpts(x.amount, x.date, x.tx_id)}</select><small>Matches by amount first, then by date</small></label>
       ${state.data.users.length > 1 ? `<label class="field">Whose<select name="person">${userOpts(x.person ?? (x.kind === 'donation' || x.kind === 'tax' ? null : null), 'Shared')}</select><small>Who claims it, e.g. the name on a donation receipt</small></label>` : ''}
       <label class="field wide">Note<input type="text" name="note" value="${esc(x.note)}" placeholder="Serial number, order number, what it covers"></label>
     </div>
@@ -961,7 +974,7 @@ function openDoc(id, preset = {}, after) {
       <button type="submit" class="btn primary">${id ? 'Save' : 'Upload'}</button>
     </div>`;
   const kind = $('[name=kind]', f);
-  const showKind = () => { $$('.warranty-only', f).forEach((e) => (e.hidden = kind.value !== 'warranty')); $$('.donation-only', f).forEach((e) => (e.hidden = kind.value !== 'donation')); };
+  const showKind = () => { $$('.warranty-only', f).forEach((e) => (e.hidden = kind.value !== 'warranty')); $$('.contract-only', f).forEach((e) => (e.hidden = kind.value !== 'contract')); $$('.not-contract', f).forEach((e) => (e.hidden = kind.value === 'contract')); $$('.donation-only', f).forEach((e) => (e.hidden = kind.value !== 'donation')); };
   kind.onchange = showKind; showKind();
   const refreshTx = () => { const s = $('[name=tx_id]', f); const cur = +s.value || null; s.innerHTML = txOpts(+$('[name=amount]', f).value || null, $('[name=date]', f).value, cur); };
   $('[name=amount]', f).onchange = refreshTx; $('[name=date]', f).onchange = refreshTx;
@@ -971,7 +984,7 @@ function openDoc(id, preset = {}, after) {
   f.onsubmit = (e) => {
     e.preventDefault();
     const v = Object.fromEntries(new FormData(f));
-    const meta = { person: v.person ? +v.person : null, kind: v.kind, title: v.title, vendor: v.vendor, date: v.date, amount: v.amount, expires: v.kind === 'warranty' ? v.expires : '', note: v.note, tx_id: v.tx_id || null };
+    const meta = { person: v.person ? +v.person : null, kind: v.kind, title: v.title, vendor: v.vendor, date: v.date, amount: v.amount, expires: v.kind === 'warranty' ? v.expires : v.kind === 'contract' ? v.ends : '', note: v.note, tx_id: v.kind === 'contract' ? null : v.tx_id || null, entity: v.kind === 'contract' && v.entity ? +v.entity : null };
     const file = preset.file || (v.file && v.file.size ? v.file : null);
     act(async () => {
       if (id) await patch(`/api/documents/${id}`, meta);
@@ -983,6 +996,18 @@ function openDoc(id, preset = {}, after) {
 }
 
 // ---------- business ----------
+// the business's contracts, newest first, with where each one stands
+function contractsCard(entity) {
+  const cs = (state.data.documents || []).filter((x) => x.kind === 'contract' && (entity == null || x.entity === entity))
+    .sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+  return `<div class="card no-print-controls" id="bzContracts">
+      <div class="section-title"><div><h2>Contracts</h2><p>Your agreements with clients, with when each one starts and ends. The Documents tab warns you 60 days before one ends.</p></div>
+        <div><button type="button" class="btn" id="bzAddContract">+ Add a contract</button></div></div>
+      ${cs.length ? `<div class="table-wrap"><table><thead><tr><th class="left">Contract</th><th class="left">With</th>${entity == null ? '<th class="left">Business</th>' : ''}<th class="left">Starts</th><th class="left">Status</th><th class="left">Key terms</th><th></th></tr></thead><tbody>
+        ${cs.map((x) => `<tr><td class="left wrap">${x.has_file ? `<a href="/api/documents/${x.id}/file" target="_blank" rel="noopener">${esc(x.title)}</a>` : esc(x.title)}</td><td class="left">${esc(x.vendor)}</td>${entity == null ? `<td class="left">${esc(entName(x.entity)) || '<span class="muted">none</span>'}</td>` : ''}<td class="left nowrap">${x.date ? fmtDate(x.date) : ''}</td><td class="left nowrap">${contractTag(x)}</td><td class="left wrap muted">${esc(x.note)}</td><td><button class="btn small ghost" data-doc="${x.id}">Edit</button></td></tr>`).join('')}
+        </tbody></table></div>` : '<p class="muted">No contracts yet.</p>'}
+    </div>`;
+}
 const entName = (id) => (state.data.entities || []).find((e) => e.id === id)?.name || '';
 const userOpts = (cur, none = 'Nobody in particular') => `<option value="">${none}</option>${state.data.users.map((u) => `<option value="${u.id}" ${u.id === cur ? 'selected' : ''}>${esc(u.display_name)}</option>`).join('')}`;
 const ITEM_BIZ = [['', '—'], ['expense:8811', 'Business: supplies'], ['expense:8810', 'Business: office'], ['expense:9270', 'Business: other'],
@@ -1026,6 +1051,7 @@ function renderBusiness() {
         <p><button type="button" class="btn" id="bzCsv">Download CSV</button> <button type="button" class="btn primary" id="bzPrint">Print / save as PDF</button></p>
       </div>
     </div>
+    ${contractsCard(B.entity)}
     <div class="card print-report">
       <h2 class="print-only">Expense report${scopeName ? ` · ${esc(scopeName)}` : ''}${B.project ? ` · ${esc(B.project)}` : ''}</h2>
       ${unassigned ? `<p class="notice">${unassigned} business purchase${unassigned === 1 ? " isn't" : "s aren't"} assigned to a business yet, so ${unassigned === 1 ? "it's" : "they're"} only counted under "All businesses". Open ${unassigned === 1 ? 'it' : 'them'} and tap the business.</p>` : ''}
@@ -1087,6 +1113,8 @@ function renderBusiness() {
   $('#bzTo').onchange = (e) => set('to', e.target.value);
   $('#bzProject').onchange = (e) => set('project', e.target.value);
   $('#bzEach').onchange = (e) => set('eachShare', e.target.checked);
+  $('#bzAddContract').onclick = () => openDoc(null, { kind: 'contract', entity: B.entity });
+  $$('#bzContracts [data-doc]', el).forEach((b) => (b.onclick = () => openDoc(+b.dataset.doc)));
   $('#bzPhotos').onchange = (e) => set('photos', e.target.checked);
   $$('[data-rc]', el).forEach((b) => (b.onclick = () => openReceipt(+b.dataset.rc)));
   $('#bzPrint').onclick = () => window.print();

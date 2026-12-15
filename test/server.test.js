@@ -331,3 +331,16 @@ test('one charge can be split into parts with their own category and business se
   txs = await all();
   assert.equal(txs.filter((x) => x.id === t.body.id || x.split_of === t.body.id).length, 0);
 });
+
+test('a business contract keeps its business, start and end dates', async () => {
+  const e = await req('/api/entities', { method: 'POST', body: { name: 'Contract test co' } });
+  const meta = { kind: 'contract', title: 'Consulting agreement', vendor: 'Client LLC', date: '2026-03-19', expires: '2027-03-19', entity: e.body.id, note: '12 months, two weeks notice' };
+  const pdf = Buffer.from('%PDF-1.4\n%test\n');
+  const r = await req('/api/documents', { method: 'POST', raw: pdf, headers: { 'Content-Type': 'application/pdf', 'X-Meta': encodeURIComponent(JSON.stringify(meta)) } });
+  assert.equal(r.status, 200);
+  assert.deepEqual([r.body.kind, r.body.entity, r.body.date, r.body.expires], ['contract', e.body.id, '2026-03-19', '2027-03-19']);
+  // removing the business unlinks the contract but keeps it
+  await req(`/api/entities/${e.body.id}`, { method: 'DELETE' });
+  const doc = (await req('/api/data')).body.documents.find((d) => d.id === r.body.id);
+  assert.equal(doc.entity, null);
+});

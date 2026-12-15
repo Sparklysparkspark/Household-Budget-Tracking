@@ -355,6 +355,7 @@ async function api(req, res, p, user) {
       db.prepare('UPDATE transactions SET biz_entity = NULL WHERE biz_entity = ?').run(id);
       db.prepare('UPDATE categories SET entity = NULL, business = 0 WHERE entity = ?').run(id);
       db.prepare('UPDATE receipts SET biz_entity = NULL WHERE biz_entity = ?').run(id);
+      db.prepare('UPDATE documents SET entity = NULL WHERE entity = ?').run(id);
       db.prepare('DELETE FROM biz_shares WHERE entity = ?').run(id);
       db.prepare('DELETE FROM biz_entities WHERE id = ?').run(id);
     });

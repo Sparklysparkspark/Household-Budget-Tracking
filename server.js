@@ -383,10 +383,19 @@ async function api(req, res, p, user) {
   if (p === '/api/shares' && m === 'POST') {
     const b = await json(req);
     const pct = Number(b.pct), cat = Number(b.category_id), entity = b.entity ? Number(b.entity) : null;
+    const day = (v) => (v == null || v === '' ? null : /^\d{4}-\d{2}-\d{2}$/.test(String(v)) ? String(v) : (() => { throw bad('Dates must be YYYY-MM-DD'); })());
+    const from = day(b.from_date), to = day(b.to_date);
+    if (from && to && from > to) throw bad('The share ends before it starts');
     if (!(pct > 0 && pct <= 100)) throw bad('The business share must be between 1 and 100%');
     if (!db.prepare("SELECT 1 FROM categories WHERE id = ? AND kind = 'expense'").get(cat)) throw bad('Pick an expense category');
     if (!/^\d{4}$/.test(String(b.line || ''))) throw bad('Pick where it goes');
-    db.prepare('INSERT INTO biz_shares (entity, category_id, pct, line) VALUES (?, ?, ?, ?) ON CONFLICT(entity, category_id) DO UPDATE SET pct = excluded.pct, line = excluded.line').run(entity, cat, pct, String(b.line));
+    // one share per category and business at any moment: the same dates update it, overlapping dates are refused
+    const same = db.prepare('SELECT id, from_date, to_date FROM biz_shares WHERE entity IS ? AND category_id = ?').all(entity, cat);
+    const exact = same.find((s) => s.from_date === from && s.to_date === to);
+    const overlaps = (s) => (s.from_date || '0000') <= (to || '9999') && (from || '0000') <= (s.to_date || '9999');
+    if (!exact && same.some(overlaps)) throw bad('That category already has a share for some of those dates. Set an end date on the old one first, or remove it.');
+    if (exact) db.prepare('UPDATE biz_shares SET pct = ?, line = ? WHERE id = ?').run(pct, String(b.line), exact.id);
+    else db.prepare('INSERT INTO biz_shares (entity, category_id, pct, line, from_date, to_date) VALUES (?, ?, ?, ?, ?, ?)').run(entity, cat, pct, String(b.line), from, to);
     D.audit(db, user.id, 'share set', { entity, cat, pct });
     return send(res, 200, { ok: true });
   }

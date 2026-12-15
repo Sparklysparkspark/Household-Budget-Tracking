@@ -237,3 +237,17 @@ test('settling up with someone squares everything up to that date, later purchas
   assert.equal(M.ledger.find((p) => p.name === 'Northwind').balance, 0);
   assert.equal(M.owedToYou, 47.04);
 });
+
+test('a home office share can change on a move date', async () => {
+  const { taxSummary } = await import('../public/finance.js');
+  const entities = [{ id: 1, name: 'Contracting', owner: 10 }];
+  const categories = [{ id: 1, name: 'Contract', kind: 'income', entity: 1 }, { id: 2, name: 'Rent', kind: 'expense', role: 'spending' }];
+  const rent = (m, amount) => ({ id: 100 + m, date: `2026-${String(m).padStart(2, '0')}-01`, amount, kind: 'expense', category_id: 2, description: 'Rent' });
+  const tx = [{ id: 1, date: '2026-01-05', amount: 100000, kind: 'income', category_id: 1 }, ...[1, 2, 3, 4].map((m) => rent(m, 800)), ...[5, 6, 7, 8, 9, 10, 11, 12].map((m) => rent(m, 1700))];
+  const shares = [
+    { entity: 1, category_id: 2, pct: 10, line: '9945', from_date: null, to_date: '2026-04-30' },
+    { entity: 1, category_id: 2, pct: 19, line: '9945', from_date: '2026-05-01', to_date: null },
+  ];
+  const S = taxSummary({ transactions: tx, categories, entities, shares, year: 2026 });
+  assert.equal(S.home, 320 + 2584);                 // 10% of 4 x $800 + 19% of 8 x $1,700
+});

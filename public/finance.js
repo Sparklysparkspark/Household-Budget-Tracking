@@ -413,6 +413,7 @@ export function businessReport({ transactions, receipts = [], from, to, project 
     const cname = categories.find((c) => c.id === sh.category_id)?.name || 'Category';
     for (const t of transactions) {
       if (t.kind !== 'expense' || t.category_id !== sh.category_id || t.biz || !inRange(t.date)) continue;
+      if ((sh.from_date && t.date < sh.from_date) || (sh.to_date && t.date > sh.to_date)) continue;
       const home = sh.line === '9945';
       rows.push({ entity: sh.entity ?? null, date: t.date, vendor: t.description, what: `${sh.pct}% of ${cname}${home ? ' (home office)' : ''}`, type: home ? 'home' : 'expense', line: sh.line, cls: null,
         project: '', amount: t.amount, pct: sh.pct, deductible: Math.round(t.amount * sh.pct) / 100, tax: null, txId: t.id, receiptId: rcByTx.get(t.id)?.id ?? null, share: true });

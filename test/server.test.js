@@ -353,3 +353,15 @@ test('settle-up dates are saved per person and can be cleared', async () => {
   await req('/api/settings', { method: 'POST', body: { settle: { name: 'Sam', through: null } } });
   assert.deepEqual((await req('/api/data')).body.settings.settledThrough, { Dad: '2026-11-03' });
 });
+
+test('part-business shares can have dates, and overlapping ones are refused', async () => {
+  const cat = await req('/api/categories', { method: 'POST', body: { kind: 'expense', name: 'Home rent' } });
+  const add = (b) => req('/api/shares', { method: 'POST', body: { category_id: cat.body.id, line: '9945', ...b } });
+  assert.equal((await add({ pct: 10, to_date: '2026-04-30' })).status, 200);
+  assert.equal((await add({ pct: 19, from_date: '2026-04-15' })).status, 400);   // overlaps the old one
+  assert.equal((await add({ pct: 19, from_date: '2026-05-01' })).status, 200);
+  assert.equal((await add({ pct: 20, from_date: '2026-05-01' })).status, 200);   // same dates: updates
+  assert.equal((await add({ pct: 5, from_date: '2026-06-01', to_date: '2026-05-01' })).status, 400);
+  const mine = (await req('/api/data')).body.shares.filter((s) => s.category_id === cat.body.id).map((s) => [s.pct, s.from_date, s.to_date]);
+  assert.deepEqual(mine, [[10, null, '2026-04-30'], [20, '2026-05-01', null]]);
+});

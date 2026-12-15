@@ -1004,6 +1004,7 @@ function openDoc(id, preset = {}, after) {
 }
 
 // ---------- business ----------
+const shareWhen = (s) => (s.from_date && s.to_date ? `${fmtDate(s.from_date)} to ${fmtDate(s.to_date)}` : s.from_date ? `From ${fmtDate(s.from_date)}` : s.to_date ? `Until ${fmtDate(s.to_date)}` : 'Always');
 // the business's contracts, newest first, with where each one stands
 function contractsCard(entity) {
   const cs = (state.data.documents || []).filter((x) => x.kind === 'contract' && (entity == null || x.entity === entity))
@@ -1201,14 +1202,16 @@ function renderSettings() {
         ${d.users.filter((u) => u.id !== state.me.id).map((u) => `<span class="meta"> · ${esc(u.display_name)}: ${u.province ? PROVINCES[u.province] : 'not set'} (they set their own)</span>`).join('')}</p>
       <h3 style="margin-top:14px">Working from home and part-business costs</h3>
       <p class="meta">Count part of a whole category: e.g. 10% of Rent and Utilities if your office is 10% of your home (business-use-of-home, line 9945), or 50% of Internet (line 9220). Every purchase in the category is counted at that share.</p>
-      ${(d.shares || []).length ? `<div class="table-wrap"><table class="cats"><thead><tr>${(d.entities || []).length > 1 ? '<th class="left">Business</th>' : ''}<th class="left">Category</th><th>Business share</th><th class="left">Goes on</th><th></th></tr></thead><tbody>
-        ${d.shares.map((s) => `<tr>${(d.entities || []).length > 1 ? `<td class="left">${esc(entName(s.entity) || 'Any')}</td>` : ''}<td class="left">${esc(state.cats.get(s.category_id)?.name || '?')}</td><td>${s.pct}%</td><td class="left">${s.line === '9945' ? 'Business-use-of-home (9945)' : `${s.line} · ${esc(lineLabel(s.line))}`}</td><td><button class="btn small ghost" data-sharedel="${s.id}" aria-label="Remove">×</button></td></tr>`).join('')}
+      ${(d.shares || []).length ? `<div class="table-wrap"><table class="cats"><thead><tr>${(d.entities || []).length > 1 ? '<th class="left">Business</th>' : ''}<th class="left">Category</th><th>Business share</th><th class="left">When</th><th class="left">Goes on</th><th></th></tr></thead><tbody>
+        ${d.shares.map((s) => `<tr>${(d.entities || []).length > 1 ? `<td class="left">${esc(entName(s.entity) || 'Any')}</td>` : ''}<td class="left">${esc(state.cats.get(s.category_id)?.name || '?')}</td><td>${s.pct}%</td><td class="left nowrap">${shareWhen(s)}</td><td class="left">${s.line === '9945' ? 'Business-use-of-home (9945)' : `${s.line} · ${esc(lineLabel(s.line))}`}</td><td><button class="btn small ghost" data-sharedel="${s.id}" aria-label="Remove">×</button></td></tr>`).join('')}
       </tbody></table></div>` : ''}
       <p class="share-add">${(d.entities || []).length > 1 ? `<select id="shEnt" aria-label="Business">${d.entities.map((e) => `<option value="${e.id}">${esc(e.name)}</option>`).join('')}</select>` : ''}
         <select id="shCat" aria-label="Category">${d.categories.filter((c) => c.kind === 'expense' && !c.archived).map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select>
         <input type="number" id="shPct" min="1" max="100" step="1" placeholder="%" aria-label="Business share percent" style="width:70px">
         <select id="shLine" aria-label="Goes on"><option value="9945">Business-use-of-home (rent, heat, power, home insurance)</option><option value="9220">9220 · Telephone and utilities (internet, phone)</option>${T2125_LINES.filter(([l]) => l !== '9220').map(([l, n]) => `<option value="${l}">${l} · ${esc(n)}</option>`).join('')}</select>
-        <button class="btn small" id="shAdd">Add</button></p></div>
+        <label class="meta">from <input type="date" id="shFrom" aria-label="Share starts"></label> <label class="meta">to <input type="date" id="shTo" aria-label="Share ends"></label>
+        <button class="btn small" id="shAdd">Add</button></p>
+      <p class="meta">Leave the dates empty if the share never changes. When it does (you moved, the office got bigger), set an end date on the old share and add a new one from the next day.</p></div>
     <div class="card"><h2>Income categories</h2><p>"Earned" counts toward tithe. "Paid back to you" is left out of income (it covers purchases you made for others).</p>${catTable('income')}</div>
     <div class="card"><h2>Your data</h2><p>App version ${esc(d.version || '')}. Everything is stored on your NAS in one database file. <a href="/api/export.csv">Download all transactions (CSV)</a></p>
       <h3 style="margin-top:12px">Recent changes</h3><div id="auditList" class="meta">Loading…</div></div>`;
@@ -1224,7 +1227,7 @@ function renderSettings() {
   }));
   $$('[data-entdel]').forEach((b) => (b.onclick = () => confirm('Delete this business? Purchases marked for it stay marked as business, just not under any business.') && act(async () => { await api(`/api/entities/${b.closest('tr').dataset.entid}`, { method: 'DELETE' }); await reload(); }, 'Deleted')));
   $('#myProvince').onchange = (e) => act(async () => { await patch('/api/me', { province: e.target.value || null }); await reload(); }, 'Saved');
-  $('#shAdd').onclick = () => act(async () => { await post('/api/shares', { entity: $('#shEnt') ? +$('#shEnt').value : (d.entities || [])[0]?.id ?? null, category_id: +$('#shCat').value, pct: +$('#shPct').value, line: $('#shLine').value }); await reload(); }, 'Saved');
+  $('#shAdd').onclick = () => act(async () => { await post('/api/shares', { entity: $('#shEnt') ? +$('#shEnt').value : (d.entities || [])[0]?.id ?? null, category_id: +$('#shCat').value, pct: +$('#shPct').value, line: $('#shLine').value, from_date: $('#shFrom').value || null, to_date: $('#shTo').value || null }); await reload(); }, 'Saved');
   $$('[data-sharedel]').forEach((b) => (b.onclick = () => act(async () => { await api(`/api/shares/${b.dataset.sharedel}`, { method: 'DELETE' }); await reload(); }, 'Removed')));
   $('#addEnt').onclick = () => { const name = $('#newEnt').value.trim(); if (name) act(async () => { await post('/api/entities', { name, owner: $('#newEntOwner').value ? +$('#newEntOwner').value : null }); await reload(); }, 'Added'); };
   $$('[data-newcat]').forEach((b) => (b.onclick = () => { const kind = b.dataset.newcat, name = $(`#new-${kind}`).value.trim(); if (name) act(async () => { await post('/api/categories', { kind, name }); await reload(); }, 'Added'); }));

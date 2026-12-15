@@ -1,4 +1,5 @@
-import { lifeOf, guessLife, shopName, localDay, addDay, formsFor, PROVINCES, businessReport, taxSummary, personalTax, TAX_ITEM_KINDS, taxKindLabel, T2125_LINES, CCA_CLASSES, lineLabel, classLabel, splitGroceryBudget, buildModel, recurring, enrich, money, MONTHS, flowPart } from './finance.js?v=17';
+import { lifeOf, guessLife, shopName, localDay, addDay, formsFor, PROVINCES, businessReport, taxSummary, personalTax, TAX_ITEM_KINDS, taxKindLabel, T2125_LINES, CCA_CLASSES, lineLabel, classLabel, splitGroceryBudget, buildModel, recurring, enrich, money, MONTHS, flowPart } from './finance.js?v=18';
+import { priceObservations, priceBook, overpaid, storeSavings, unitShow, parseSize, prefKey, STAPLES, WEIGHED } from './prices.js?v=1';
 import { taxPlan } from './tax.js?v=3';
 import { incomeByYear, yearOverYear, LADDERS, percentileOf, describePercentile } from './compare.js?v=1';
 
@@ -194,6 +195,69 @@ function taxByMonth(year) {
   return out;
 }
 const afterTaxOn = () => localStorage.getItem('afterTax') !== '0';
+
+// ---------- price book ----------
+// worked out once per load of the data: every staple bought, the book, and the receipts where you paid more
+let priceState = null;
+function prices() {
+  const d = state.data;
+  if (priceState && priceState.data === d) return priceState;
+  const obs = priceObservations(d.receipts, d.priceItems || []);
+  const over = new Map();
+  for (const x of overpaid(obs)) { if (!over.has(x.o.receiptId)) over.set(x.o.receiptId, []); over.get(x.o.receiptId).push(x); }
+  return (priceState = { data: d, obs, book: priceBook(obs, localDay()), over, save: storeSavings(obs, localDay()) });
+}
+const perUnit = (o) => { const [k, u] = unitShow(o.product, o.unit); return `${m2(o.perUnit * k)}${u}`; };
+const unitOfProduct = (name) => prices().book.find((b) => b.product === name)?.unit || (STAPLES.find((x) => x[0] === name) || [])[1] || null;
+const sizeText = (o) => (o.size == null ? '' : o.unit === 'each' ? String(o.size) : o.unit === 'L' ? (o.size < 1 ? `${Math.round(o.size * 1000)}ml` : `${+o.size.toFixed(3)}L`) : o.size < 1 ? `${Math.round(o.size * 1000)}g` : `${+o.size.toFixed(3)}kg`);
+function priceRow(o) {
+  return `<tr data-pstore="${esc(o.store)}" data-pitem="${esc(o.item)}"><td class="left wrap">${esc(o.itemName)}<br><span class="muted">${esc(o.store)} · ${m2(o.amount)}${o.qty > 1 ? ` for ${o.qty}` : ''} · ${fmtDate(o.date, { month: 'short', day: 'numeric' })}</span></td>
+    <td class="left"><input class="p-product" list="productList" value="${esc(o.product)}" aria-label="Staple"></td>
+    <td class="left">${WEIGHED.has(o.product) ? '<input class="p-size" value="" placeholder="sold by weight" disabled aria-label="Sold by weight">' : `<input class="p-size" value="${esc(sizeText(o))}" placeholder="4L, 454g, 12" aria-label="Size of one">`}</td>
+    <td class="left nowrap"><button type="button" class="btn small primary" data-psave>Save</button> <button type="button" class="btn small ghost" data-pignore title="Leave this item out of the price book">Not a staple</button></td></tr>`;
+}
+function priceCard() {
+  const P = prices();
+  if (!P.book.length) return '';
+  const ask = P.book.flatMap((b) => b.needSize);
+  const priced = P.book.filter((b) => b.stores.length);
+  const show = (b, st) => { const [k, u] = unitShow(b.product, b.unit); return `${m2(st.usual * k)}${u}`; };
+  const seen = new Map(); for (const o of P.obs) seen.set(prefKey(o.store, o.item), o);
+  return `<div class="card" id="prices"><div class="section-title"><div><h2>Price book</h2>
+      <p>Staples from your receipts, compared per litre, kilo or item at each store (the usual price over the last year). The more receipts you scan, the better it gets.</p></div></div>
+    ${P.save.total >= 1 ? `<p class="banner">Buying ${P.save.items.map((i) => `${esc(i.product.toLowerCase())} at ${esc(i.cheapest.store)}`).join(', ')} would save about ${m0(P.save.total)} a month.</p>` : ''}
+    ${priced.length ? `<div class="table-wrap"><table class="price-book"><thead><tr><th class="left">Staple</th><th class="left">Cheapest</th><th class="left">Elsewhere</th><th>Last bought</th></tr></thead><tbody>
+      ${priced.map((b) => `<tr><td class="left">${esc(b.product)}</td><td class="left">${b.cheapest ? `<b>${esc(b.cheapest.store)}</b> ${show(b, b.cheapest)}` : `${esc(b.stores[0].store)} ${show(b, b.stores[0])} <span class="muted">(only store so far)</span>`}</td>
+        <td class="left wrap">${b.stores.slice(1).map((st) => `${esc(st.store)} ${show(b, st)}`).join(' · ') || '<span class="muted">none yet</span>'}</td><td>${fmtDate(b.last, { month: 'short', day: 'numeric' })}</td></tr>`).join('')}
+    </tbody></table></div>` : '<p class="muted">No prices yet: fill in a few sizes below.</p>'}
+    ${P.book.some((b) => b.weighed && !b.stores.length) ? `<p class="meta">${P.book.filter((b) => b.weighed && !b.stores.length).map((b) => esc(b.product)).join(', ')}: sold by weight, and your receipts don't show the weight, so they can't be compared yet.</p>` : ''}
+    <datalist id="productList">${[...new Set([...P.book.map((b) => b.product), ...STAPLES.map((x) => x[0])])].map((n) => `<option value="${esc(n)}">`).join('')}</datalist>
+    ${ask.length ? `<h3 style="margin-top:14px">How big is one? (${ask.length})</h3><p class="meta">Asked once for each item at each store. Write the size of one pack: 4L, 2L, 454g, 1kg, or a count like 12 for eggs. Fix the staple name if it's wrong, or mark it "Not a staple".</p>
+      <div class="table-wrap"><table class="price-ask"><tbody>${ask.map(priceRow).join('')}</tbody></table></div>` : ''}
+    <details style="margin-top:12px"><summary>All grouped items (${seen.size})</summary>
+      <div class="table-wrap"><table class="price-ask"><tbody>${[...seen.values()].sort((a, b) => a.product.localeCompare(b.product) || a.store.localeCompare(b.store)).map(priceRow).join('')}</tbody></table></div></details>
+  </div>`;
+}
+function bindPriceCard(el) {
+  const save = (tr, ignore) => act(async () => {
+    const product = $('.p-product', tr).value.trim(), sizeIn = $('.p-size', tr).value.trim();
+    const body = { store: tr.dataset.pstore, item: tr.dataset.pitem, ignore };
+    if (!ignore) {
+      if (!product) throw new Error('Which staple is it? Or press "Not a staple".');
+      const known = unitOfProduct(product);
+      const sz = sizeIn ? parseSize(sizeIn, known) : null;
+      if (sizeIn && !sz) throw new Error(`Couldn't read "${sizeIn}". Write it like 4L, 454g, 1.5kg or 12.`);
+      if (sz && known && sz.unit !== known) throw new Error(`${product} is compared per ${known === 'each' ? 'item' : known}, so give the size in ${known === 'L' ? 'litres or ml' : known === 'kg' ? 'kilos, grams or pounds' : 'a count'}.`);
+      Object.assign(body, { product, unit: known || sz?.unit, size: sz ? Math.round(sz.size * 10000) / 10000 : null });
+      if (!body.unit) throw new Error('Add a unit to the size (like 1L, 500g or 12) so a new staple can be compared.');
+    }
+    await api('/api/price-items', { method: 'PUT', body: JSON.stringify(body) });
+    await reload();
+  }, ignore ? 'Left out of the price book' : 'Saved');
+  $$('[data-psave]', el).forEach((b) => (b.onclick = () => save(b.closest('tr'), false)));
+  $$('[data-pignore]', el).forEach((b) => (b.onclick = () => save(b.closest('tr'), true)));
+}
+
 
 // ---------- big purchases ----------
 function bigCard(M) {
@@ -406,7 +470,7 @@ const earnedNames = () => state.data.categories.filter((c) => c.kind === 'income
 function bindViewLinks(el) { $$('[data-view]', el).forEach((a) => (a.onclick = () => { state.tx = { ...state.tx, week: '', view: a.dataset.view, cat: '', month: '', since: '', ids: null }; })); }
 
 // ---------- insights ----------
-const KIND_LABEL = { big: 'Big purchase', tithe: 'Tithe', reimb: 'Paid back', budget: 'Budget', trend: 'Trend', fees: 'Fees', subs: 'Subscriptions', trim: 'Save' };
+const KIND_LABEL = { prices: 'Prices', big: 'Big purchase', tithe: 'Tithe', reimb: 'Paid back', budget: 'Budget', trend: 'Trend', fees: 'Fees', subs: 'Subscriptions', trim: 'Save' };
 function insightCard(x) {
   return `<div class="insight ${x.kind}">
     <div class="insight-head"><span class="tag">${KIND_LABEL[x.kind] || ''}</span>${x.impact ? `<span class="impact">${m0(x.impact)} <span class="muted">${esc(x.label ?? '/yr')}</span></span>` : ''}</div>
@@ -1031,6 +1095,7 @@ function renderReceipts() {
         <p class="meta">Receipts cover ${m0(covered)} of ${m0(catTotal)} spent (${pct(catTotal ? covered / catTotal : 0)}). The grey bar is what was spent without a scanned receipt; the more receipts you scan, the smaller it gets. Click a bar to see what's in it.</p>
         <div id="subList"></div>` : `<p class="muted" style="margin-top:8px">No receipts linked in this category yet. Scan receipts with the iPhone app, or add a photo below.</p>`}
     </div>
+    ${priceCard()}
     ${unlinked.length ? `<div class="card"><h2>Receipts waiting for a match</h2><p>No single expense clearly matched these (the bank may not have posted it yet). Pick the right one.</p>
       <div class="receipt-grid">${unlinked.map(receiptCard).join('')}</div>${unlinkedOther ? `<p class="meta" style="margin-top:8px">${unlinkedOther} more from other years. Pick that year at the top to see them.</p>` : ''}</div>` : ''}
     ${rcIssues.length ? `<div class="card"><h2>Check these receipts</h2><p>These look wrong. Open one to fix its date, total or items, match it to the right charge, or delete it if it's a copy.</p>
@@ -1047,6 +1112,7 @@ function renderReceipts() {
   if ($('#bkFrom')) $('#bkFrom').onchange = (e) => { bk.from = e.target.value; renderReceipts(); };
   if ($('#bkTo')) $('#bkTo').onchange = (e) => { bk.to = e.target.value; renderReceipts(); };
   $$('[data-rc]', el).forEach((b) => (b.onclick = () => openReceipt(+b.dataset.rc)));
+  bindPriceCard(el);
   $('#rcFile').onchange = async (e) => {
     const file = e.target.files[0]; if (!file) return;
     const image = await shrinkImage(file);
@@ -1096,7 +1162,7 @@ function receiptCard(r) {
   return `<button type="button" class="receipt-card" data-rc="${r.id}">
     ${r.has_image ? `<img src="/api/receipts/${r.id}/image" alt="" loading="lazy">` : '<div class="noimg">🧾</div>'}
     <div><b>${esc(r.store || 'Receipt')}</b> ${r.total != null ? m2(r.total) : ''}<br><span class="meta">${fmtDate(r.date)} · ${r.items.length} items</span>
-    ${t ? `<br><span class="tag ok">${esc(t.description.slice(0, 26))}</span>` : '<br><span class="tag warn">Not matched</span>'}</div></button>`;
+    ${t ? `<br><span class="tag ok">${esc(t.description.slice(0, 26))}</span>` : '<br><span class="tag warn">Not matched</span>'}${prices().over.has(r.id) ? ' <span class="tag warn" title="Something on it cost more here than at another store">Paid more</span>' : ''}</div></button>`;
 }
 // Downscale photos taken in the browser before upload (phones take huge photos).
 async function shrinkImage(file, max = 2000) {
@@ -1127,6 +1193,7 @@ async function openReceipt(id) {
           ${t && !cands.some((c) => c.id === t.id) ? `<option value="${t.id}" selected>${fmtDate(t.date)} · ${esc(t.description.slice(0, 40))} · ${m2(t.amount)}</option>` : ''}
           ${cands.map((c) => `<option value="${c.id}" ${c.id === r.tx_id ? 'selected' : ''}>${fmtDate(c.date)} · ${esc(c.description.slice(0, 40))} · ${m2(c.amount)}${c.has_receipt ? ' (has a receipt)' : ''}${c.source === 'receipt' ? ' (made from a receipt)' : ''}${c.far ? ' · same amount, different date' : ''}</option>`).join('')}
         </select>
+        ${(prices().over.get(r.id) || []).length ? `<p class="banner warn">Cheaper elsewhere: ${prices().over.get(r.id).map((x) => `${esc(x.o.product)} ${perUnit(x.o)} here vs ${perUnit(x.best)} at ${esc(x.best.store)} (${fmtDate(x.best.date, { month: 'short', day: 'numeric' })}), about ${m2(x.extra)} more`).join('; ')}.</p>` : ''}
         <h3 style="margin-top:12px">Items</h3>
         <table class="items"><thead><tr><th class="left">Item</th><th>Amount</th><th class="left">Bucket</th><th class="left">Business</th><th></th></tr></thead><tbody id="rcItems">
           ${r.items.map((i) => itemRow(i, subs)).join('')}

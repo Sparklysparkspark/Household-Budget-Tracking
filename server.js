@@ -131,6 +131,7 @@ function loadAll(user) {
     categories: db.prepare('SELECT * FROM categories ORDER BY kind, sort, name').all(),
     transactions: withShopKey(db.prepare('SELECT id, date, description, amount, kind, category_id, note, account, reimb_from, reimb_amount, reimb_suggested, biz, biz_entity, biz_pct, biz_project, biz_tax, biz_class, life_years, split_of, source, import_id, version, created_by, updated_by, updated_at FROM transactions ORDER BY date DESC, id DESC').all()),
     shopNames: db.prepare('SELECT key, name FROM shop_names ORDER BY key').all(),
+    priceItems: db.prepare('SELECT store, item, product, unit, size, ignore FROM price_items').all(),
     incomeHistory: db.prepare('SELECT category_id, month, amount, source FROM income_history ORDER BY month').all(),
     receipts: R.list(db),
     documents: DOC.list(db),
@@ -494,6 +495,23 @@ async function api(req, res, p, user) {
     });
     D.audit(db, user.id, 'income history', { category_id: cat.id, source, months: rows.length });
     return send(res, 200, { saved: rows.length });
+  }
+  if (p === '/api/price-items' && m === 'PUT') {
+    const b = await json(req);
+    const store = String(b.store || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().slice(0, 80), item = String(b.item || '').trim().slice(0, 120);
+    if (!store || !item) throw bad('Which store and item?');
+    const ignore = b.ignore ? 1 : 0;
+    const product = ignore ? null : String(b.product || '').trim().slice(0, 60) || null;
+    const unit = product ? b.unit : null;
+    if (product && !['L', 'kg', 'each'].includes(unit)) throw bad('Size needs a unit: litres, kilos or a count');
+    const size = product && b.size != null && b.size !== '' ? Number(b.size) : null;
+    if (size != null && !(size > 0 && size <= 1000)) throw bad('That size looks wrong');
+    if (!product && !ignore) db.prepare('DELETE FROM price_items WHERE store = ? AND item = ?').run(store, item);
+    else db.prepare(`INSERT INTO price_items (store, item, product, unit, size, ignore, updated_by, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(store, item) DO UPDATE SET product = excluded.product, unit = excluded.unit, size = excluded.size, ignore = excluded.ignore, updated_by = excluded.updated_by, updated_at = excluded.updated_at`)
+      .run(store, item, product, unit, size, ignore, user.id, D.now());
+    D.audit(db, user.id, 'price item', { store, item, product, size, ignore });
+    return send(res, 200, { store, item, product, unit, size, ignore });
   }
   if (p === '/api/shop-names' && m === 'PUT') {
     const b = await json(req);

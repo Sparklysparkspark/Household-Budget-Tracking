@@ -221,3 +221,15 @@ dialog .dialog-actions { position: sticky; bottom: 0; z-index: 2; background: va
 @media (max-width: 700px) { #big .phone-only { display: inline; } #big th:nth-child(2), #big td:nth-child(2) { display: none; } }
 @media (max-width: 700px) { #big .unit { display: none; } #big .life-in { width: 3.2em; } }
 @media (max-width: 700px) { #big table td, #big table th { padding-inline: 4px; } }
+/* price book: questions about an item's size */
+.price-ask .p-product { min-width: 9em; }
+.price-ask .p-size { width: 7.5em; }
+@media (max-width: 700px) {
+  table.price-ask, table.price-ask tbody { display: block; }
+  table.price-ask tr { display: grid; grid-template-columns: minmax(0, 1fr) 7.5em; gap: 6px; padding: 8px 0; border-bottom: 1px solid var(--border); }
+  table.price-ask td { display: block; padding: 0; border: 0; }
+  table.price-ask td:nth-child(1), table.price-ask td:nth-child(4) { grid-column: 1 / -1; }
+  table.price-ask .p-product, table.price-ask .p-size { width: 100%; min-width: 0; }
+}
+@media (max-width: 700px) { table.price-book th:nth-child(4), table.price-book td:nth-child(4) { display: none; } table.price-book td { white-space: normal; } }
+@media (max-width: 700px) { table.price-book td, table.price-book th { padding-inline: 4px; } table.price-book td { overflow-wrap: anywhere; } }

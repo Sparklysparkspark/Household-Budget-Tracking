@@ -10,6 +10,8 @@
 // - An allowance (role "allowance", e.g. a meal per diem) pays for one expense category;
 //   only what's left over after that spending is tithed, counted over the year.
 
+import { priceObservations, storeSavings, unitShow } from './prices.js?v=1';
+
 export const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const sum = (xs, f = (x) => x) => xs.reduce((s, x) => s + (f(x) || 0), 0);
 const r2 = (n) => Math.round(n * 100) / 100;
@@ -313,6 +315,13 @@ function insights(M, all, data, last6, dismissed) {
 
   // Subscriptions
   const rec = recurring(all, M.curMonth).filter((r) => !ESSENTIAL.test(r.category) && r.monthly < 300);
+  // the same staples cost less at another store you already shop at
+  const S = storeSavings(priceObservations(data.receipts || [], data.priceItems || []), M.today);
+  if (S.total >= 3) {
+    const per = (i, x) => { const [k, u] = unitShow(i.product, i.unit); return `${money(x.price * k, 2)}${u}`; };
+    add({ id: `prices-${Math.round(S.total)}`, kind: 'prices', label: 'a year', title: `Buying ${S.items.length === 1 ? S.items[0].product.toLowerCase() : `${S.items.length} staples`} where ${S.items.length === 1 ? "it's" : "they're"} cheapest saves about ${money(S.total)} a month`,
+      detail: S.items.slice(0, 5).map((i) => `${i.product}: ${per(i, i.cheapest)} at ${i.cheapest.store} vs ${per(i, i.usual)} at ${i.usual.store}`).join(' · ') + '. From your receipts over the last 6 months.', impact: S.total * 12, link: '#receipts' });
+  }
   // a large one-time purchase nobody has said is (or isn't) a big purchase yet
   const repeating = new Set(recurring(all, M.curMonth).flatMap((r) => r.ids));
   const since = addMonths(M.curMonth, -12);

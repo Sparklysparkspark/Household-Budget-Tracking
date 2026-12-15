@@ -515,3 +515,14 @@ test('an expense category can be marked as income tax payments', async () => {
   const all = (await req('/api/data')).body.categories;
   assert.equal(all.find((x) => x.id === c.body.id).role, 'tax');
 });
+
+test('price book choices are saved per store and item, and can be cleared', async () => {
+  const put = (b) => req('/api/price-items', { method: 'PUT', body: b });
+  assert.equal((await put({ store: 'Costco', item: 'MILK 2%', product: 'Milk 2%', unit: 'L', size: 4 })).status, 200);
+  let rows = (await req('/api/data')).body.priceItems;
+  assert.deepEqual(rows.map((r) => [r.store, r.item, r.product, r.unit, r.size, r.ignore]), [['costco', 'MILK 2%', 'Milk 2%', 'L', 4, 0]]);
+  assert.equal((await put({ store: 'Costco', item: 'MILK 2%', product: 'Milk 2%', unit: 'gallons', size: 4 })).status, 400);
+  assert.equal((await put({ store: 'Costco', item: 'MILK 2%' })).status, 200);
+  rows = (await req('/api/data')).body.priceItems;
+  assert.equal(rows.length, 0);
+});

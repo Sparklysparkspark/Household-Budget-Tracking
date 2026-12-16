@@ -119,7 +119,7 @@ object OfflineSite {
         val core = listOf("/", "/api/session", "/api/data")
         // what the page loads today (the same list as the iPhone app), plus anything found by reading the page and its scripts
         val known = listOf("/styles.css", "/budget.css", "/vendor/chart.js", "/app.js", "/finance.js", "/tax.js", "/compare.js",
-            "/prices.js", "/gas-data.js", "/wrapped.js", "/wrapped-ui.js", "/wrapped-fx.js", "/icon.png", "/manifest.webmanifest")
+            "/prices.js", "/gas-data.js", "/wrapped.js", "/wrapped-ui.js", "/wrapped-fx.js", "/loans.js", "/icon.png", "/manifest.webmanifest")
         val todo = ArrayDeque(core + known)
         while (todo.isNotEmpty() && got.size < MAX_FILES) {
             val p = todo.removeFirst()

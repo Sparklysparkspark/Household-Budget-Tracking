@@ -1,6 +1,7 @@
 import { gstReturn, gstReg, ITC_RULES, lifeOf, guessLife, shopName, localDay, addDay, formsFor, PROVINCES, businessReport, taxSummary, personalTax, TAX_ITEM_KINDS, taxKindLabel, T2125_LINES, CCA_CLASSES, lineLabel, classLabel, splitGroceryBudget, buildModel, recurring, enrich, money, MONTHS, flowPart } from './finance.js?v=20';
 import { priceObservations, priceBook, overpaid, storeSavings, unitShow, parseSize, prefKey, STAPLES, WEIGHED } from './prices.js?v=1';
 import { taxPlan } from './tax.js?v=3';
+import { loansToday, loanPayments, payMore, bestTarget } from './loans.js?v=1';
 import { incomeByYear, yearOverYear, LADDERS, percentileOf, describePercentile } from './compare.js?v=1';
 import { wrapped } from './wrapped.js?v=5';
 import { showWrapped } from './wrapped-ui.js?v=5';
@@ -134,8 +135,8 @@ function render() {
   state.tab = $(`[data-page="${tab}"]`) ? tab : 'overview';
   $$('#tabs a').forEach((a) => a.setAttribute('aria-selected', String(a.dataset.tab === state.tab)));
   $$('[data-page]').forEach((s) => (s.hidden = s.dataset.page !== state.tab));
-  if (!state.data.transactions.length && !['import', 'settings', 'business', 'documents'].includes(state.tab)) return renderEmpty();
-  ({ overview: renderOverview, transactions: renderTransactions, reimbursements: renderReimb, receipts: renderReceipts, business: renderBusiness, documents: renderDocuments, insights: renderInsights, wrapped: renderWrapped, import: renderImport, settings: renderSettings })[state.tab]();
+  if (!state.data.transactions.length && !['import', 'settings', 'business', 'documents', 'loans'].includes(state.tab)) return renderEmpty();
+  ({ overview: renderOverview, transactions: renderTransactions, reimbursements: renderReimb, receipts: renderReceipts, business: renderBusiness, documents: renderDocuments, insights: renderInsights, wrapped: renderWrapped, loans: renderLoans, import: renderImport, settings: renderSettings })[state.tab]();
 }
 function renderEmpty() {
   $(`#tab-${state.tab}`).innerHTML = `<div class="card empty-state"><h2>No transactions yet</h2><p>Start by importing your budget spreadsheet (for history) or a CSV from your bank.</p><p><a class="btn primary" href="#import">Go to Import</a></p></div>`;
@@ -1958,6 +1959,109 @@ function renderSettings() {
   loadPhones();
   $('#pairBtn').onclick = () => startPairing();
   api('/api/audit').then((rows) => { $('#auditList').innerHTML = rows.slice(0, 40).map((a) => `${fmtDate(a.at.slice(0, 10))} · ${esc(a.who || 'system')} · ${esc(a.action)}`).join('<br>') || 'Nothing yet.'; });
+}
+
+// ---------- loans ----------
+const monthName = (ym, o = { month: 'short', year: 'numeric' }) => (ym ? new Date(`${ym}-15T12:00:00Z`).toLocaleDateString('en-CA', { ...o, timeZone: 'UTC' }) : '');
+const yearsMonths = (n) => { const y = Math.floor(n / 12), m = n % 12; return [y && `${y} year${y === 1 ? '' : 's'}`, m && `${m} month${m === 1 ? '' : 's'}`].filter(Boolean).join(', ') || 'no time'; };
+function loanForm(l = {}) {
+  const today = localDay();
+  return `<form class="loan-form form-grid" data-loanform="${l.id || ''}">
+    <label class="field">Name<input name="name" required maxlength="80" placeholder="e.g. Canada Student Loan" value="${esc(l.name || '')}"></label>
+    <label class="field">Amount owing<input name="balance" type="number" step="0.01" min="0" required placeholder="from the lender's site" value="${l.balance ?? ''}"></label>
+    <label class="field">As of<input name="as_of" type="date" required value="${l.as_of || today}"></label>
+    <label class="field">Interest rate %<input name="rate" type="number" step="0.001" min="0" max="60" placeholder="0" value="${l.rate ?? ''}"></label>
+    <label class="field">Monthly payment<input name="payment" type="number" step="0.01" min="0" required value="${l.payment ?? ''}"></label>
+    <label class="field">Original amount<input name="original" type="number" step="0.01" min="0" placeholder="optional" value="${l.original ?? ''}"></label>
+    <label class="field">Bank payments say<input name="match" maxlength="120" placeholder="e.g. NSLSC" value="${esc(l.match || '')}"></label>
+    <label class="check"><input type="checkbox" name="floating" ${l.floating ? 'checked' : ''}> Floating rate</label>
+    <p class="meta wide">"Bank payments say": words from the payment's description in your bank imports (separate several with commas). The app takes each one found after the "as of" date off the balance.</p>
+    <p class="wide"><button class="btn small primary">${l.id ? 'Save' : 'Add loan'}</button> ${l.id ? `<button type="button" class="btn small ghost" data-loancancel>Cancel</button> <button type="button" class="btn small ghost danger" data-loandel="${l.id}">Delete loan</button>` : ''}</p>
+  </form>`;
+}
+function renderLoans() {
+  const el = $('#tab-loans'), d = state.data, today = localDay(), month = today.slice(0, 7);
+  const all = d.loans || [];
+  const L = loansToday(all.filter((l) => !l.closed), d.transactions, today);
+  if (!L.length) {
+    el.innerHTML = `<div class="card"><h2>Loans</h2><p>Add a loan (a student loan, car loan, line of credit) to see what's left to pay, when it'll be paid off, and what paying more each month saves in interest.</p>
+      <p class="meta">Copy the amount owing, interest rate and monthly payment from the lender's website.</p>${loanForm()}</div>`;
+    return bindLoans(el);
+  }
+  const owing = L.reduce((a, l) => a + l.balance, 0), monthly = L.reduce((a, l) => a + l.payment, 0);
+  const pcts = [0.1, 0.25, 0.5, 1];
+  const custom = state.loanExtra ?? Math.round(monthly * 0.25);
+  const extras = [...pcts.map((p) => Math.round(monthly * p)), custom].filter((v, i, a) => v > 0 && a.indexOf(v) === i).sort((a, b) => a - b);
+  const PM = payMore(L, { start: month, extras }), base = PM.base;
+  const chosen = PM.options.find((o) => o.extra === custom) || PM.options[0];
+  const target = bestTarget(L), zero = L.filter((l) => !l.rate);
+  const paidYear = L.map((l) => loanPayments(l, d.transactions).filter((p) => p.date.startsWith(today.slice(0, 4)))).flat();
+  const advice = target ? `<p><b>Put any extra on the ${esc(target.name)}</b> (${target.rate}%${target.floating ? ', floating' : ''}): it's the one charging the most interest${zero.length ? `. The ${zero.map((z) => esc(z.name)).join(' and ')} charge${zero.length === 1 ? 's' : ''} no interest, so paying ${zero.length === 1 ? 'it' : 'them'} early saves nothing` : ''}. The plans below do this, then move the extra to the next loan once it's paid off.</p>` : '<p>None of these loans charge interest, so paying more only makes them end sooner; it saves no money.</p>';
+  el.innerHTML = `
+    <div class="kpis">
+      <div class="kpi"><div class="label">Owing today</div><div class="value">${m0(owing)}</div><div class="sub">estimated, across ${L.length} loan${L.length === 1 ? '' : 's'}</div></div>
+      <div class="kpi"><div class="label">Monthly payments</div><div class="value">${m0(monthly)}</div><div class="sub">${paidYear.length ? `${m0(paidYear.reduce((a, p) => a + p.amount, 0))} paid in ${today.slice(0, 4)}` : 'no payments found this year'}</div></div>
+      <div class="kpi"><div class="label">Debt-free</div><div class="value">${base.never ? 'Never' : monthName(base.debtFree)}</div><div class="sub">${base.never ? 'a payment doesn\'t cover its interest' : `in ${yearsMonths(base.months)} at today's rates`}</div></div>
+      <div class="kpi"><div class="label">Interest still to pay</div><div class="value">${m0(base.interest)}</div><div class="sub">if you keep paying the same</div></div>
+    </div>
+
+    <div class="card">
+      <div class="section-title"><div><h2>Pay more each month</h2><p>What paying extra does: how much sooner you're debt-free, and how much interest you save.</p></div>
+        <label class="field-inline">Extra each month $<input type="number" id="loanExtra" min="0" step="10" value="${custom}" style="width:100px"></label></div>
+      ${advice}
+      ${chosen ? `<p class="loan-headline">Paying <b>${m0(chosen.extra)} more</b> a month (${m0(monthly + chosen.extra)} in all), you'd be debt-free in <b>${monthName(chosen.plan.debtFree, { month: 'long', year: 'numeric' })}</b>, ${yearsMonths(chosen.monthsSooner)} sooner, and save <b>${m0(chosen.interestSaved)}</b> in interest.</p>` : ''}
+      <div class="table-wrap"><table><thead><tr><th class="left">Pay each month</th><th>Debt-free</th><th>Sooner by</th><th>Interest</th><th>You save</th></tr></thead><tbody>
+        <tr><td class="left">${m0(monthly)} <span class="meta">now</span></td><td>${monthName(base.debtFree)}</td><td></td><td>${m0(base.interest)}</td><td></td></tr>
+        ${PM.options.map((o) => `<tr class="${o === chosen ? 'sel' : ''}"><td class="left">${m0(monthly + o.extra)} <span class="meta">+${m0(o.extra)}${pcts.some((p) => Math.round(monthly * p) === o.extra) ? ` (${Math.round(o.extra / monthly * 100)}% more)` : ''}</span></td><td>${monthName(o.plan.debtFree)}</td><td>${yearsMonths(o.monthsSooner)}</td><td>${m0(o.plan.interest)}</td><td class="good-text">${m0(o.interestSaved)}</td></tr>`).join('')}
+      </tbody></table></div>
+      <div class="legend-row"><span><i style="background:${css('--series-1')}"></i>Paying ${m0(monthly)} a month</span>${chosen ? `<span><i style="background:${css('--series-2')}"></i>Paying ${m0(monthly + chosen.extra)}</span>` : ''}</div>
+      <div class="chart-wrap"><canvas id="loanChart" aria-label="Total owed over time, now and paying more"></canvas></div>
+      <p class="meta">Dates use today's interest rates; a floating rate can change them. Interest on government student loans can also be claimed as a tax credit (line 31900).</p>
+    </div>
+
+    ${L.map((l) => {
+      const p = base.loans.find((x) => x.id === l.id) || {};
+      const paid = l.original ? Math.max(0, Math.min(1, 1 - l.balance / l.original)) : null;
+      return `<div class="card loan" data-loan="${l.id}">
+        <div class="section-title"><div><h2>${esc(l.name)}</h2><p>${l.rate ? `${l.rate}% ${l.floating ? 'floating' : 'fixed'}, ${m2(l.balance * l.rate / 100 / 365)} a day in interest` : 'No interest'} · ${m2(l.payment)} a month</p></div>
+          <button class="btn small ghost" data-loanedit="${l.id}">Edit</button></div>
+        <div class="loan-grid">
+          <div><div class="label">Owing today</div><div class="value">${m2(l.balance)}</div><div class="meta">${m2(l.balanceEntered)} on ${fmtDate(l.as_of)}${l.paidSince ? `, less ${m2(l.paidSince)} paid since` : ''}${l.interestSince >= 0.01 ? `, plus ${m2(l.interestSince)} interest` : ''}</div></div>
+          <div><div class="label">Paid off</div><div class="value">${p.paidOff ? monthName(p.paidOff) : '—'}</div><div class="meta">${p.months ? `${yearsMonths(p.months)} of payments left` : ''}</div></div>
+          <div><div class="label">Interest left</div><div class="value">${m0(p.interest || 0)}</div><div class="meta">at today's rate</div></div>
+        </div>
+        ${paid != null ? `<div class="progress"><div class="row"><span>${Math.round(paid * 100)}% paid off</span><span class="muted">${m0(l.original - l.balance)} of ${m0(l.original)}</span></div><div class="bar"><i style="width:${(paid * 100).toFixed(1)}%;background:${css('--series-3')}"></i></div></div>` : ''}
+        <p class="meta" style="margin-top:10px">${l.match ? `${loanPayments(l, d.transactions).length} payments found in your bank imports ("${esc(l.match)}").` : 'Add the words its bank payments say (Edit) to take them off the balance automatically.'} Update the amount owing now and then from the lender's site to keep it exact.</p>
+        <div class="loan-edit" hidden>${loanForm(all.find((x) => x.id === l.id))}</div>
+      </div>`;
+    }).join('')}
+
+    <div class="card"><h2>Add a loan</h2>${loanForm()}</div>`;
+
+  const lbl = base.schedule.map((s) => s.month);
+  const withExtra = chosen ? chosen.plan.schedule : [];
+  makeChart($('#loanChart'), {
+    type: 'line',
+    data: { labels: ['Today', ...lbl.map((m) => monthName(m))], datasets: [
+      { label: `Paying ${m0(monthly)}`, data: [owing, ...base.schedule.map((s) => s.total)], borderColor: css('--series-1'), backgroundColor: css('--series-1'), borderWidth: 2, pointRadius: 0, pointHoverRadius: 4 },
+      ...(chosen ? [{ label: `Paying ${m0(monthly + chosen.extra)}`, data: [owing, ...lbl.map((_, i) => (i < withExtra.length ? withExtra[i].total : i === withExtra.length ? 0 : null))], borderColor: css('--series-2'), backgroundColor: css('--series-2'), borderWidth: 2, pointRadius: 0, pointHoverRadius: 4 }] : []),
+    ] },
+    options: chartOpts({ x: { ticks: { color: css('--text-secondary'), autoSkip: true, maxTicksLimit: 10, maxRotation: 0 } } }),
+  });
+  bindLoans(el);
+}
+function bindLoans(el) {
+  const ex = $('#loanExtra', el);
+  if (ex) ex.onchange = () => { state.loanExtra = Math.max(0, Math.round(+ex.value || 0)); renderLoans(); };
+  $$('[data-loanedit]', el).forEach((b) => (b.onclick = () => { const box = $('.loan-edit', b.closest('.loan')); box.hidden = !box.hidden; }));
+  $$('[data-loancancel]', el).forEach((b) => (b.onclick = () => { b.closest('.loan-edit').hidden = true; }));
+  $$('[data-loandel]', el).forEach((b) => (b.onclick = () => { if (confirm('Delete this loan? Its bank payments stay; only the loan is removed from this page.')) act(async () => { await api(`/api/loans/${b.dataset.loandel}`, { method: 'DELETE' }); await reload(); }, 'Deleted'); }));
+  $$('[data-loanform]', el).forEach((f) => (f.onsubmit = (e) => {
+    e.preventDefault();
+    const v = Object.fromEntries(new FormData(f)); v.floating = !!v.floating;
+    const id = f.dataset.loanform;
+    act(async () => { await api(id ? `/api/loans/${id}` : '/api/loans', { method: id ? 'PUT' : 'POST', body: JSON.stringify(v) }); await reload(); }, id ? 'Saved' : 'Loan added');
+  }));
 }
 
 // ---------- phones ----------

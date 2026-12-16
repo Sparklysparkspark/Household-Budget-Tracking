@@ -585,3 +585,17 @@ test('a phone pairs with a one-time code and gets its own sign-in, which can be 
   assert.equal((await phone({ code: real })).status, 400);
   cookie = desk;
 });
+
+test('loans are saved, checked, updated and deleted', async () => {
+  const bad = await req('/api/loans', { method: 'POST', body: { name: 'X', balance: 'lots', as_of: '2030-01-01' } });
+  assert.equal(bad.status, 400);
+  const made = await req('/api/loans', { method: 'POST', body: { name: 'Student loan', balance: 1000, as_of: '2030-01-01', rate: 4.95, payment: 100, match: 'STUDENT LN', floating: true } });
+  assert.equal(made.status, 200);
+  assert.equal(made.body.floating, 1);
+  const up = await req(`/api/loans/${made.body.id}`, { method: 'PUT', body: { balance: 900, as_of: '2030-02-01' } });
+  assert.equal(up.body.balance, 900);
+  assert.equal(up.body.rate, 4.95);
+  assert.ok((await req('/api/data')).body.loans.some((l) => l.id === made.body.id));
+  assert.equal((await req(`/api/loans/${made.body.id}`, { method: 'DELETE' })).status, 200);
+  assert.ok(!(await req('/api/data')).body.loans.some((l) => l.id === made.body.id));
+});

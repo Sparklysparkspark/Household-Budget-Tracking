@@ -108,6 +108,26 @@ const fails = new Map();
 function throttled(key) { const f = fails.get(key); return f && f.n >= 8 && Date.now() - f.t < 15 * 60e3; }
 function noteFail(key) { const f = fails.get(key); if (!f || Date.now() - f.t > 15 * 60e3) fails.set(key, { n: 1, t: Date.now() }); else f.n++; }
 
+// A loan as typed in: a name, the balance owing on a date (from the lender's site), the yearly rate and monthly payment.
+function cleanLoan(b) {
+  const num = (v, lo, hi, what) => { const n = Number(v); if (v === '' || v == null || !Number.isFinite(n) || n < lo || n > hi) throw bad(`${what} doesn't look right`); return Math.round(n * 1e4) / 1e4; };
+  const name = String(b.name || '').trim().slice(0, 80);
+  if (!name) throw bad('Give the loan a name');
+  const as_of = String(b.as_of || '');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(as_of)) throw bad('Which date is that balance from?');
+  return {
+    name, as_of,
+    balance: num(b.balance, 0, 1e8, 'Balance'),
+    rate: num(b.rate ?? 0, 0, 60, 'Interest rate'),
+    floating: b.floating ? 1 : 0,
+    payment: num(b.payment ?? 0, 0, 1e7, 'Monthly payment'),
+    match: String(b.match || '').trim().slice(0, 120),
+    original: b.original === '' || b.original == null ? null : num(b.original, 0, 1e8, 'Original amount'),
+    note: String(b.note || '').trim().slice(0, 500),
+    closed: b.closed ? 1 : 0,
+  };
+}
+
 const validPassword = (pw) => typeof pw === 'string' && pw.length >= 10 && pw.length <= 200;
 
 const TAX_KINDS = ['fhsa', 'rrsp', 'moving_transport', 'moving_vehicle', 'moving_meals', 'moving_lodging', 'moving_other', 'instalment', 'residence', 'tuition_carry'];
@@ -176,6 +196,7 @@ function loadAll(user) {
     categories: db.prepare('SELECT * FROM categories ORDER BY kind, sort, name').all(),
     transactions: withShopKey(db.prepare('SELECT id, date, description, amount, kind, category_id, note, account, reimb_from, reimb_amount, reimb_suggested, biz, biz_entity, biz_pct, biz_project, biz_tax, biz_class, life_years, split_of, source, import_id, version, created_by, updated_by, updated_at FROM transactions ORDER BY date DESC, id DESC').all()),
     shopNames: db.prepare('SELECT key, name FROM shop_names ORDER BY key').all(),
+    loans: db.prepare('SELECT * FROM loans ORDER BY closed, id').all(),
     priceItems: db.prepare('SELECT store, item, product, unit, size, ignore FROM price_items').all(),
     incomeHistory: db.prepare('SELECT category_id, month, amount, source FROM income_history ORDER BY month').all(),
     receipts: R.list(db),
@@ -602,6 +623,30 @@ async function api(req, res, p, user) {
       .run(store, item, product, unit, size, ignore, user.id, D.now());
     D.audit(db, user.id, 'price item', { store, item, product, size, ignore });
     return send(res, 200, { store, item, product, unit, size, ignore });
+  }
+  if (p === '/api/loans' && m === 'POST') {
+    const l = cleanLoan(await json(req));
+    const r = db.prepare('INSERT INTO loans (name, balance, as_of, rate, floating, payment, match, original, note, closed, updated_by, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(l.name, l.balance, l.as_of, l.rate, l.floating, l.payment, l.match, l.original, l.note, l.closed, user.id, D.now());
+    D.audit(db, user.id, 'loan add', l.name);
+    return send(res, 200, db.prepare('SELECT * FROM loans WHERE id = ?').get(r.lastInsertRowid));
+  }
+  const lm = /^\/api\/loans\/(\d+)$/.exec(p);
+  if (lm && m === 'PUT') {
+    const cur = db.prepare('SELECT * FROM loans WHERE id = ?').get(+lm[1]);
+    if (!cur) throw bad('Not found', 404);
+    const l = cleanLoan({ ...cur, ...(await json(req)) });
+    db.prepare('UPDATE loans SET name = ?, balance = ?, as_of = ?, rate = ?, floating = ?, payment = ?, match = ?, original = ?, note = ?, closed = ?, updated_by = ?, updated_at = ? WHERE id = ?')
+      .run(l.name, l.balance, l.as_of, l.rate, l.floating, l.payment, l.match, l.original, l.note, l.closed, user.id, D.now(), cur.id);
+    D.audit(db, user.id, 'loan update', { name: l.name, balance: l.balance, as_of: l.as_of });
+    return send(res, 200, db.prepare('SELECT * FROM loans WHERE id = ?').get(cur.id));
+  }
+  if (lm && m === 'DELETE') {
+    const cur = db.prepare('SELECT * FROM loans WHERE id = ?').get(+lm[1]);
+    if (!cur) throw bad('Not found', 404);
+    db.prepare('DELETE FROM loans WHERE id = ?').run(cur.id);
+    D.audit(db, user.id, 'loan delete', cur.name);
+    return send(res, 200, { ok: true });
   }
   if (p === '/api/shop-names' && m === 'PUT') {
     const b = await json(req);

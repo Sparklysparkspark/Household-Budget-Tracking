@@ -63,7 +63,7 @@ struct PendingScan: Identifiable, Codable {
 /// The website's files and data, saved so the Budget tab can show your last numbers without a connection.
 enum OfflineSite {
     /// What the budget pages load when they open (query strings like ?v=17 are ignored).
-    static let paths = ["/", "/styles.css", "/budget.css", "/vendor/chart.js", "/app.js", "/finance.js", "/tax.js", "/compare.js", "/prices.js", "/gas-data.js", "/wrapped.js", "/wrapped-ui.js", "/wrapped-fx.js", "/icon.png", "/manifest.webmanifest", "/api/session", "/api/data"]
+    static let paths = ["/", "/styles.css", "/budget.css", "/vendor/chart.js", "/app.js", "/finance.js", "/tax.js", "/compare.js", "/prices.js", "/gas-data.js", "/wrapped.js", "/wrapped-ui.js", "/wrapped-fx.js", "/loans.js", "/icon.png", "/manifest.webmanifest", "/api/session", "/api/data"]
     static let scheme = "hbsaved"
 
     static func file(for path: String) -> URL {

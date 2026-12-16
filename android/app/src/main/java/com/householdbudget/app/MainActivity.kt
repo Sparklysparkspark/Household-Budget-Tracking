@@ -130,6 +130,7 @@ fun Root(api: Api) {
         api.userName == null -> SignInScreen(api)
         else -> MainTabs(api)
     }
+    UpdatePrompt(api)
 }
 
 @Composable

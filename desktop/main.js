@@ -9,11 +9,13 @@ const { app, BrowserWindow, Menu, Tray, shell, dialog, nativeImage, ipcMain, ses
 const path = require('path');
 const fs = require('fs');
 const nodeNet = require('net');
+const updates = require('./updater.js');
 
-if (!app.requestSingleInstanceLock()) { app.quit(); process.exit(0); }
 
 // HB_USER_DIR: a separate folder for trying the app out without touching the real budget
 if (process.env.HB_USER_DIR) app.setPath('userData', process.env.HB_USER_DIR);
+// one copy at a time (per data folder, so a test copy can run beside the real one)
+if (!app.requestSingleInstanceLock()) { app.quit(); process.exit(0); }
 const userDir = app.getPath('userData');
 const configFile = path.join(userDir, 'config.json');
 const readConfig = () => { try { return JSON.parse(fs.readFileSync(configFile, 'utf8')); } catch { return {}; } };
@@ -163,10 +165,11 @@ function buildMenu() {
   const isMac = process.platform === 'darwin';
   const budgetItems = [
     { label: 'Switch budget…', click: switchBudget },
+    ...(isMac ? [] : [{ label: 'Check for updates…', click: () => updates.check(true) }]),
     ...(readConfig().mode === 'local' ? [{ label: 'Show the data folder', click: () => shell.openPath(path.join(userDir, 'data')) }] : []),
   ];
   Menu.setApplicationMenu(Menu.buildFromTemplate([
-    ...(isMac ? [{ role: 'appMenu' }] : []),
+    ...(isMac ? [{ label: app.name, submenu: [{ role: 'about' }, { label: 'Check for updates…', click: () => updates.check(true) }, { type: 'separator' }, { role: 'services' }, { type: 'separator' }, { role: 'hide' }, { role: 'hideOthers' }, { role: 'unhide' }, { type: 'separator' }, { role: 'quit' }] }] : []),
     { label: 'File', submenu: [...budgetItems, { type: 'separator' }, isMac ? { role: 'close' } : { role: 'quit' }] },
     { role: 'editMenu' },
     { label: 'View', submenu: [{ label: 'Reload', accelerator: 'CmdOrCtrl+R', click: () => win && (win.webContents.getURL().startsWith('file:') ? showBudget() : win.reload()) }, { role: 'togglefullscreen' }, { type: 'separator' }, { role: 'resetZoom' }, { role: 'zoomIn' }, { role: 'zoomOut' }] },
@@ -202,6 +205,7 @@ function createTray() {
     { label: 'Open Household Budget', click: createWindow },
     { label: 'Show the data folder', click: () => shell.openPath(path.join(userDir, 'data')) },
     { label: 'Switch budget…', click: switchBudget },
+    { label: 'Check for updates…', click: () => updates.check(true) },
     { type: 'separator' },
     { label: 'Quit', click: () => { quitting = true; app.quit(); } },
   ]));
@@ -217,6 +221,7 @@ app.on('will-quit', () => { try { srv?.server.close(); srv?.db.close(); } catch 
 app.whenReady().then(async () => {
   // only the chooser page may use the app's own functions; the budget pages never get them
   session.defaultSession.setPermissionRequestHandler((wc, perm, cb) => cb(false));
+  updates.init({ log, beforeInstall: () => { quitting = true; } });
   const cfg = readConfig();
   // installs from before this choice existed already have a local budget: keep it
   if (!cfg.mode && fs.existsSync(path.join(userDir, 'data', 'finance.db'))) writeConfig({ ...cfg, mode: 'local' });

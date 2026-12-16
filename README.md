@@ -38,6 +38,8 @@ nothing is sent anywhere else.
 
 All versions: [Releases](https://github.com/Sparklysparkspark/Household-Budget-Tracking/releases).
 
+From 1.1.6 on, the apps keep themselves up to date: the computer app downloads new versions and asks to restart (the Linux .deb and the Android app say when a new version is ready to download). Installed an older version? Download the new one once by hand; after that it updates itself.
+
 **Setting up**
 
 1. Install the computer app and open it. It asks where your budget is:

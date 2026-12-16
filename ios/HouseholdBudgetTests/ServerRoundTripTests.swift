@@ -61,4 +61,24 @@ final class ServerRoundTripTests: XCTestCase {
         XCTAssertEqual(api.pending.count, before + 1)
         for p in PendingScan.all() { p.remove() }
     }
+
+    func testPairingCodeIsReadFromTheQR() {
+        let p = PairingCode.parse(#"{"v":1,"kind":"household-budget","name":"desk","addresses":["192.168.1.20:30080","100.101.1.2:30080"],"code":"482913"}"#)
+        XCTAssertEqual(p?.addresses.count, 2)
+        XCTAssertEqual(p?.code, "482913")
+        XCTAssertNil(PairingCode.parse("https://example.com"))
+        XCTAssertNil(PairingCode.parse(#"{"v":1,"kind":"lifer","addresses":["a:1"],"code":"482913"}"#))
+        XCTAssertNil(PairingCode.parse(#"{"v":1,"kind":"household-budget","addresses":[],"code":"482913"}"#))
+        XCTAssertNil(PairingCode.parse(#"{"v":1,"kind":"household-budget","addresses":["a:1"],"code":"48291"}"#))
+    }
+
+    /// With a desktop app showing a pairing code (TEST_RUNNER_HF_PAIR='<the QR JSON>'), pair for real.
+    func testPairsWithAComputer() async throws {
+        guard let json = ProcessInfo.processInfo.environment["HF_PAIR"], let p = PairingCode.parse(json) else { throw XCTSkip("no pairing code") }
+        let api = Api()
+        try await api.pair(p)
+        XCTAssertNotNil(api.userName)
+        let r = try await api.receipts()
+        XCTAssertNotNil(r)
+    }
 }

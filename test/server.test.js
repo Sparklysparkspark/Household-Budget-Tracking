@@ -544,3 +544,44 @@ test('price book choices are saved per store and item, and can be cleared', asyn
   rows = (await req('/api/data')).body.priceItems;
   assert.equal(rows.length, 0);
 });
+
+test('a phone pairs with a one-time code and gets its own sign-in, which can be removed', async () => {
+  const { _pairCode, _clearThrottle } = require('../server');
+  _clearThrottle(); // the throttling test above used up this address's tries
+  const made = await req('/api/pair-codes', { method: 'POST', body: {} });
+  assert.equal(made.status, 200);
+  const pl = made.body.payload;
+  assert.equal(pl.kind, 'household-budget');
+  assert.match(pl.code, /^\d{6}$/);
+  assert.ok(pl.addresses.length >= 1 && pl.addresses.length <= 8);
+  assert.match(made.body.qr, /^<svg/);
+  const desk = cookie; cookie = '';
+  const phone = (body, headers = {}) => req('/api/pair', { method: 'POST', body, headers });
+  // a web page can't pair, and a wrong code doesn't work
+  assert.equal((await phone({ code: pl.code }, { Origin: base })).status, 403);
+  assert.equal((await phone({ code: pl.code === '000000' ? '111111' : '000000' })).status, 401);
+  const ok = await phone({ code: pl.code, device: 'Test Phone' });
+  assert.equal(ok.status, 200);
+  assert.equal(ok.body.user.username, 'alex');
+  const phoneCookie = cookie;
+  assert.equal((await req('/api/data')).status, 200);
+  // the code worked once
+  cookie = '';
+  assert.equal((await phone({ code: pl.code })).status, 400);
+  cookie = desk;
+  const list = (await req('/api/devices')).body;
+  assert.equal(list.devices.length, 1);
+  assert.equal(list.devices[0].name, 'Test Phone');
+  assert.equal(list.pairing, false);
+  // removing it on the computer signs the phone out
+  assert.equal((await req(`/api/devices/${list.devices[0].id}`, { method: 'DELETE' })).status, 200);
+  cookie = phoneCookie;
+  assert.equal((await req('/api/data')).status, 401);
+  cookie = desk;
+  // five wrong guesses end a code
+  await req('/api/pair-codes', { method: 'POST', body: {} });
+  const real = _pairCode(); cookie = '';
+  for (let i = 0; i < 5; i++) await phone({ code: real === '999999' ? '999998' : '999999' });
+  assert.equal((await phone({ code: real })).status, 400);
+  cookie = desk;
+});

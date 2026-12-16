@@ -81,7 +81,7 @@ async function act(fn, okMsg) {
 // ---------- auth ----------
 async function boot() {
   const s = await api('/api/session');
-  if (!s.user) return showAuth(s.needsSetup);
+  if (!s.user) { showAuth(s.needsSetup); if (s.setupCode) { $('[name=setupCode]').value = s.setupCode; $('#setupCodeField').hidden = true; $('#authHelp').textContent = 'Your budget is kept on this computer. Pick a username and password for yourself; you can add a second person in Settings afterwards.'; } return; }
   state.me = s.user;
   $('#auth').hidden = true; $('#app').hidden = false;
   await reload();
@@ -1902,7 +1902,11 @@ function renderSettings() {
         <button class="btn small" id="shAdd">Add</button></p>
       <p class="meta">Leave the dates empty if the share never changes. When it does (you moved, the office got bigger), set an end date on the old share and add a new one from the next day.</p></div>
     <div class="card"><h2>Income categories</h2><p>"Earned" counts toward tithe. "Paid back to you" is left out of income (it covers purchases you made for others).</p>${catTable('income')}</div>
-    <div class="card"><h2>Your data</h2><p>App version ${esc(d.version || '')}. Everything is stored on your NAS in one database file. <a href="/api/export.csv">Download all transactions (CSV)</a></p>
+    <div class="card" id="phonesCard"><h2>Phones</h2><p>Pair the Household Budget app on a phone by scanning a code: no address or password to type. A paired phone stays signed in until you remove it here.</p>
+      <div id="phoneList" class="meta">Loading…</div>
+      <p style="margin-top:10px"><button class="btn small" id="pairBtn">Pair a phone</button></p>
+      <div id="pairBox" class="pair-box" hidden></div></div>
+    <div class="card"><h2>Your data</h2><p>App version ${esc(d.version || '')}. Everything is stored ${d.desktop ? 'on this computer' : 'on your NAS'} in one database file. <a href="/api/export.csv">Download all transactions (CSV)</a></p>
       <h3 style="margin-top:12px">Recent changes</h3><div id="auditList" class="meta">Loading…</div></div>`;
   $('#carName').onchange = $('#carL100').onchange = () => { const l = $('#carL100').value; act(async () => { await post('/api/settings', { car: l === '' ? null : { name: $('#carName').value, l100: +l } }); await reload(); }, l === '' ? 'Saved (add the L/100 km to use it)' : 'Saved'); };
   $('#tithePct').onchange = (e) => act(async () => { await post('/api/settings', { tithePct: +e.target.value / 100 }); await reload(); }, 'Saved');
@@ -1951,7 +1955,44 @@ function renderSettings() {
   $('#addBucket').onclick = () => { const name = $('#newBucket').value.trim(); if (name) act(async () => { await post('/api/buckets', { name }); await reload(); }, 'Added'); };
   $('#addUser').onsubmit = (e) => { e.preventDefault(); act(async () => { await post('/api/users', Object.fromEntries(new FormData(e.target))); await reload(); }, 'Person added'); };
   $('#chPw').onsubmit = (e) => { e.preventDefault(); act(async () => { await post('/api/password', Object.fromEntries(new FormData(e.target))); e.target.reset(); }, 'Password changed'); };
+  loadPhones();
+  $('#pairBtn').onclick = () => startPairing();
   api('/api/audit').then((rows) => { $('#auditList').innerHTML = rows.slice(0, 40).map((a) => `${fmtDate(a.at.slice(0, 10))} · ${esc(a.who || 'system')} · ${esc(a.action)}`).join('<br>') || 'Nothing yet.'; });
+}
+
+// ---------- phones ----------
+let pairTimer = null;
+const ago = (t) => { if (!t) return 'never'; const m = Math.round((Date.now() - new Date(t)) / 60e3); return m < 2 ? 'just now' : m < 60 ? `${m} min ago` : m < 2880 ? `${Math.round(m / 60)} h ago` : fmtDate(t.slice(0, 10)); };
+async function loadPhones() {
+  const el = $('#phoneList'); if (!el) return null;
+  const r = await api('/api/devices');
+  el.innerHTML = r.devices.length ? `<table class="cats"><tbody>${r.devices.map((d) => `<tr><td class="left">${esc(d.name)} <span class="meta">· ${esc(d.person)} · last used ${ago(d.last_seen)}</span></td><td><button class="btn small ghost" data-unpair="${d.id}">Remove</button></td></tr>`).join('')}</tbody></table>` : 'No phones paired yet.';
+  $$('[data-unpair]', el).forEach((b) => (b.onclick = () => { if (confirm('Remove this phone? It will be signed out and need pairing again.')) act(async () => { await api(`/api/devices/${b.dataset.unpair}`, { method: 'DELETE' }); await loadPhones(); }, 'Removed'); }));
+  return r;
+}
+async function startPairing() {
+  clearInterval(pairTimer);
+  const box = $('#pairBox'); box.hidden = false; box.textContent = 'Making a code…';
+  let r;
+  try { r = await post('/api/pair-codes', {}); } catch (e) { box.textContent = e.message; return; }
+  const before = (await api('/api/devices')).devices.length;
+  const code = `${r.payload.code.slice(0, 3)} ${r.payload.code.slice(3)}`;
+  box.innerHTML = `<div class="pair-qr">${r.qr}</div>
+    <div><p><b>On the phone:</b> open Household Budget and tap <b>Scan pairing code</b>, then point it at this code.</p>
+    <p class="meta">Or type the code <b class="pair-code">${code}</b> with one of these addresses: ${r.payload.addresses.map(esc).join(', ') || 'none found'}</p>
+    <p class="meta" id="pairLeft"></p><p><button class="btn small ghost" id="pairCancel">Cancel</button></p></div>`;
+  $('#pairCancel').onclick = () => { clearInterval(pairTimer); box.hidden = true; api('/api/pair-codes', { method: 'DELETE' }).catch(() => {}); };
+  const tick = async () => {
+    if (!document.body.contains(box)) return clearInterval(pairTimer);
+    const left = Math.round((r.expires - Date.now()) / 1000);
+    if (left <= 0) { clearInterval(pairTimer); box.innerHTML = '<p>That code has expired.</p><p><button class="btn small" id="pairAgain">Make a new code</button></p>'; $('#pairAgain').onclick = () => startPairing(); return; }
+    $('#pairLeft').textContent = `The code works once and expires in ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}.`;
+    if (left % 3 === 0) {
+      const d = await loadPhones().catch(() => null);
+      if (d && d.devices.length > before) { clearInterval(pairTimer); box.innerHTML = `<p class="ok-text">Paired: ${esc(d.devices[d.devices.length - 1].name)}. You're all set.</p>`; }
+    }
+  };
+  tick(); pairTimer = setInterval(tick, 1000);
 }
 
 boot();

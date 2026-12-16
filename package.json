@@ -13,6 +13,7 @@
   },
   "dependencies": {
     "chart.js": "^4.6.3",
-    "exceljs": "^4.4.0"
+    "exceljs": "^4.4.0",
+    "qrcode": "^1.5.4"
   }
 }

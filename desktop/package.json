@@ -1,0 +1,90 @@
+{
+  "name": "household-budget-desktop",
+  "version": "1.0.0",
+  "description": "Your household budget, kept on this computer.",
+  "main": "main.js",
+  "scripts": {
+    "prepare": "node copy-server.js",
+    "start": "node copy-server.js && electron .",
+    "dist": "node copy-server.js && electron-builder --mac --win --linux --publish never",
+    "dist:mac": "node copy-server.js && electron-builder --mac --publish never"
+  },
+  "author": {
+    "name": "Household Budget",
+    "email": "noreply@users.noreply.github.com"
+  },
+  "license": "UNLICENSED",
+  "devDependencies": {
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0"
+  },
+  "dependencies": {
+    "chart.js": "^4.6.3",
+    "exceljs": "^4.4.0",
+    "qrcode": "^1.5.4"
+  },
+  "productName": "Household Budget",
+  "private": true,
+  "build": {
+    "appId": "com.householdbudget.desktop",
+    "productName": "Household Budget",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.js",
+      "build/icon.png",
+      "server/**",
+      "package.json"
+    ],
+    "mac": {
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        }
+      ],
+      "category": "public.app-category.finance",
+      "icon": "build/icon.png"
+    },
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.png"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true
+    },
+    "linux": {
+      "target": [
+        {
+          "target": "AppImage",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "deb",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "category": "Office",
+      "icon": "build/icon.png",
+      "maintainer": "Household Budget"
+    }
+  },
+  "homepage": "https://github.com/Sparklysparkspark/Household-Budget-Tracking"
+}

@@ -41,16 +41,20 @@ struct LoginView: View {
     @State private var password = ""
     @State private var error: String?
     @State private var busy = false
+    @State private var pairing = false
     var body: some View {
         NavigationStack {
             Form {
+                Section {
+                    Button { pairing = true } label: { Label("Scan pairing code", systemImage: "qrcode.viewfinder").font(.headline) }
+                } footer: { Text("On the computer with the budget: Settings, Phones, Pair a phone. Nothing to type.") }
                 Section {
                     LabeledContent("Address") {
                         TextField("e.g. 192.168.1.20:30080", text: $api.serverURL)
                             .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
                             .multilineTextAlignment(.trailing)
                     }
-                } header: { Text("Server") } footer: { Text("The address you open Household Budget at in a browser. At home that's your NAS's IP with :30080; with Tailscale it's nas:30080, which also works away from home.") }
+                } header: { Text("Or sign in with a password") } footer: { Text("The address you open Household Budget at in a browser. At home that's your NAS's IP with :30080; with Tailscale it's nas:30080, which also works away from home.") }
                 Section("Account") {
                     TextField("Username", text: $username).textContentType(.username).textInputAutocapitalization(.never).autocorrectionDisabled()
                     SecureField("Password", text: $password).textContentType(.password)
@@ -67,6 +71,7 @@ struct LoginView: View {
                 }
             }
             .navigationTitle("Budget")
+            .sheet(isPresented: $pairing) { PairView() }
         }
     }
 }

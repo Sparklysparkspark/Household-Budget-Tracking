@@ -7,6 +7,8 @@ const fs = require('fs');
 const fsp = fs.promises;
 const path = require('path');
 const crypto = require('crypto');
+const os = require('os');
+const QR = require('qrcode');
 const D = require('./lib/db');
 const I = require('./lib/importers');
 const R = require('./lib/receipts');
@@ -33,6 +35,44 @@ function refreshSetupCode() {
   if (users > 0) setupCode = null;
 }
 refreshSetupCode();
+
+// Running inside the desktop app: its own window may be handed the setup code, since only this computer can ask.
+const DESKTOP = process.env.HF_DESKTOP === '1';
+// Hooks the desktop app sets: it lets phones in (listens on the network) only while one is paired or being paired.
+const hooks = { pairingOpened: async () => {}, devicesChanged: () => {}, port: null };
+
+// ---------- phone pairing ----------
+// A phone scans a QR code holding this computer's addresses and a 6-digit code that works once, for 5 minutes,
+// and gets its own long-lived sign-in in return (listed under Settings > Phones, removable there).
+db.exec(`CREATE TABLE IF NOT EXISTS devices (id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  name TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL, last_seen TEXT)`);
+const PAIR_MS = 5 * 60e3;
+let pairing = null; // { code, userId, expires, wrong }
+const tokenHash = (t) => crypto.createHash('sha256').update(t).digest('hex');
+const isLoopback = (h) => /^(localhost|127\.\d+\.\d+\.\d+|\[::1\])(:\d+)?$/i.test(h || '');
+// Where a phone might reach this server: the address the page was opened at (unless it's this computer only),
+// any set in PAIR_ADDRESSES, then the computer's own network addresses (home network first, then Tailscale).
+function pairAddresses(req) {
+  const out = [];
+  const add = (a) => { if (a && !out.includes(a)) out.push(a); };
+  if (!isLoopback(req.headers.host)) add(req.headers.host);
+  for (const a of (process.env.PAIR_ADDRESSES || '').split(',')) add(a.trim());
+  if (!fs.existsSync('/.dockerenv')) { // in a container its own addresses mean nothing to a phone
+    const port = hooks.port || server.address()?.port;
+    const ips = Object.values(os.networkInterfaces()).flat().filter((i) => i && i.family === 'IPv4' && !i.internal && !i.address.startsWith('169.254.')).map((i) => i.address);
+    const tailscale = (ip) => { const [a, b] = ip.split('.').map(Number); return a === 100 && b >= 64 && b <= 127; };
+    for (const ip of [...ips.filter((i) => !tailscale(i)), ...ips.filter(tailscale)]) add(`${ip}:${port}`);
+  }
+  return out.slice(0, 8);
+}
+const seen = new Map();
+function noteDeviceSeen(token) {
+  if (!token) return;
+  const h = tokenHash(token), t = Date.now();
+  if (t - (seen.get(h) || 0) < 60e3) return;
+  seen.set(h, t);
+  db.prepare('UPDATE devices SET last_seen = ? WHERE token_hash = ?').run(D.now(), h);
+}
 
 // ---------- helpers ----------
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json', '.webmanifest': 'application/manifest+json' };
@@ -125,6 +165,7 @@ function cleanAsset(b) {
 const withShopKey = (rows) => { for (const t of rows) t.shop_key = I.vendorKey(t.description); return rows; };
 function loadAll(user) {
   return {
+    desktop: DESKTOP,
     me: user,
     version: VERSION,
     users: db.prepare('SELECT id, username, display_name, province FROM users ORDER BY id').all(),
@@ -271,6 +312,28 @@ function exportCSV() {
 
 // ---------- routes ----------
 async function api(req, res, p, user) {
+  if (p === '/api/pair-codes' && req.method === 'POST') {
+    pairing = { code: String(crypto.randomInt(0, 1e6)).padStart(6, '0'), userId: user.id, expires: Date.now() + PAIR_MS, wrong: 0 };
+    await hooks.pairingOpened();
+    const payload = { v: 1, kind: 'household-budget', name: os.hostname().split('.')[0].slice(0, 40), addresses: pairAddresses(req), code: pairing.code };
+    const qr = await QR.toString(JSON.stringify(payload), { type: 'svg', margin: 1, errorCorrectionLevel: 'M' });
+    return send(res, 200, { payload, qr, expires: pairing.expires });
+  }
+  if (p === '/api/pair-codes' && req.method === 'DELETE') { pairing = null; hooks.devicesChanged(); return send(res, 200, { ok: true }); }
+  if (p === '/api/devices' && req.method === 'GET') {
+    const devices = db.prepare('SELECT d.id, d.name, d.created_at, d.last_seen, u.display_name person FROM devices d JOIN users u ON u.id = d.user_id ORDER BY d.created_at').all();
+    return send(res, 200, { devices, pairing: !!pairing && pairing.expires > Date.now(), desktop: DESKTOP });
+  }
+  const dm = /^\/api\/devices\/(\d+)$/.exec(p);
+  if (dm && req.method === 'DELETE') {
+    const d = db.prepare('SELECT * FROM devices WHERE id = ?').get(+dm[1]);
+    if (!d) throw bad('Not found', 404);
+    db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(d.token_hash);
+    db.prepare('DELETE FROM devices WHERE id = ?').run(d.id);
+    D.audit(db, user.id, 'unpair', d.name);
+    hooks.devicesChanged();
+    return send(res, 200, { ok: true });
+  }
   const m = req.method;
   if (p === '/api/data' && m === 'GET') return send(res, 200, loadAll(user));
 
@@ -660,7 +723,8 @@ const server = http.createServer(async (req, res) => {
 
     if (p === '/api/session' && req.method === 'GET') {
       refreshSetupCode();
-      return send(res, 200, { user: D.sessionUser(db, token), needsSetup: !!setupCode });
+      const local = DESKTOP && isLoopback(req.headers.host) && /^(::ffff:)?127\.|^::1$/.test(ip || '');
+      return send(res, 200, { user: D.sessionUser(db, token), needsSetup: !!setupCode, ...(local && setupCode ? { setupCode } : {}) });
     }
     if (p === '/api/setup' && req.method === 'POST') {
       refreshSetupCode();
@@ -688,6 +752,27 @@ const server = http.createServer(async (req, res) => {
       D.audit(db, u.id, 'login', ip);
       return send(res, 200, { ok: true }, 'application/json', { 'Set-Cookie': sessionCookie(req, D.createSession(db, u.id), 30 * 86400) });
     }
+    if (p === '/api/pair' && req.method === 'POST') {
+      // only the phone apps pair; a web page (which always sends Origin on a POST) can't
+      if (req.headers.origin) return send(res, 403, { error: 'Forbidden' });
+      if (throttled(`ip:${ip}`)) throw bad('Too many tries. Wait 15 minutes.', 429);
+      const b = await json(req, 4096);
+      if (!pairing || pairing.expires < Date.now()) { pairing = null; throw bad('This pairing code has expired. Make a new one on the computer: Settings, Phones.', 400); }
+      const given = String(b.code || '').replace(/\D/g, '');
+      if (given.length !== pairing.code.length || !crypto.timingSafeEqual(Buffer.from(given), Buffer.from(pairing.code))) {
+        noteFail(`ip:${ip}`);
+        if (++pairing.wrong >= 5) pairing = null; // too many wrong guesses: the code stops working
+        throw bad('That pairing code is wrong.', 401);
+      }
+      const userId = pairing.userId; pairing = null;
+      const tok = D.createSession(db, userId, 3650);
+      const name = String(b.device || 'Phone').replace(/[\u0000-\u001f]/g, '').trim().slice(0, 60) || 'Phone';
+      db.prepare('INSERT INTO devices (user_id, name, token_hash, created_at, last_seen) VALUES (?, ?, ?, ?, ?)').run(userId, name, tokenHash(tok), D.now(), D.now());
+      D.audit(db, userId, 'pair', name);
+      hooks.devicesChanged();
+      const u = db.prepare('SELECT id, username, display_name FROM users WHERE id = ?').get(userId);
+      return send(res, 200, { ok: true, user: u }, 'application/json', { 'Set-Cookie': sessionCookie(req, tok, 3650 * 86400) });
+    }
     if (p === '/api/logout' && req.method === 'POST') {
       D.endSession(db, token);
       return send(res, 200, { ok: true }, 'application/json', { 'Set-Cookie': sessionCookie(req, '', 0) });
@@ -695,6 +780,7 @@ const server = http.createServer(async (req, res) => {
 
     const user = D.sessionUser(db, token);
     if (!user) return send(res, 401, { error: 'Please sign in' });
+    noteDeviceSeen(token);
     return await api(req, res, p, user);
   } catch (e) {
     const status = e.status || 500;
@@ -709,4 +795,4 @@ if (require.main === module) {
   process.on('SIGTERM', stop); process.on('SIGINT', stop);
 }
 
-module.exports = { server, db, _setupCode: () => setupCode };
+module.exports = { server, db, hooks, _setupCode: () => setupCode, _pairCode: () => pairing?.code, _clearThrottle: () => fails.clear() };

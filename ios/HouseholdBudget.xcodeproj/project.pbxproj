@@ -18,6 +18,7 @@
 		64E07BB2ED30F37F6FC946D1 /* OCR.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0220C570DBFDC3DFDEAB6A2E /* OCR.swift */; };
 		95466DCE093545396A261E23 /* App.swift in Sources */ = {isa = PBXBuildFile; fileRef = B6E16ED0726EB068DB2B2742 /* App.swift */; };
 		B18A8C74E3DA8D8233ED3FFC /* ReceiptParserTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0CBA20089C77647EFDF955F7 /* ReceiptParserTests.swift */; };
+		CA7C68F62D547861A7868BA7 /* Pairing.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8BF20F2E80A2D3DEE20E6F1D /* Pairing.swift */; };
 		D5832D24BFBB3DD3F3451F96 /* Categorizer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 745B1E1639E7C01C170FFC58 /* Categorizer.swift */; };
 		F3066A54DE48FC30F7496DED /* Offline.swift in Sources */ = {isa = PBXBuildFile; fileRef = 78386F2EEBE0ABDE1159B91C /* Offline.swift */; };
 		FF3E19D38A9514B93D751380 /* Api.swift in Sources */ = {isa = PBXBuildFile; fileRef = 189D1DF4993D6E6F93A0920F /* Api.swift */; };
@@ -45,6 +46,7 @@
 		6F26549DE134848597FAC17C /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		745B1E1639E7C01C170FFC58 /* Categorizer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Categorizer.swift; sourceTree = "<group>"; };
 		78386F2EEBE0ABDE1159B91C /* Offline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Offline.swift; sourceTree = "<group>"; };
+		8BF20F2E80A2D3DEE20E6F1D /* Pairing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Pairing.swift; sourceTree = "<group>"; };
 		A4D351D1A5CC70176082D5EB /* BudgetView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BudgetView.swift; sourceTree = "<group>"; };
 		ACBBE034A16CE78A2950B877 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		B537C87E1390FADC98E8D64C /* ReviewView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReviewView.swift; sourceTree = "<group>"; };
@@ -96,6 +98,7 @@
 				6F26549DE134848597FAC17C /* Info.plist */,
 				0220C570DBFDC3DFDEAB6A2E /* OCR.swift */,
 				78386F2EEBE0ABDE1159B91C /* Offline.swift */,
+				8BF20F2E80A2D3DEE20E6F1D /* Pairing.swift */,
 				F8584A7E806406F1C8A6FDA3 /* ReceiptParser.swift */,
 				B537C87E1390FADC98E8D64C /* ReviewView.swift */,
 			);
@@ -222,6 +225,7 @@
 				3D82D478731D776E7ED7F306 /* HomeView.swift in Sources */,
 				64E07BB2ED30F37F6FC946D1 /* OCR.swift in Sources */,
 				F3066A54DE48FC30F7496DED /* Offline.swift in Sources */,
+				CA7C68F62D547861A7868BA7 /* Pairing.swift in Sources */,
 				52B9AACA0D37B1544BE7C57B /* ReceiptParser.swift in Sources */,
 				1EB722681657429CE9CEE2E7 /* ReviewView.swift in Sources */,
 			);

@@ -1,5 +1,6 @@
 import Foundation
 import Network
+import UIKit
 
 struct SpendCategory: Codable, Identifiable, Hashable { let id: Int; let name: String }
 struct ReceiptItem: Codable, Hashable { var name: String; var amount: Double; var subcategory: String?; var code: String? }
@@ -21,6 +22,21 @@ struct Candidate: Codable, Identifiable, Hashable {
     let has_receipt: Int?
 }
 struct UploadResult: Codable { let receipt: Receipt; let candidates: [Candidate]; let autoLinked: Bool }
+/// What the pairing QR code on the computer holds (Settings > Phones in the budget).
+struct PairingCode: Codable {
+    let v: Int
+    let kind: String
+    let name: String?
+    let addresses: [String]
+    let code: String
+    static func parse(_ text: String) -> PairingCode? {
+        guard let d = text.data(using: .utf8), let p = try? JSONDecoder().decode(PairingCode.self, from: d),
+              p.v == 1, p.kind == "household-budget", !p.addresses.isEmpty, p.addresses.count <= 8,
+              p.code.count == 6, p.code.allSatisfy(\.isNumber) else { return nil }
+        return p
+    }
+}
+struct PairResult: Codable { struct User: Codable { let display_name: String }; let user: User }
 struct SessionInfo: Codable { struct User: Codable { let display_name: String }; let user: User? }
 
 enum ApiError: LocalizedError {
@@ -80,9 +96,47 @@ final class Api: ObservableObject {
         guard let base, let url = URL(string: base.absoluteString + "/api/session") else { return false }
         var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 4)
         req.setValue("hf", forHTTPHeaderField: "X-Requested-With")
-        let ok = (try? await Self.quick.data(for: req)).map { ($0.1 as? HTTPURLResponse) != nil } ?? false
+        var ok = (try? await Self.quick.data(for: req)).map { ($0.1 as? HTTPURLResponse) != nil } ?? false
+        // paired by QR code: the computer's other addresses (home network, Tailscale), in case this one changed
+        if !ok, let other = await firstAnswering(fallbacks.filter { $0 != serverURL }) {
+            fallbacks = [serverURL] + fallbacks.filter { $0 != other && $0 != serverURL }
+            serverURL = other; UserDefaults.standard.set(other, forKey: "serverURL")
+            ok = true
+        }
         offline = !ok
         return ok
+    }
+
+    /// Other addresses the paired computer gave, tried when the main one doesn't answer.
+    private var fallbacks: [String] {
+        get { UserDefaults.standard.stringArray(forKey: "fallbackURLs") ?? [] }
+        set { UserDefaults.standard.set(Array(newValue.prefix(8)), forKey: "fallbackURLs") }
+    }
+
+    private func firstAnswering(_ addresses: [String]) async -> String? {
+        for a in addresses {
+            var s = a.contains("://") ? a : "http://" + a
+            while s.hasSuffix("/") { s.removeLast() }
+            guard let url = URL(string: s + "/api/session") else { continue }
+            var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 4)
+            req.setValue("hf", forHTTPHeaderField: "X-Requested-With")
+            if let (_, r) = try? await Self.quick.data(for: req), r is HTTPURLResponse { return s }
+        }
+        return nil
+    }
+
+    /// Pair with the computer from its QR code: find an address that answers, trade the one-time code for
+    /// this phone's own sign-in, and remember the other addresses for later.
+    func pair(_ p: PairingCode) async throws {
+        guard let found = await firstAnswering(p.addresses) else {
+            throw ApiError.server("Couldn't reach \(p.name ?? "the computer"). Make sure this phone is on the same Wi-Fi (or Tailscale is on) and the budget app is open there.")
+        }
+        serverURL = found
+        UserDefaults.standard.set(found, forKey: "serverURL")
+        fallbacks = p.addresses.map { $0.contains("://") ? $0 : "http://" + $0 }.filter { $0 != found }
+        let r = try JSONDecoder().decode(PairResult.self, from: try await request("/api/pair", method: "POST", json: ["code": p.code, "device": UIDevice.current.model]))
+        userName = r.user.display_name
+        UserDefaults.standard.set(userName, forKey: "userName")
     }
     private static let quick: URLSession = {
         let c = URLSessionConfiguration.default
@@ -120,7 +174,7 @@ final class Api: ObservableObject {
         do { (data, resp) = try await URLSession.shared.data(for: req); offline = false }
         catch { if Self.isUnreachable(error) { offline = true }; throw error }
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-        if code == 401 && path != "/api/login" { userName = nil; throw ApiError.notSignedIn }
+        if code == 401 && path != "/api/login" && path != "/api/pair" { userName = nil; throw ApiError.notSignedIn }
         guard (200..<300).contains(code) else {
             let msg = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["error"] as? String
             throw ApiError.server(msg ?? "The server said \(code).")

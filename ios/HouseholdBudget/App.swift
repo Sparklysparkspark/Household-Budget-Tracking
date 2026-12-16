@@ -27,7 +27,11 @@ struct RootView: View {
         }
         .task { await api.checkSession(); checked = true; await api.sendPending() }
         // coming back to the app: try to send anything that was scanned offline
-        .onChange(of: phase) { _, p in if p == .active { Task { await api.sendPending() } } }
+        .onChange(of: phase) { _, p in
+            if p == .active { Task { await api.sendPending() } }
+            api.keepRetrying(p == .active && !api.pending.isEmpty)
+        }
+        .onChange(of: api.pending.count) { _, n in api.keepRetrying(phase == .active && n > 0) }
     }
 }
 

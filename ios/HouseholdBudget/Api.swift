@@ -1,4 +1,5 @@
 import Foundation
+import Network
 
 struct SpendCategory: Codable, Identifiable, Hashable { let id: Int; let name: String }
 struct ReceiptItem: Codable, Hashable { var name: String; var amount: Double; var subcategory: String?; var code: String? }
@@ -43,6 +44,51 @@ final class Api: ObservableObject {
     /// True when the last try couldn't reach the server (not home, no Tailscale, NAS off).
     @Published var offline = false
     @Published var pending: [PendingScan] = PendingScan.all()
+
+    private let pathMonitor = NWPathMonitor()
+    private var retryTask: Task<Void, Never>?
+
+    init() {
+        // Joining home Wi-Fi or Tailscale connecting changes the network path: try the waiting scans then.
+        pathMonitor.pathUpdateHandler = { [weak self] path in
+            guard path.status == .satisfied else { return }
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(2)) // let the new connection settle first
+                await self?.sendPending()
+            }
+        }
+        pathMonitor.start(queue: DispatchQueue(label: "network-path"))
+    }
+
+    /// While scans are waiting and the app is open, look for the server once a minute
+    /// (Tailscale can connect without the phone's network changing).
+    func keepRetrying(_ on: Bool) {
+        retryTask?.cancel(); retryTask = nil
+        guard on else { return }
+        retryTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(60))
+                guard let self, !Task.isCancelled, !self.pending.isEmpty else { continue }
+                await self.sendPending()
+            }
+        }
+    }
+
+    /// A quick "are you there?" to the server. Away from home a request to the home address often gets no
+    /// answer at all rather than an error, so without this a send would sit on "Sending…" until it timed out.
+    func reachable() async -> Bool {
+        guard let base, let url = URL(string: base.absoluteString + "/api/session") else { return false }
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 4)
+        req.setValue("hf", forHTTPHeaderField: "X-Requested-With")
+        let ok = (try? await Self.quick.data(for: req)).map { ($0.1 as? HTTPURLResponse) != nil } ?? false
+        offline = !ok
+        return ok
+    }
+    private static let quick: URLSession = {
+        let c = URLSessionConfiguration.default
+        c.timeoutIntervalForRequest = 4; c.timeoutIntervalForResource = 6; c.waitsForConnectivity = false
+        return URLSession(configuration: c)
+    }()
 
     private var base: URL? {
         var s = serverURL.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -136,20 +182,23 @@ final class Api: ObservableObject {
         if let t = parsed.total { body["total"] = t }
         if let image { body["image"] = image.base64EncodedString() }
         let data = try JSONSerialization.data(withJSONObject: body)
-        do { return try JSONDecoder().decode(UploadResult.self, from: try await request("/api/receipts", method: "POST", body: data)) }
-        catch where Self.isUnreachable(error) {
+        func keep() throws -> Never {
             // keep it on the phone and send it later
             try PendingScan.add(body: data, store: parsed.store, total: parsed.total, date: body["date"] as? String)
             pending = PendingScan.all()
             throw ApiError.queued
         }
+        guard await reachable() else { try keep() }
+        do { return try JSONDecoder().decode(UploadResult.self, from: try await request("/api/receipts", method: "POST", body: data)) }
+        catch where Self.isUnreachable(error) { try keep() } // reachable a moment ago, but the connection dropped
     }
 
     private var sending = false
     /// Send scans that were saved while offline. Safe to call often; stops at the first one that can't get through.
     func sendPending() async {
-        guard !sending, base != nil, userName != nil else { return }
+        guard !sending, base != nil, userName != nil, !PendingScan.all().isEmpty else { return }
         sending = true; defer { sending = false; pending = PendingScan.all() }
+        guard await reachable() else { return }
         for p in PendingScan.all() {
             guard let body = p.body else { p.remove(); continue }
             do { _ = try await request("/api/receipts", method: "POST", body: body); p.remove() }

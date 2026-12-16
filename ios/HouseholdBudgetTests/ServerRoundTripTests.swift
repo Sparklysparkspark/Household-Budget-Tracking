@@ -30,4 +30,35 @@ final class ServerRoundTripTests: XCTestCase {
         let list = try await api.receipts()
         XCTAssertTrue(list.contains { $0.id == res.receipt.id && $0.tx_id != nil })
     }
+
+    /// With a server given (TEST_RUNNER_HF_SERVER=…), the quick check finds it.
+    func testQuickCheckFindsServer() async throws {
+        guard let server = ProcessInfo.processInfo.environment["HF_SERVER"] else { throw XCTSkip("no test server") }
+        let api = Api()
+        api.serverURL = server
+        let ok = await api.reachable()
+        XCTAssertTrue(ok)
+        XCTAssertFalse(api.offline)
+    }
+
+    /// Away from home the server's address gets no answer at all. A scan must be kept on the phone within
+    /// seconds, not sit on "Sending…". 10.255.255.1 is a private address that never answers, like the NAS from a store.
+    func testScanIsKeptQuicklyWhenServerDoesNotAnswer() async throws {
+        let api = Api()
+        api.serverURL = "http://10.255.255.1:30080"
+        for p in PendingScan.all() { p.remove() }
+        let before = PendingScan.all().count
+        let start = Date()
+        var parsed = ParsedReceipt()
+        parsed.store = "Test Store"
+        parsed.total = 12.34
+        do { _ = try await api.upload(image: nil, parsed: parsed, ocrText: ""); XCTFail("should not send") }
+        catch ApiError.queued {}
+        let took = Date().timeIntervalSince(start)
+        XCTAssertLessThan(took, 8, "took \(took)s")
+        XCTAssertTrue(api.offline)
+        XCTAssertEqual(PendingScan.all().count, before + 1)
+        XCTAssertEqual(api.pending.count, before + 1)
+        for p in PendingScan.all() { p.remove() }
+    }
 }

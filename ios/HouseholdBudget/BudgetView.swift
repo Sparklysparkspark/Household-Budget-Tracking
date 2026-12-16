@@ -68,7 +68,10 @@ struct WebPage: UIViewRepresentable {
             b.style.cssText='position:sticky;top:0;z-index:9999;padding:8px 12px;background:#1d4ed8;color:#fff;font:600 13px -apple-system,sans-serif;text-align:center';
             document.body.prepend(b);})();
             """
-            config.userContentController.addUserScript(WKUserScript(source: js, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
+            // the App Store screenshots are taken without the banner (the UI test passes -screenshots YES)
+            if !UserDefaults.standard.bool(forKey: "screenshots") {
+                config.userContentController.addUserScript(WKUserScript(source: js, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
+            }
             config.userContentController.addUserScript(Self.inApp)
             let web = WKWebView(frame: .zero, configuration: config)
             web.navigationDelegate = context.coordinator

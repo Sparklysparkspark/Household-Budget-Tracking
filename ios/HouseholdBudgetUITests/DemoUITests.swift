@@ -43,6 +43,10 @@ final class DemoUITests: XCTestCase {
     }
 
     func testDemoWalkthrough() throws {
+        // App Store screenshots: leave out the "Demo" banner
+        app.terminate()
+        app.launchArguments += ["-screenshots", "YES"]
+        app.launch()
         XCTAssertTrue(app.buttons["Try the demo"].waitForExistence(timeout: 10))
         audit("Sign in")
         shot("01-sign-in")

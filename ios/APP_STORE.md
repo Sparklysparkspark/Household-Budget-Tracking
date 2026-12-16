@@ -87,16 +87,22 @@ Camera: receipts and the pairing code. Text on receipts is read on the device wi
 
 ## Screenshots
 
-Apple needs iPhone 6.9" screenshots (1320 x 2868). The UI test takes them from the demo:
+Apple needs iPhone 6.9" screenshots (1320 x 2868). The UI test takes them from the demo, without
+the "Demo" banner. Run it once in light mode and once in dark:
 
 ```sh
-cd ios && xcodebuild test -project HouseholdBudget.xcodeproj -scheme HouseholdBudget \
-  -destination 'platform=iOS Simulator,name=iPhone 17 Pro Max' \
-  -only-testing:HouseholdBudgetUITests/DemoUITests/testDemoWalkthrough -resultBundlePath /tmp/shots.xcresult
-xcrun xcresulttool export attachments --path /tmp/shots.xcresult --output-path /tmp/shots
+cd ios
+for mode in light dark; do
+  xcrun simctl boot "iPhone 17 Pro Max" 2>/dev/null; xcrun simctl ui "iPhone 17 Pro Max" appearance $mode
+  xcodebuild test -project HouseholdBudget.xcodeproj -scheme HouseholdBudget \
+    -destination 'platform=iOS Simulator,name=iPhone 17 Pro Max' \
+    -only-testing:HouseholdBudgetUITests/DemoUITests/testDemoWalkthrough -resultBundlePath /tmp/shots-$mode.xcresult
+  xcrun xcresulttool export attachments --path /tmp/shots-$mode.xcresult --output-path /tmp/shots-$mode
+done
 ```
 
-Use 02-overview, 03-loans, 04-wrapped, 05-suggestions, 07-receipts (up to 10).
+Use 02-overview, 03-loans, 04-wrapped, 05-suggestions, 07-receipts (up to 10). The App Store shows
+one set, so pick light or dark (or mix: e.g. a few light, then a few dark).
 
 ## Submitting
 

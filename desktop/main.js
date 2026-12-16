@@ -50,6 +50,11 @@ async function probe(url) {
     const j = await r.json();
     return r.ok && j && 'user' in j ? { ok: true } : { ok: false, error: 'Something answered at that address, but it isn\'t a Household Budget server.' };
   } catch (e) {
+    const code = e.cause?.code || '';
+    // macOS: the Local Network permission is off, so the home network looks unreachable
+    if (process.platform === 'darwin' && /EHOSTUNREACH|ENETUNREACH|EPERM/.test(code)) {
+      return { ok: false, error: 'This Mac isn\'t letting Household Budget reach your home network. Open System Settings, Privacy & Security, Local Network, turn on Household Budget, then try again.' };
+    }
     return { ok: false, error: e.name === 'TimeoutError' || e.name === 'AbortError'
       ? 'No answer from that address. Check it, and that this computer is on the same network (or Tailscale is on).'
       : 'Couldn\'t connect to that address. Check it, and that the budget is running there.' };

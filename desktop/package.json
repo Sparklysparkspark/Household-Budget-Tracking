@@ -1,6 +1,6 @@
 {
   "name": "household-budget-desktop",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "Your household budget, kept on this computer.",
   "main": "main.js",
   "scripts": {
@@ -53,7 +53,10 @@
         }
       ],
       "category": "public.app-category.finance",
-      "icon": "build/icon.png"
+      "icon": "build/icon.png",
+      "extendInfo": {
+        "NSLocalNetworkUsageDescription": "Connect to your Household Budget server (like a NAS) on your home network, and let paired phones reach the budget on this computer."
+      }
     },
     "win": {
       "target": [

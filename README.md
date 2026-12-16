@@ -40,7 +40,11 @@ All versions: [Releases](https://github.com/Sparklysparkspark/Household-Budget-T
 
 **Setting up**
 
-1. Install the computer app and open it. Pick a username and password for yourself.
+1. Install the computer app and open it. It asks where your budget is:
+   - **Keep it on this computer** to start your own budget, then pick a username and password.
+   - **Connect to my budget server** if your budget already runs on a NAS: enter its address
+     (e.g. `192.168.1.20:30080`). On a Mac, click **Allow** when it asks to find devices on your network.
+   You can change this later: File, Switch budget.
 2. **Windows:** if it says "Windows protected your PC", click **More info**, then **Run anyway**.
    **Linux AppImage:** right-click it, Properties, allow it to run as a program (or `chmod +x`), then open it.
 3. To add a phone: in the computer app go to **Settings**, **Phones**, **Pair a phone**, then scan

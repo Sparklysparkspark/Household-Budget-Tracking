@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'">
+<title>Household Budget</title>
+<link rel="stylesheet" href="choose.css">
+</head>
+<body>
+<main>
+  <img src="build/icon.png" alt="" class="logo">
+  <section id="down" hidden>
+    <h1>Can't reach your budget</h1>
+    <p>No answer from <b id="downAddr"></b>. If you're away from home, turn on Tailscale. If you're home, check the server is on.</p>
+    <p class="err" id="downErr" hidden></p>
+    <div class="row"><button id="retry" class="primary">Try again</button><button id="other">Use a different budget</button></div>
+  </section>
+  <section id="pick">
+    <h1 id="title">Where's your budget?</h1>
+    <p class="sub" id="sub">You can change this later from the menu: File, Switch budget.</p>
+    <div class="cards">
+      <form class="card" id="remoteForm">
+        <h2>Connect to my budget server</h2>
+        <p>Your budget already runs on a NAS or another computer. This app opens it; nothing is kept here.</p>
+        <label>Address<input id="address" placeholder="e.g. 192.168.1.20:30080" autocomplete="off" spellcheck="false"></label>
+        <p class="hint">The address you open the budget at in a browser. Away from home, use its Tailscale name, e.g. nas:30080.</p>
+        <p class="err" id="remoteErr" hidden></p>
+        <button class="primary" id="connect" type="submit">Connect</button>
+      </form>
+      <div class="card">
+        <h2>Keep it on this computer</h2>
+        <p>Start a new budget stored on this computer. Phones pair with it by scanning a code.</p>
+        <button id="local">Use this computer</button>
+      </div>
+    </div>
+  </section>
+</main>
+<script src="choose.js"></script>
+</body>
+</html>

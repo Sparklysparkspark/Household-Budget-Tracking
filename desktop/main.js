@@ -1,9 +1,11 @@
 'use strict';
-// Household Budget for Mac, Windows and Linux. The same budget server the NAS runs, kept on this
-// computer: its data lives in this app's own folder, and its window is the budget website.
-// Phones (the iPhone and Android apps) reach it over the home network or Tailscale once paired by QR code.
+// Household Budget for Mac, Windows and Linux. Either:
+// - "local": the same budget server the NAS runs, kept on this computer (data in this app's own folder).
+//   Phones (the iPhone and Android apps) reach it over the home network or Tailscale once paired by QR code.
+// - "remote": a window onto a budget server that's already running elsewhere (a NAS). Nothing is kept here.
+// Chosen on first launch (choose.html), and changed any time with "Switch budget…".
 
-const { app, BrowserWindow, Menu, Tray, shell, dialog, nativeImage } = require('electron');
+const { app, BrowserWindow, Menu, Tray, shell, dialog, nativeImage, ipcMain, session } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const net = require('net');
@@ -31,6 +33,28 @@ function freePort(start) {
 }
 
 let win = null, tray = null, quitting = false, srv = null, port = 0;
+let home = null; // the address the window shows: this computer's own server, or the remote one
+
+// "192.168.1.20:30080", "nas:30080/" or "http://nas:30080" -> "http://192.168.1.20:30080/"
+function normalize(address) {
+  let s = String(address || '').trim();
+  if (!s) return null;
+  if (!/^https?:\/\//i.test(s)) s = 'http://' + s;
+  try { const u = new URL(s); if (u.username || u.password) return null; return `${u.protocol}//${u.host}/`; } catch { return null; }
+}
+
+// Is a Household Budget server answering at this address? (4 seconds, like the phone apps)
+async function probe(url) {
+  try {
+    const r = await fetch(url + 'api/session', { signal: AbortSignal.timeout(4000), headers: { 'X-Requested-With': 'hf' } });
+    const j = await r.json();
+    return r.ok && j && 'user' in j ? { ok: true } : { ok: false, error: 'Something answered at that address, but it isn\'t a Household Budget server.' };
+  } catch (e) {
+    return { ok: false, error: e.name === 'TimeoutError' || e.name === 'AbortError'
+      ? 'No answer from that address. Check it, and that this computer is on the same network (or Tailscale is on).'
+      : 'Couldn\'t connect to that address. Check it, and that the budget is running there.' };
+  }
+}
 
 async function startServer() {
   const cfg = readConfig();
@@ -62,16 +86,21 @@ function createWindow() {
     title: 'Household Budget',
     icon: path.join(__dirname, 'build', 'icon.png'),
     backgroundColor: '#ffffff',
-    webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true },
+    webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, preload: path.join(__dirname, 'preload.js') },
   });
-  const home = `http://127.0.0.1:${port}/`;
-  win.loadURL(home);
+  if (home) showBudget();
   // links to other sites (and file downloads like the CSV export are fine) open in the normal browser
-  win.webContents.setWindowOpenHandler(({ url }) => { if (!url.startsWith(home)) shell.openExternal(url); return { action: 'deny' }; });
-  win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith(home)) { e.preventDefault(); shell.openExternal(url); } });
-  // closing the window keeps the budget running in the background so paired phones can still send receipts
+  const ours = (url) => (home && url.startsWith(home)) || url.startsWith('file:');
+  win.webContents.setWindowOpenHandler(({ url }) => { if (!ours(url)) shell.openExternal(url); return { action: 'deny' }; });
+  win.webContents.on('will-navigate', (e, url) => { if (!ours(url)) { e.preventDefault(); shell.openExternal(url); } });
+  // the server can't be reached (away from home without Tailscale, NAS off): say so, with Retry
+  win.webContents.on('did-fail-load', (e, code, desc, url, isMain) => {
+    if (isMain && home && url.startsWith(home) && code !== -3) showChooser({ unreachable: home });
+  });
+  // closing the window keeps a local budget running in the background so paired phones can still send receipts
   win.on('close', (e) => {
     if (quitting) return;
+    if (readConfig().mode === 'remote' && process.platform !== 'darwin') { quitting = true; app.quit(); return; }
     e.preventDefault(); win.hide();
     const c = readConfig();
     if (!c.toldAboutTray && process.platform !== 'darwin') {
@@ -82,6 +111,76 @@ function createWindow() {
   win.on('closed', () => { win = null; });
 }
 
+function showBudget() { if (win && home) win.loadURL(home); }
+function showChooser(q = {}) {
+  createWindow();
+  win.loadFile(path.join(__dirname, 'choose.html'), { query: { ...q, current: readConfig().remote || '' } });
+}
+
+const fromChooser = (e) => (e.senderFrame?.url || '').startsWith('file:');
+ipcMain.handle('budget:test', (e, address) => {
+  if (!fromChooser(e)) return { ok: false };
+  const url = normalize(address);
+  return url ? probe(url) : { ok: false, error: 'That address doesn\'t look right. Example: 192.168.1.20:30080' };
+});
+ipcMain.handle('budget:choose', async (e, choice) => {
+  if (!fromChooser(e)) return { ok: false };
+  const cfg = readConfig();
+  if (choice.mode === 'retry') { const r = await probe(home); if (r.ok) showBudget(); return r; }
+  if (choice.mode === 'remote') {
+    const url = normalize(choice.address);
+    const r = url ? await probe(url) : { ok: false, error: 'That address doesn\'t look right.' };
+    if (!r.ok) return r;
+    writeConfig({ ...cfg, mode: 'remote', remote: url });
+  } else writeConfig({ ...cfg, mode: 'local' });
+  // start over in the new mode (a local server can't be stopped and swapped cleanly while it runs)
+  if (cfg.mode) { app.relaunch(); quitting = true; app.exit(0); return { ok: true }; }
+  await startMode();
+  return { ok: true };
+});
+
+function switchBudget() {
+  const c = readConfig();
+  dialog.showMessageBox({ type: 'question', buttons: ['Switch', 'Cancel'], defaultId: 0, cancelId: 1, message: 'Switch to a different budget?',
+    detail: c.mode === 'local' ? 'Your budget on this computer is kept; you can switch back to it any time.' : `You'll stop using the budget at ${c.remote}. Nothing there changes.` })
+    .then(({ response }) => { if (response === 0) showChooser(); });
+}
+
+function buildMenu() {
+  const isMac = process.platform === 'darwin';
+  const budgetItems = [
+    { label: 'Switch budget…', click: switchBudget },
+    ...(readConfig().mode === 'local' ? [{ label: 'Show the data folder', click: () => shell.openPath(path.join(userDir, 'data')) }] : []),
+  ];
+  Menu.setApplicationMenu(Menu.buildFromTemplate([
+    ...(isMac ? [{ role: 'appMenu' }] : []),
+    { label: 'File', submenu: [...budgetItems, { type: 'separator' }, isMac ? { role: 'close' } : { role: 'quit' }] },
+    { role: 'editMenu' },
+    { label: 'View', submenu: [{ label: 'Reload', accelerator: 'CmdOrCtrl+R', click: () => win && (win.webContents.getURL().startsWith('file:') ? showBudget() : win.reload()) }, { role: 'togglefullscreen' }, { type: 'separator' }, { role: 'resetZoom' }, { role: 'zoomIn' }, { role: 'zoomOut' }] },
+    { role: 'windowMenu' },
+  ]));
+}
+
+// Start whichever budget was chosen. Local: start the server here, with a tray icon so it keeps running
+// for paired phones. Remote: just point the window at it.
+async function startMode() {
+  const cfg = readConfig();
+  buildMenu();
+  if (cfg.mode === 'remote') {
+    createWindow(); // empty until the check below
+    home = cfg.remote;
+    // a server that's out of reach often gives no answer at all, so check for 4 seconds first rather than
+    // leaving a blank window while the page waits
+    if ((await probe(home)).ok) showBudget(); else showChooser({ unreachable: home });
+    return;
+  }
+  await startServer();
+  home = `http://127.0.0.1:${port}/`;
+  if (!tray) createTray();
+  createWindow();
+  showBudget();
+}
+
 function createTray() {
   const icon = nativeImage.createFromPath(path.join(__dirname, 'build', 'icon.png')).resize({ width: 18, height: 18 });
   tray = new Tray(icon);
@@ -89,6 +188,7 @@ function createTray() {
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: 'Open Household Budget', click: createWindow },
     { label: 'Show the data folder', click: () => shell.openPath(path.join(userDir, 'data')) },
+    { label: 'Switch budget…', click: switchBudget },
     { type: 'separator' },
     { label: 'Quit', click: () => { quitting = true; app.quit(); } },
   ]));
@@ -102,8 +202,12 @@ app.on('window-all-closed', () => {}); // keep running in the tray
 app.on('will-quit', () => { try { srv?.server.close(); srv?.db.close(); } catch {} });
 
 app.whenReady().then(async () => {
-  try { await startServer(); }
-  catch (e) { dialog.showErrorBox('Household Budget could not start', String(e.message || e)); app.exit(1); return; }
-  createTray();
-  createWindow();
+  // only the chooser page may use the app's own functions; the budget pages never get them
+  session.defaultSession.setPermissionRequestHandler((wc, perm, cb) => cb(false));
+  const cfg = readConfig();
+  // installs from before this choice existed already have a local budget: keep it
+  if (!cfg.mode && fs.existsSync(path.join(userDir, 'data', 'finance.db'))) writeConfig({ ...cfg, mode: 'local' });
+  if (!readConfig().mode) { buildMenu(); return showChooser({ first: '1' }); }
+  try { await startMode(); }
+  catch (e) { dialog.showErrorBox('Household Budget could not start', String(e.message || e)); app.exit(1); }
 });

@@ -602,3 +602,13 @@ test('loans are saved, checked, updated and deleted', async () => {
   assert.equal((await req(`/api/loans/${made.body.id}`, { method: 'DELETE' })).status, 200);
   assert.ok(!(await req('/api/data')).body.loans.some((l) => l.id === made.body.id));
 });
+
+test('adding a business links the income category with the same name', async () => {
+  const c = await req('/api/categories', { method: 'POST', body: { name: 'Acme Client', kind: 'income', role: 'earned' } });
+  const e = await req('/api/entities', { method: 'POST', body: { name: 'ACME CLIENT' } });
+  assert.equal(e.body.linked, 1);
+  const cat = (await req('/api/data')).body.categories.find((x) => x.id === c.body.id);
+  assert.equal(cat.entity, e.body.id);
+  assert.equal(cat.business, 1);
+  await req(`/api/entities/${e.body.id}`, { method: 'DELETE' });
+});

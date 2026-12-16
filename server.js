@@ -251,7 +251,7 @@ async function importWorkbook(buf, filename, user) {
   const wb = await I.readBudgetWorkbook(buf);
   return D.tx(db, () => {
     const catId = {};
-    for (const name of wb.categories.expense) catId[`expense|${name}`] = D.ensureCategory(db, name, 'expense', 'spending');
+    for (const name of wb.categories.expense) catId[`expense|${name}`] = D.ensureCategory(db, name, 'expense', I.EXPENSE_ROLE(name));
     for (const name of wb.categories.income) catId[`income|${name}`] = D.ensureCategory(db, name, 'income', I.INCOME_ROLE(name));
     D.ensureCategory(db, 'Tithe', 'expense', 'giving');
     for (const [name, b] of Object.entries(wb.budgets)) db.prepare('UPDATE categories SET budget = ? WHERE name = ? AND kind = ? AND budget IS NULL').run(b, name, 'expense');
@@ -264,7 +264,7 @@ async function importWorkbook(buf, filename, user) {
     for (const r of rows) {
       if (fpExists.get(r.fingerprint)) { skipped++; continue; }
       const kind = r.kind;
-      const cid = r.category ? (catId[`${kind}|${r.category}`] || D.ensureCategory(db, r.category, kind, kind === 'income' ? I.INCOME_ROLE(r.category) : 'spending')) : null;
+      const cid = r.category ? (catId[`${kind}|${r.category}`] || D.ensureCategory(db, r.category, kind, kind === 'income' ? I.INCOME_ROLE(r.category) : I.EXPENSE_ROLE(r.category))) : null;
       const t = { date: r.date, description: r.description, amount: r.amount, kind, category_id: cid, note: r.note, source: 'workbook', import_id: imp, fingerprint: r.fingerprint };
       if (kind === 'expense' && r._flow) {
         if (r._flow.sure) { t.reimb_from = r._flow.from; t.reimb_amount = r._flow.amount; flagged++; } else { t.reimb_suggested = r._flow.from; suggested++; }
@@ -509,8 +509,10 @@ async function api(req, res, p, user) {
     if (db.prepare('SELECT 1 FROM biz_entities WHERE name = ?').get(name)) throw bad('There is already one with that name');
     const owner = b.owner ? Number(b.owner) : user.id;
     const id = Number(db.prepare('INSERT INTO biz_entities (name, owner, sort) VALUES (?, ?, (SELECT COALESCE(MAX(sort), 0) + 1 FROM biz_entities))').run(name, owner).lastInsertRowid);
-    D.audit(db, user.id, 'entity add', { id });
-    return send(res, 200, { id });
+    // an income category with the business's name (pay from a client called "RESTO") is its business income
+    const linked = db.prepare("UPDATE categories SET entity = ?, business = 1 WHERE kind = 'income' AND entity IS NULL AND lower(trim(name)) = lower(?)").run(id, name).changes;
+    D.audit(db, user.id, 'entity add', { id, linked });
+    return send(res, 200, { id, linked });
   }
   mm = p.match(/^\/api\/entities\/(\d+)$/);
   if (mm && m === 'PATCH') {

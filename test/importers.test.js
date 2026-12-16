@@ -88,3 +88,20 @@ test('a store code like "SDM 210" is text, not an amount, so a second descriptio
   const rows = I.parseCSV('Account Type,Account Number,Transaction Date,Cheque Number,Description 1,Description 2,CAD$,USD$\nChequing,0000-1,12/07/2026,,C-IDP PURCHASE-4587,SDM 210,-18.89,\n');
   assert.equal(I.applyMapping(rows, I.guessMapping(rows)).rows[0].description, 'C-IDP PURCHASE-4587 · SDM 210');
 });
+
+test('giving and income tax categories from a spreadsheet are kept apart from spending', () => {
+  const { EXPENSE_ROLE } = require('../lib/importers.js');
+  assert.equal(EXPENSE_ROLE('Tithe'), 'giving');
+  assert.equal(EXPENSE_ROLE('Church donations'), 'giving');
+  assert.equal(EXPENSE_ROLE('Taxes'), 'tax');
+  assert.equal(EXPENSE_ROLE('Income tax'), 'tax');
+  assert.equal(EXPENSE_ROLE('Groceries'), 'spending');
+  assert.equal(EXPENSE_ROLE('Taxi'), 'spending');
+});
+
+test('a note that is a sentence is not mistaken for a name', () => {
+  const g = (note) => I.detectFlowThrough({ note, amount: 10, category: 'Other' });
+  for (const n of ['Not sure what that was', 'Transfer fee from one bank to another', 'Mailing a book to a friend', 'Bus pass for travel', 'Buying a licence', 'Storage locker key']) assert.equal(g(n), null, n);
+  assert.deepEqual(g('Sam candy'), { from: 'Sam', amount: 10, sure: false });
+  assert.deepEqual(g('Split 4 ways, will be payed back'), { from: 'Unknown', amount: 10, sure: true });
+});

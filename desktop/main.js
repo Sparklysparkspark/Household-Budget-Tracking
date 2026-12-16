@@ -19,6 +19,9 @@ const configFile = path.join(userDir, 'config.json');
 const readConfig = () => { try { return JSON.parse(fs.readFileSync(configFile, 'utf8')); } catch { return {}; } };
 const writeConfig = (c) => { fs.mkdirSync(userDir, { recursive: true }); fs.writeFileSync(configFile, JSON.stringify(c, null, 2)); };
 
+// A small log in the app's folder (desktop.log), for working out connection problems.
+function log(line) { try { fs.appendFileSync(path.join(userDir, 'desktop.log'), `${new Date().toISOString()} ${line}\n`); } catch {} }
+
 // A port that stays the same between runs, so paired phones keep finding it.
 function freePort(start) {
   return new Promise((resolve) => {
@@ -50,9 +53,11 @@ async function probe(url) {
   try {
     const r = await net.fetch(url + 'api/session', { signal: AbortSignal.timeout(4000), headers: { 'X-Requested-With': 'hf' }, cache: 'no-store' });
     const j = await r.json().catch(() => null);
+    log(`reached ${url}: HTTP ${r.status}`);
     return r.ok && j && 'user' in j ? { ok: true } : { ok: false, error: 'Something answered at that address, but it isn\'t a Household Budget server.' };
   } catch (e) {
     const msg = String(e.message || e);
+    log(`couldn't reach ${url}: ${msg}`);
     // macOS with the Local Network permission off: the home network looks unreachable
     if (process.platform === 'darwin' && /ERR_ADDRESS_UNREACHABLE|ERR_NETWORK_ACCESS_DENIED|ERR_ACCESS_DENIED/.test(msg)) {
       return { ok: false, error: 'This Mac isn\'t letting Household Budget reach your home network. Open System Settings, Privacy & Security, Local Network, turn on Household Budget, then try again.' };

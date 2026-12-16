@@ -11,7 +11,7 @@
 import { enrich, shopName, money } from './finance.js?v=20';
 import { normItem, parseSize, prefKey, qtyOf, itemKey } from './prices.js?v=1';
 import { FROM as GAS_FROM, CENTS as GAS_CENTS } from './gas-data.js?v=1';
-import { taxPlan } from './tax.js?v=3';
+import { taxPlan } from './tax.js?v=4';
 import { incomeByYear, yearOverYear } from './compare.js?v=1';
 
 // ---------- guesses, shown on the slides that use them ----------

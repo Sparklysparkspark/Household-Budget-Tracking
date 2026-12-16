@@ -1,7 +1,7 @@
 import { gstReturn, gstReg, ITC_RULES, lifeOf, guessLife, shopName, localDay, addDay, formsFor, PROVINCES, businessReport, taxSummary, personalTax, TAX_ITEM_KINDS, taxKindLabel, T2125_LINES, CCA_CLASSES, lineLabel, classLabel, splitGroceryBudget, buildModel, recurring, enrich, money, MONTHS, flowPart } from './finance.js?v=20';
 import { priceObservations, priceBook, overpaid, storeSavings, unitShow, parseSize, prefKey, STAPLES, WEIGHED } from './prices.js?v=1';
-import { taxPlan } from './tax.js?v=3';
-import { loansToday, loanPayments, payMore, bestTarget } from './loans.js?v=1';
+import { taxPlan } from './tax.js?v=4';
+import { loansToday, loanPayments, payMore, bestTarget, interestPaidIn } from './loans.js?v=2';
 import { incomeByYear, yearOverYear, LADDERS, percentileOf, describePercentile } from './compare.js?v=1';
 import { wrapped } from './wrapped.js?v=5';
 import { showWrapped } from './wrapped-ui.js?v=5';
@@ -1635,7 +1635,7 @@ function taxCard(filer, year) {
         ${row('Less: CPP deduction', `−${m2(E.cpp.deduction)}`)}
         ${D.fhsa ? row('Less: FHSA', `−${m2(D.fhsa)}`) : ''}${D.rrsp ? row('Less: RRSP', `−${m2(D.rrsp)}`) : ''}${D.moving ? row('Less: moving expenses', `−${m2(D.moving)}`) : ''}
         ${row('Taxable income', `<b>${m2(E.taxable)}</b>`, '', 'total')}
-        ${row('Federal tax', m2(E.federal), E.tuitionUsed ? `After using ${m2(E.tuitionUsed)} of unused tuition${E.tuitionLeft ? ` (${m2(E.tuitionLeft)} left for later years)` : ''}` : '')}
+        ${row('Federal tax', m2(E.federal), [E.tuitionUsed ? `After using ${m2(E.tuitionUsed)} of unused tuition${E.tuitionLeft ? ` (${m2(E.tuitionLeft)} left for later years)` : ''}` : '', E.studentCredit >= 0.5 ? `Federal and provincial tax are ${m2(E.studentCredit)} lower for ${m2(E.studentInterest)} of student loan interest${p.projected ? ' (expected for the year)' : ''}` : ''].filter(Boolean).join('. '))}
         ${E.provincial.map((x) => row(`${PROVINCES[x.province] || x.province} tax`, m2(x.tax), E.provincial.length > 1 ? `${pct(x.share)} of business income earned while the office was there` : '')).join('')}
         ${row('CPP', m2(E.cpp.total))}
         ${row('Total for the year', `<b>${m2(E.total)}</b>`, '', 'total')}
@@ -1648,7 +1648,7 @@ function taxCard(filer, year) {
         <p class="meta">Each extra dollar of business income costs about ${pct(E.marginal)} in tax and CPP; each extra dollar of FHSA or RRSP saves about ${pct(Math.max(0, E.marginal - (E.net < 85000 ? 0.119 : 0)))}.</p>
         ${p.missingTuition ? '<p class="notice">Got unused tuition? Add "Unused tuition carried in" above, from your last notice of assessment. It can cut your federal tax a lot.</p>' : ''}
         ${p.tuitionStale ? `<p class="notice">The unused tuition on file is from ${p.personal.tuition.year}. Add this year's amount from your latest notice of assessment; until then it isn't counted.</p>` : ''}
-        <p class="meta">Counts federal and provincial tax and CPP on business income, the FHSA, RRSP and moving costs listed above, and unused federal tuition. Leaves out other income (interest, investments), other credits, and the B.C. low-income reduction, so the real figure can differ by a few hundred dollars.</p>
+        <p class="meta">Counts federal and provincial tax and CPP on business income, the FHSA, RRSP and moving costs listed above, unused federal tuition, and interest on student loans from the Loans page. Leaves out other income (interest, investments), other credits, and the B.C. low-income reduction, so the real figure can differ by a few hundred dollars.</p>
       </div></div>
     </div>`;
 }
@@ -1691,6 +1691,14 @@ function checklistCard(filer, year) {
       M.meals ? row('Meals on the way', m2(M.meals)) : '', M.lodging ? row('Hotels and temporary living', m2(M.lodging)) : '', M.other ? row('Other costs', m2(M.other)) : '',
       row('Total moving expenses', `<b>${m2(M.total)}</b>`, M.incomeAfter != null ? `Can't be more than the income earned at the new home (${m2(M.incomeAfter)} of business income since the move, before expenses).` : ''),
     ])));
+  }
+  const SL = taxPlans(year).find((x) => x.person === filer.id)?.studentLoans || [];
+  if (SL.length) {
+    const still = year === new Date().getFullYear();
+    parts.push(sec(++n, 'Interest paid on student loans (line 31900)', tbl([
+      ...SL.map((l) => row(esc(l.name), `<b>${m2(still ? l.expected : l.paid)}</b>`, still ? `${m2(l.paid)} paid so far, plus the December payment` : '')),
+      SL.length > 1 ? row('Total', `<b>${m2(SL.reduce((a, l) => a + (still ? l.expected : l.paid), 0))}</b>`) : '',
+    ]) + '<p class="meta">These are the app\'s estimates from your payments. Enter the exact figure from each lender\'s yearly interest statement (in your online student loan account, early in the new year). A credit, so it only lowers tax you owe. Interest you don\'t need this year can be carried forward up to five years instead (claim it in a later year). Only government student loans count, not a bank line of credit.</p>'));
   }
   if (P.instalments) parts.push(sec(++n, 'Instalments paid (line 47600)', tbl([row('Paid to the CRA toward this year', `<b>${m2(P.instalments)}</b>`)])));
   parts.push(sec(++n, 'Separately: GST/HST return', `<p class="meta">GST is filed on its own return, not on the income tax return.${biz.some(({ S }) => S.tax) ? ` GST paid on business purchases this year: <b>${m2(biz.reduce((a, { S }) => a + S.tax, 0))}</b> (input tax credits once registered).` : ''}</p>`));
@@ -1974,7 +1982,9 @@ function loanForm(l = {}) {
     <label class="field">Monthly payment<input name="payment" type="number" step="0.01" min="0" required value="${l.payment ?? ''}"></label>
     <label class="field">Original amount<input name="original" type="number" step="0.01" min="0" placeholder="optional" value="${l.original ?? ''}"></label>
     <label class="field">Bank payments say<input name="match" maxlength="120" placeholder="e.g. NSLSC" value="${esc(l.match || '')}"></label>
+    <label class="field">Whose loan<select name="owner">${userOpts(l.id ? l.owner : state.me?.id, 'Nobody in particular')}</select></label>
     <label class="check"><input type="checkbox" name="floating" ${l.floating ? 'checked' : ''}> Floating rate</label>
+    <label class="check" style="grid-column:span 2"><input type="checkbox" name="student" ${(l.id ? l.student : true) ? 'checked' : ''}> Government student loan (its interest is a tax credit)</label>
     <p class="meta wide">"Bank payments say": words from the payment's description in your bank imports (separate several with commas). The app takes each one found after the "as of" date off the balance.</p>
     <p class="wide"><button class="btn small primary">${l.id ? 'Save' : 'Add loan'}</button> ${l.id ? `<button type="button" class="btn small ghost" data-loancancel>Cancel</button> <button type="button" class="btn small ghost danger" data-loandel="${l.id}">Delete loan</button>` : ''}</p>
   </form>`;
@@ -2031,6 +2041,13 @@ function renderLoans() {
           <div><div class="label">Interest left</div><div class="value">${m0(p.interest || 0)}</div><div class="meta">at today's rate</div></div>
         </div>
         ${paid != null ? `<div class="progress"><div class="row"><span>${Math.round(paid * 100)}% paid off</span><span class="muted">${m0(l.original - l.balance)} of ${m0(l.original)}</span></div><div class="bar"><i style="width:${(paid * 100).toFixed(1)}%;background:${css('--series-3')}"></i></div></div>` : ''}
+        ${(() => {
+          if (!l.student || !l.rate) return '';
+          const y = +today.slice(0, 4), I = interestPaidIn(l, d.transactions, y, today);
+          if (!I.payments) return '';
+          const fed = 0.14, prov = { AB: 0.08, BC: 0.056 }[(d.users || []).find((u) => u.id === l.owner)?.province] ?? 0.08;
+          return `<p class="loan-tax">Interest paid in ${y}: about <b>${m2(I.paid)}</b>${I.expected > I.paid + 0.5 ? ` so far, <b>${m2(I.expected)}</b> by Dec 31` : ''}. Claim it on your tax return (line 31900, interest paid on student loans); it's worth about <b>${m0(I.expected * (fed + prov))}</b> off your tax. Use the exact figure from the lender's yearly interest statement.</p>`;
+        })()}
         <p class="meta" style="margin-top:10px">${l.match ? `${loanPayments(l, d.transactions).length} payments found in your bank imports ("${esc(l.match)}").` : 'Add the words its bank payments say (Edit) to take them off the balance automatically.'} Update the amount owing now and then from the lender's site to keep it exact.</p>
         <div class="loan-edit" hidden>${loanForm(all.find((x) => x.id === l.id))}</div>
       </div>`;
@@ -2058,7 +2075,7 @@ function bindLoans(el) {
   $$('[data-loandel]', el).forEach((b) => (b.onclick = () => { if (confirm('Delete this loan? Its bank payments stay; only the loan is removed from this page.')) act(async () => { await api(`/api/loans/${b.dataset.loandel}`, { method: 'DELETE' }); await reload(); }, 'Deleted'); }));
   $$('[data-loanform]', el).forEach((f) => (f.onsubmit = (e) => {
     e.preventDefault();
-    const v = Object.fromEntries(new FormData(f)); v.floating = !!v.floating;
+    const v = Object.fromEntries(new FormData(f)); v.floating = !!v.floating; v.student = !!v.student;
     const id = f.dataset.loanform;
     act(async () => { await api(id ? `/api/loans/${id}` : '/api/loans', { method: id ? 'PUT' : 'POST', body: JSON.stringify(v) }); await reload(); }, id ? 'Saved' : 'Loan added');
   }));

@@ -48,3 +48,28 @@ test('paying more goes to the loan charging interest, and saves interest and tim
 test('a payment smaller than the interest never pays it off', () => {
   assert.equal(payoffPlan([{ id: 3, name: 'x', balance: 10000, rate: 12, payment: 50 }], { start: '2030-01' }).never, true);
 });
+
+import { interestPaidIn } from '../public/loans.js';
+import { estimateTax } from '../public/tax.js';
+
+test('interest paid in a year is worked out from the payments, and checked against the original amount', () => {
+  const pay = (d) => tx(d, 'PROV STUDENT LN', 329.74);
+  const t = ['2030-06-01', '2030-06-30', '2030-07-31', '2030-08-31', '2030-10-01', '2030-11-02', '2030-11-30'].map(pay);
+  const l = { ...prov, original: 30610 };
+  const I = interestPaidIn(l, t, 2030, '2030-12-16');
+  // paid 2,308.18; principal went from 30,610 to about 29,084, so about 782 was interest
+  assert.ok(Math.abs(I.paid - 782) < 5, String(I.paid));
+  assert.equal(I.payments, 7);
+  assert.ok(I.expected > I.paid + 100 && I.expected < I.paid + 140);   // the December payment's interest still to come
+  assert.equal(interestPaidIn(free, txns, 2030, '2030-12-31').paid, 0); // no interest, nothing to claim
+  assert.equal(interestPaidIn(l, t, 2029, '2030-12-16').paid, 0);      // nothing paid that year
+});
+
+test('student loan interest lowers federal and provincial tax, but never below zero', () => {
+  const base = estimateTax({ year: 2026, netBusiness: 60000, province: 'AB' });
+  const less = estimateTax({ year: 2026, netBusiness: 60000, province: 'AB', studentInterest: 900 });
+  assert.equal(Math.round(base.total - less.total), Math.round(900 * (0.14 + 0.08)));
+  assert.equal(Math.round(less.studentCredit), Math.round(900 * 0.22));
+  const poor = estimateTax({ year: 2026, netBusiness: 5000, province: 'AB', studentInterest: 900 });
+  assert.equal(poor.studentCredit, 0);
+});

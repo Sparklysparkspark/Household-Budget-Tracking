@@ -408,3 +408,4 @@ dialog .dialog-actions { position: sticky; bottom: 0; z-index: 2; background: va
 tr.sel td { background:var(--surface-2); }
 @media (max-width: 700px) { .loan-grid { grid-template-columns:1fr; } }
 .good-text { color: var(--good-text); }
+.loan-tax { margin:12px 0 0; padding:10px 12px; border-radius:8px; background:var(--surface-2); }

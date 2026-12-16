@@ -125,6 +125,8 @@ function cleanLoan(b) {
     original: b.original === '' || b.original == null ? null : num(b.original, 0, 1e8, 'Original amount'),
     note: String(b.note || '').trim().slice(0, 500),
     closed: b.closed ? 1 : 0,
+    owner: b.owner === '' || b.owner == null ? null : Number.isInteger(+b.owner) && db.prepare('SELECT 1 FROM users WHERE id = ?').get(+b.owner) ? +b.owner : (() => { throw bad('Whose loan is it?'); })(),
+    student: b.student ? 1 : 0,
   };
 }
 
@@ -625,9 +627,9 @@ async function api(req, res, p, user) {
     return send(res, 200, { store, item, product, unit, size, ignore });
   }
   if (p === '/api/loans' && m === 'POST') {
-    const l = cleanLoan(await json(req));
-    const r = db.prepare('INSERT INTO loans (name, balance, as_of, rate, floating, payment, match, original, note, closed, updated_by, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(l.name, l.balance, l.as_of, l.rate, l.floating, l.payment, l.match, l.original, l.note, l.closed, user.id, D.now());
+    const l = cleanLoan({ owner: user.id, ...(await json(req)) });
+    const r = db.prepare('INSERT INTO loans (name, balance, as_of, rate, floating, payment, match, original, note, closed, owner, student, updated_by, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(l.name, l.balance, l.as_of, l.rate, l.floating, l.payment, l.match, l.original, l.note, l.closed, l.owner, l.student, user.id, D.now());
     D.audit(db, user.id, 'loan add', l.name);
     return send(res, 200, db.prepare('SELECT * FROM loans WHERE id = ?').get(r.lastInsertRowid));
   }
@@ -636,8 +638,8 @@ async function api(req, res, p, user) {
     const cur = db.prepare('SELECT * FROM loans WHERE id = ?').get(+lm[1]);
     if (!cur) throw bad('Not found', 404);
     const l = cleanLoan({ ...cur, ...(await json(req)) });
-    db.prepare('UPDATE loans SET name = ?, balance = ?, as_of = ?, rate = ?, floating = ?, payment = ?, match = ?, original = ?, note = ?, closed = ?, updated_by = ?, updated_at = ? WHERE id = ?')
-      .run(l.name, l.balance, l.as_of, l.rate, l.floating, l.payment, l.match, l.original, l.note, l.closed, user.id, D.now(), cur.id);
+    db.prepare('UPDATE loans SET name = ?, balance = ?, as_of = ?, rate = ?, floating = ?, payment = ?, match = ?, original = ?, note = ?, closed = ?, owner = ?, student = ?, updated_by = ?, updated_at = ? WHERE id = ?')
+      .run(l.name, l.balance, l.as_of, l.rate, l.floating, l.payment, l.match, l.original, l.note, l.closed, l.owner, l.student, user.id, D.now(), cur.id);
     D.audit(db, user.id, 'loan update', { name: l.name, balance: l.balance, as_of: l.as_of });
     return send(res, 200, db.prepare('SELECT * FROM loans WHERE id = ?').get(cur.id));
   }

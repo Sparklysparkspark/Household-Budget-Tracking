@@ -1,4 +1,5 @@
 import { taxSummary, personalTax } from './finance.js?v=20';
+import { interestPaidIn } from './loans.js?v=2';
 
 // Estimated income tax for a self-employed person in Canada: federal + provincial tax and CPP on business income.
 // An estimate to plan with, not a return. Rates change every January: add the new year to RATES when they're published.
@@ -51,25 +52,27 @@ export function cppSelfEmployed(net, c) {
  * netBusiness: net self-employment income (line 9946 across their businesses)
  * deductions: { fhsa, rrsp, moving }
  * tuition: unused federal tuition carried in
+ * studentInterest: interest paid on government student loans this year (line 31900, a credit federally and provincially)
  * split: [{ province, share }] for business income by province (T2203); defaults to all in `province`
  */
-export function estimateTax({ year, netBusiness, deductions = {}, tuition = 0, province = 'BC', split = null, instalments = 0 }) {
+export function estimateTax({ year, netBusiness, deductions = {}, tuition = 0, studentInterest = 0, province = 'BC', split = null, instalments = 0 }) {
   const R = ratesFor(year);
   const parts = (split && split.length ? split : [{ province, share: 1 }]).filter((s) => R.provinces[s.province]);
   const shareSum = parts.reduce((a, s) => a + s.share, 0) || 1;
-  const E = compute(R, Math.max(0, netBusiness), deductions, tuition, parts.map((s) => ({ ...s, share: s.share / shareSum })));
+  const E = compute(R, Math.max(0, netBusiness), deductions, tuition, parts.map((s) => ({ ...s, share: s.share / shareSum })), studentInterest);
   // what the next dollar of business income costs, for "set aside" planning
-  const marginal = E.net ? Math.max(0, (compute(R, E.net + 100, deductions, tuition, E.parts).total - E.total) / 100) : 0;
+  const marginal = E.net ? Math.max(0, (compute(R, E.net + 100, deductions, tuition, E.parts, studentInterest).total - E.total) / 100) : 0;
   const r = (n) => Math.round(n * 100) / 100;
   return {
     rates: { year: R.year, exact: R.exact },
     net: r(E.net), cpp: E.cpp, deductions: { fhsa: deductions.fhsa || 0, rrsp: deductions.rrsp || 0, moving: r(E.moving) },
     taxable: r(E.taxable), federal: r(E.federal), tuitionUsed: r(E.tuitionUsed), tuitionLeft: r(tuition - E.tuitionUsed),
+    studentInterest: r(studentInterest), studentCredit: r(E.studentCredit),
     provincial: E.provincial.map((p) => ({ ...p, tax: r(p.tax) })), incomeTax: r(E.federal + E.provTotal), total: r(E.total),
     instalments: r(instalments), owing: r(E.total - instalments), marginal: Math.round(marginal * 1000) / 1000,
   };
 }
-function compute(R, net, deductions, tuition, parts) {
+function compute(R, net, deductions, tuition, parts, studentInterest = 0) {
   const cpp = cppSelfEmployed(net, R.cpp);
   const moving = Math.min(deductions.moving || 0, net);
   const taxable = Math.max(0, net - cpp.deduction - (deductions.fhsa || 0) - (deductions.rrsp || 0) - moving);
@@ -77,13 +80,19 @@ function compute(R, net, deductions, tuition, parts) {
   const bpa = taxable <= F.bpa.from ? F.bpa.max : taxable >= F.bpa.to ? F.bpa.min : F.bpa.max - (F.bpa.max - F.bpa.min) * (taxable - F.bpa.from) / (F.bpa.to - F.bpa.from);
   const fedBefore = Math.max(0, progressive(taxable, F.brackets) - F.credit * (bpa + cpp.creditBase));
   const tuitionUsed = Math.min(tuition, fedBefore / F.credit);        // carried-in tuition must be used once there's federal tax
-  const federal = Math.max(0, fedBefore - tuitionUsed * F.credit);
+  const afterTuition = Math.max(0, fedBefore - tuitionUsed * F.credit);
+  // student loan interest: a non-refundable credit, so it only lowers tax that's owed
+  const federal = Math.max(0, afterTuition - F.credit * studentInterest);
+  let studentCredit = afterTuition - federal;
   const provincial = parts.map((s) => {
     const P = R.provinces[s.province];
-    return { province: s.province, share: s.share, tax: Math.max(0, progressive(taxable, P.brackets) - P.credit * (P.bpa + cpp.creditBase)) * s.share };
+    const before = Math.max(0, progressive(taxable, P.brackets) - P.credit * (P.bpa + cpp.creditBase));
+    const tax = Math.max(0, before - P.credit * studentInterest);
+    studentCredit += (before - tax) * s.share;
+    return { province: s.province, share: s.share, tax: tax * s.share };
   });
   const provTotal = provincial.reduce((a, p) => a + p.tax, 0);
-  return { net, cpp, moving, taxable, federal, tuitionUsed, provincial, provTotal, parts, total: federal + provTotal + cpp.total };
+  return { net, cpp, moving, taxable, federal, tuitionUsed, studentCredit, provincial, provTotal, parts, total: federal + provTotal + cpp.total };
 }
 
 const dayOfYear = (d) => (Date.UTC(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8, 10)) - Date.UTC(+d.slice(0, 4), 0, 1)) / 864e5 + 1;
@@ -109,14 +118,19 @@ export function taxPlan(data, { person, year, asOf }) {
   const home = P.provinceDec31 || data.users?.find((u) => u.id === person)?.province || 'BC';
   const split = P.split.map((s) => ({ province: s.province === '?' ? home : s.province, share: s.income }));
   const tuitionStale = P.tuition && P.tuition.year < year;
-  const E = estimateTax({ year, netBusiness: projNet, deductions: { fhsa: P.fhsa, rrsp: P.rrsp, moving: P.moving.total }, tuition: P.tuition && !tuitionStale ? P.tuition.amount : 0, province: home, split, instalments: P.instalments });
+  // interest on their government student loans this year (the whole year's, if it's still going)
+  const today = asOf && asOf > `${year}-12-31` ? `${year}-12-31` : asOf || `${year}-12-31`;
+  const studentLoans = (data.loans || []).filter((l) => l.student && l.owner === person && l.rate > 0)
+    .map((l) => ({ id: l.id, name: l.name, ...interestPaidIn(l, data.transactions, year, today) })).filter((l) => l.expected > 0);
+  const studentInterest = studentLoans.reduce((a, l) => a + l.expected, 0);
+  const E = estimateTax({ year, studentInterest, netBusiness: projNet, deductions: { fhsa: P.fhsa, rrsp: P.rrsp, moving: P.moving.total }, tuition: P.tuition && !tuitionStale ? P.tuition.amount : 0, province: home, split, instalments: P.instalments });
   const rate = projGross > 0 ? Math.round((E.total / projGross) * 1000) / 1000 : 0;   // rounded to the 0.1% shown
   const byMonth = new Map();
   for (const t of rows) byMonth.set(t.date.slice(0, 7), (byMonth.get(t.date.slice(0, 7)) || 0) + t.amount);
   return {
     year, person, estimate: E, rate, projected: f < 1, asOf: f < 1 ? asOf : null,
     gross: r2(gross), net: r2(net), projGross: r2(projGross), projNet: r2(projNet),
-    setAsideSoFar: r2(gross * rate), byMonth, personal: P,
+    setAsideSoFar: r2(gross * rate), byMonth, personal: P, studentLoans,
     missingTuition: !P.tuition, tuitionStale: !!tuitionStale,
   };
 }

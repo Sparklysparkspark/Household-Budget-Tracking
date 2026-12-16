@@ -85,6 +85,53 @@ export function payMore(loans, { start, extras }) {
   };
 }
 
+/**
+ * Interest paid on a loan in a calendar year, for the tax credit (line 31900): each payment first pays the interest
+ * built up since the one before. Balances before the "as of" date are worked out backwards from it, the same daily
+ * interest in reverse. For a year still going, `expected` adds the interest the next payments will cover to Dec 31.
+ * An estimate: the lender's yearly interest statement has the exact figure.
+ */
+export function interestPaidIn(loan, txns, year, today) {
+  const r = (loan.rate || 0) / 100 / 365, Y = String(year);
+  const pays = loanPayments(loan, txns).filter((p) => p.date <= today);
+  if (!r || !pays.length) return { paid: 0, expected: 0, payments: 0 };
+  const covered = new Map(), after = new Map();   // per payment: interest it paid, balance right after it
+  // backwards from the balance entered
+  const before = pays.filter((p) => p.date <= loan.as_of);
+  let bal = loan.balance, at = loan.as_of;
+  for (let k = before.length - 1; k >= 0; k--) {
+    const p = before[k], prev = before[k - 1]?.date;
+    const a = bal / (1 + r * days(p.date, at));               // just after this payment
+    const b = a + p.amount;                                     // just before it: includes interest since the last one
+    const start = b / (1 + r * (prev ? days(prev, p.date) : 30)); // just after the one before (a month, for the first)
+    covered.set(p, Math.min(p.amount, b - start)); after.set(p, a);
+    bal = start; at = prev;
+  }
+  // forwards past it
+  bal = loan.balance; at = loan.as_of;
+  for (const p of pays.filter((x) => x.date > loan.as_of)) {
+    const i = bal * r * days(at, p.date);
+    covered.set(p, Math.min(p.amount, i));
+    bal = Math.max(0, bal + i - p.amount); at = p.date; after.set(p, bal);
+  }
+  // Checked against the lender's own numbers: everything paid up to the "as of" date, less the principal it paid off
+  // (original amount less principal now), is exactly the interest paid. If the rate was different earlier (a floating
+  // rate), scale each payment's share to match. Only when it's believable: early payments missing from the imports
+  // would make it too small.
+  const lastBefore = before[before.length - 1];
+  if (loan.original && lastBefore) {
+    const model = before.reduce((a, p) => a + covered.get(p), 0);
+    const exact = before.reduce((a, p) => a + p.amount, 0) - (loan.original - after.get(lastBefore));
+    if (model > 0 && exact >= model * 0.6 && exact <= model * 1.2) for (const p of before) covered.set(p, covered.get(p) * exact / model);
+  }
+  const inYear = pays.filter((p) => p.date.startsWith(Y));
+  const paid = inYear.reduce((a, p) => a + covered.get(p), 0);
+  let expected = paid;
+  const end = `${Y}-12-31`, last = inYear[inYear.length - 1];
+  if (today.startsWith(Y) && today < end && last && loan.payment > 0) expected += after.get(last) * r * days(last.date, end);
+  return { paid: r2(paid), expected: r2(expected), payments: inYear.length };
+}
+
 /** Where extra money saves the most: the highest-rate loan that still has a balance (null if every loan is at 0%). */
 export function bestTarget(loans) {
   const owing = loans.filter((l) => l.balance > 0.005).sort((a, b) => (b.rate || 0) - (a.rate || 0));

@@ -596,6 +596,9 @@ test('loans are saved, checked, updated and deleted', async () => {
   assert.equal(up.body.balance, 900);
   assert.equal(up.body.rate, 4.95);
   assert.ok((await req('/api/data')).body.loans.some((l) => l.id === made.body.id));
+  assert.ok(made.body.owner > 0, 'the person adding it owns it');
+  assert.equal((await req(`/api/loans/${made.body.id}`, { method: 'PUT', body: { owner: 99999 } })).status, 400);
+  assert.equal((await req(`/api/loans/${made.body.id}`, { method: 'PUT', body: { student: true } })).body.student, 1);
   assert.equal((await req(`/api/loans/${made.body.id}`, { method: 'DELETE' })).status, 200);
   assert.ok(!(await req('/api/data')).body.loans.some((l) => l.id === made.body.id));
 });

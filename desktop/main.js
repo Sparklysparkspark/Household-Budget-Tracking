@@ -5,10 +5,10 @@
 // - "remote": a window onto a budget server that's already running elsewhere (a NAS). Nothing is kept here.
 // Chosen on first launch (choose.html), and changed any time with "Switch budget…".
 
-const { app, BrowserWindow, Menu, Tray, shell, dialog, nativeImage, ipcMain, session } = require('electron');
+const { app, BrowserWindow, Menu, Tray, shell, dialog, nativeImage, ipcMain, session, net } = require('electron');
 const path = require('path');
 const fs = require('fs');
-const net = require('net');
+const nodeNet = require('net');
 
 if (!app.requestSingleInstanceLock()) { app.quit(); process.exit(0); }
 
@@ -23,7 +23,7 @@ const writeConfig = (c) => { fs.mkdirSync(userDir, { recursive: true }); fs.writ
 function freePort(start) {
   return new Promise((resolve) => {
     const tryPort = (p) => {
-      const s = net.createServer();
+      const s = nodeNet.createServer();
       s.once('error', () => (p < start + 50 ? tryPort(p + 1) : resolve(0)));
       s.once('listening', () => s.close(() => resolve(p)));
       s.listen(p, '0.0.0.0');
@@ -44,18 +44,21 @@ function normalize(address) {
 }
 
 // Is a Household Budget server answering at this address? (4 seconds, like the phone apps)
+// Uses Chromium's networking (net.fetch), like the window does: on macOS that's what asks for, and is covered
+// by, the Local Network permission. Node's own fetch is blocked silently and never triggers the question.
 async function probe(url) {
   try {
-    const r = await fetch(url + 'api/session', { signal: AbortSignal.timeout(4000), headers: { 'X-Requested-With': 'hf' } });
-    const j = await r.json();
+    const r = await net.fetch(url + 'api/session', { signal: AbortSignal.timeout(4000), headers: { 'X-Requested-With': 'hf' }, cache: 'no-store' });
+    const j = await r.json().catch(() => null);
     return r.ok && j && 'user' in j ? { ok: true } : { ok: false, error: 'Something answered at that address, but it isn\'t a Household Budget server.' };
   } catch (e) {
-    const code = e.cause?.code || '';
-    // macOS: the Local Network permission is off, so the home network looks unreachable
-    if (process.platform === 'darwin' && /EHOSTUNREACH|ENETUNREACH|EPERM/.test(code)) {
+    const msg = String(e.message || e);
+    // macOS with the Local Network permission off: the home network looks unreachable
+    if (process.platform === 'darwin' && /ERR_ADDRESS_UNREACHABLE|ERR_NETWORK_ACCESS_DENIED|ERR_ACCESS_DENIED/.test(msg)) {
       return { ok: false, error: 'This Mac isn\'t letting Household Budget reach your home network. Open System Settings, Privacy & Security, Local Network, turn on Household Budget, then try again.' };
     }
-    return { ok: false, error: e.name === 'TimeoutError' || e.name === 'AbortError'
+    if (/ERR_NAME_NOT_RESOLVED/.test(msg)) return { ok: false, error: 'That name wasn\'t found. If it\'s a Tailscale name, check Tailscale is on.' };
+    return { ok: false, error: e.name === 'TimeoutError' || e.name === 'AbortError' || /TIMED_OUT/.test(msg)
       ? 'No answer from that address. Check it, and that this computer is on the same network (or Tailscale is on).'
       : 'Couldn\'t connect to that address. Check it, and that the budget is running there.' };
   }

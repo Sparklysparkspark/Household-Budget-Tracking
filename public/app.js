@@ -4,7 +4,7 @@ import { taxPlan } from './tax.js?v=4';
 import { loansToday, loanPayments, payMore, bestTarget, interestPaidIn } from './loans.js?v=2';
 import { incomeByYear, yearOverYear, LADDERS, percentileOf, describePercentile } from './compare.js?v=1';
 import { wrapped } from './wrapped.js?v=6';
-import { showWrapped } from './wrapped-ui.js?v=5';
+import { showWrapped } from './wrapped-ui.js?v=6';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -71,9 +71,19 @@ new MutationObserver((muts) => {
   }
 }).observe(document.documentElement, { childList: true, subtree: true });
 
+// the toast stays in the page (it's hidden while empty) so screen readers announce each message
 function toast(msg, ms = 2600) {
-  const t = $('#toast'); t.textContent = msg; t.hidden = false;
-  clearTimeout(toast.t); toast.t = setTimeout(() => (t.hidden = true), ms);
+  const t = $('#toast'); t.hidden = false; t.textContent = msg;
+  clearTimeout(toast.t); toast.t = setTimeout(() => (t.textContent = ''), ms);
+}
+// opens a pop-up: named by its heading for screen readers, and focus goes back to what opened it
+function openDialog(dlg) {
+  const h = dlg.querySelector('h2, h3');
+  if (h) { h.id ||= `${dlg.id}Title`; dlg.setAttribute('aria-labelledby', h.id); }
+  if (dlg.open) return;
+  const from = document.activeElement;
+  dlg.addEventListener('close', () => { if (from && from !== document.body && from.isConnected) from.focus({ preventScroll: true }); }, { once: true });
+  dlg.showModal();
 }
 async function act(fn, okMsg) {
   try { const r = await fn(); if (okMsg) toast(okMsg); return r; } catch (e) { toast(e.message, 5000); throw e; }
@@ -133,7 +143,13 @@ function render() {
   $('#meta').textContent = `${state.me.display_name} · ${state.data.transactions.length.toLocaleString()} transactions${last ? ` · latest ${fmtDate(last.date)}` : ''}`;
   const tab = (location.hash || '#overview').slice(1).split('?')[0];
   state.tab = $(`[data-page="${tab}"]`) ? tab : 'overview';
-  $$('#tabs a').forEach((a) => a.setAttribute('aria-selected', String(a.dataset.tab === state.tab)));
+  $$('#tabs a').forEach((a) => {
+    if (a.dataset.tab !== state.tab) return a.removeAttribute('aria-current');
+    a.setAttribute('aria-current', 'page');
+    // on a phone the tab row scrolls sideways: keep the open tab in view
+    const nav = $('#tabs'), r = a.getBoundingClientRect(), n = nav.getBoundingClientRect();
+    if (r.left < n.left || r.right > n.right) nav.scrollLeft += r.left - n.left - 16;
+  });
   $$('[data-page]').forEach((s) => (s.hidden = s.dataset.page !== state.tab));
   if (!state.data.transactions.length && !['import', 'settings', 'business', 'documents', 'loans'].includes(state.tab)) return renderEmpty();
   ({ overview: renderOverview, transactions: renderTransactions, reimbursements: renderReimb, receipts: renderReceipts, business: renderBusiness, documents: renderDocuments, insights: renderInsights, wrapped: renderWrapped, loans: renderLoans, import: renderImport, settings: renderSettings })[state.tab]();
@@ -177,7 +193,18 @@ function chartOpts(extra = {}) {
     ...(extra.options || {}),
   };
 }
+// a chart is a picture to a screen reader: give it a name that says what it shows
+function describeChart(canvas, config) {
+  const base = canvas.dataset.label ??= canvas.getAttribute('aria-label') || 'Chart';
+  const sets = (config.data?.datasets || []).map((d) => d.label).filter(Boolean);
+  const labels = (config.data?.labels || []).map((l) => (Array.isArray(l) ? l.join(' ') : String(l)));
+  const named = config.type === 'doughnut' ? 'Slices' : config.options?.indexAxis === 'y' ? 'Bars' : '';
+  const span = named ? (labels.length ? ` ${named}: ${labels.slice(0, 12).join(', ')}${labels.length > 12 ? ' and more' : ''}.` : '') : labels.length > 1 ? ` From ${labels[0]} to ${labels[labels.length - 1]}.` : '';
+  canvas.setAttribute('role', 'img');
+  canvas.setAttribute('aria-label', `${base}.${sets.length ? ` Shows ${sets.join(', ')}.` : ''}${span}`);
+}
 function makeChart(canvas, config, meta = {}) {
+  describeChart(canvas, config);
   const c = new Chart(canvas, config); chartMeta.set(c, meta);
   canvas.addEventListener('mouseleave', () => ($('#tooltip').hidden = true));
   state.charts.push(c); return c;
@@ -380,7 +407,7 @@ function renderOverview() {
 
   el.innerHTML = `
     ${M.uncategorized ? `<div class="banner">${M.uncategorized} transaction${M.uncategorized === 1 ? ' needs' : 's need'} a category. <a href="#transactions" data-view="uncat">Sort them →</a></div>` : ''}
-    <div class="group-label">${M.year} · monthly averages over ${A.months} finished month${A.months === 1 ? '' : 's'}${plans.length ? ` · <label class="check" style="display:inline-flex;text-transform:none;letter-spacing:0"><input type="checkbox" id="ovAfterTax" ${AT ? 'checked' : ''}> after tax</label>` : ''}</div>
+    <div class="group-label">${M.year} · monthly averages over ${A.months} finished month${A.months === 1 ? '' : 's'}${plans.length ? ` <label class="check group-check"><input type="checkbox" id="ovAfterTax" ${AT ? 'checked' : ''}> after tax</label>` : ''}</div>
     <div class="kpis${plans.length ? ' five' : ''}">
       <div class="kpi"><div class="label">Earned income${AT ? ' after tax' : ''}</div><div class="value">${m0(A.earned)}</div><div class="sub">a month · ${AT ? `${m0(M.avg.earned)} before tax · ` : ''}${m0(M.ytd.earned)} so far this year${AT ? ' before tax' : ''}</div></div>
       <div class="kpi"><div class="label">Your spending</div><div class="value">${m0(A.spending)}</div><div class="sub">a month. Leaves out ${m0(A.flowOut)}/mo of purchases that were paid back (a plain total would say ${m0(A.gross)})${A.big > 0.5 ? `, and ${m0(A.big)}/mo of big purchases (below)` : ''}</div></div>
@@ -415,7 +442,7 @@ function renderOverview() {
         <h2>Tithe · ${M.year}</h2>
         <p>${pct(T.pct)} of earned income (${esc(earnedNames())})${T.afterTax ? ', after the tax set aside on business income' : ''}${T.allowIn ? ', plus allowance left over' : ''}. Given = expenses in a "Giving" category.</p>
         ${T.allowIn || T.allowOut ? `<p class="meta allowance-line">${esc(allowNames())}: ${m0(T.allowIn)} received, ${m0(T.allowOut)} spent on ${esc(allowCovers())}, <b>${m0(T.allowExcess)} left over</b> (extra income; ${m0(T.allowExcess * T.pct)} of the tithe).</p>` : ''}
-        <div class="chart-wrap short"><canvas id="titheChart"></canvas></div>
+        <div class="chart-wrap short"><canvas id="titheChart" aria-label="Tithe owed and given, running total by month"></canvas></div>
         <div class="legend"><span><i class="swatch line"></i>Owed (running total)</span><span><i class="swatch" style="background:var(--series-3)"></i>Given (running total)</span></div>
       </div>
       <div class="card">
@@ -748,15 +775,15 @@ const splitParts = (id) => state.data.transactions.filter((x) => x.split_of === 
 function txRow(t) {
   const c = state.cats.get(t.category_id);
   const flow = t.reimb_from ? `<span class="tag ok" title="Paid back by ${esc(t.reimb_from)}">${esc(t.reimb_from)} pays ${t.reimb_amount != null && t.reimb_amount !== t.amount ? m2(t.reimb_amount) : 'back'}</span>` : t.reimb_suggested ? `<span class="tag warn" title="Might be paid back">${esc(t.reimb_suggested)}?</span>` : '';
-  const rc = state.receiptByTx.get(t.id);
+  const rc = state.receiptByTx.get(t.id), what = esc(`${shopOf(t) || t.description}, ${fmtDate(t.date, { month: 'short', day: 'numeric' })}`);
   return `<tr data-tx="${t.id}" class="${t.kind}">
-    <td class="check"><input type="checkbox" data-sel="${t.id}" aria-label="Select"></td>
+    <td class="check"><input type="checkbox" data-sel="${t.id}" aria-label="Select ${what}"></td>
     <td class="open nowrap">${fmtDate(t.date, { month: 'short', day: 'numeric' })}</td>
-    <td class="left open wrap">${shopOf(t) ? `<b>${esc(shopOf(t))}</b> <span class="muted bank-text">${esc(t.description)}</span>` : esc(t.description)}${t.account ? ` <span class="muted">· ${esc(t.account)}</span>` : ''} ${flow}${lifeOf(t) ? ` <span class="tag" title="Big purchase: spread over about ${lifeOf(t)} years">Big</span>` : ''}${rc ? ' <span class="tag" title="Receipt attached">🧾</span>' : ''}${docsFor(t.id).length ? ` <span class="tag" title="${docsFor(t.id).length} document(s) attached">📎</span>` : ''}${t.split_of ? ' <span class="tag" title="One part of a bank charge that was split up">Split part</span>' : splitParts(t.id).length ? ' <span class="tag" title="The rest of a bank charge that was split up">Split</span>' : ''}${t.biz ? ` <span class="tag biz" title="${t.biz === 'capital' ? 'Capital purchase' : 'Business expense'}">${t.biz === 'capital' ? 'Capital' : 'Business'}${t.biz_entity ? ` · ${esc(entName(t.biz_entity))}` : ''}</span>` : ''}</td>
+    <td class="left open wrap">${shopOf(t) ? `<b>${esc(shopOf(t))}</b> <span class="muted bank-text">${esc(t.description)}</span>` : esc(t.description)}${t.account ? ` <span class="muted">· ${esc(t.account)}</span>` : ''} ${flow}${lifeOf(t) ? ` <span class="tag" title="Big purchase: spread over about ${lifeOf(t)} years">Big</span>` : ''}${rc ? ' <span class="tag" title="Receipt attached" role="img" aria-label="Receipt attached">🧾</span>' : ''}${docsFor(t.id).length ? ` <span class="tag" title="${docsFor(t.id).length} document(s) attached" role="img" aria-label="${docsFor(t.id).length} document(s) attached">📎</span>` : ''}${t.split_of ? ' <span class="tag" title="One part of a bank charge that was split up">Split part</span>' : splitParts(t.id).length ? ' <span class="tag" title="The rest of a bank charge that was split up">Split</span>' : ''}${t.biz ? ` <span class="tag biz" title="${t.biz === 'capital' ? 'Capital purchase' : 'Business expense'}">${t.biz === 'capital' ? 'Capital' : 'Business'}${t.biz_entity ? ` · ${esc(entName(t.biz_entity))}` : ''}</span>` : ''}</td>
     <td class="open ${t.kind === 'income' ? 'pos' : ''}">${t.kind === 'income' ? '+' : t.kind === 'transfer' ? '' : ''}${m2(t.amount)}</td>
-    <td class="left">${t.kind === 'transfer' ? '<span class="muted">Transfer</span>' : `<select data-catfor="${t.id}" aria-label="Category" class="${c ? '' : 'needs'}">${catOptions(t.kind, t.category_id)}</select>`}</td>
+    <td class="left">${t.kind === 'transfer' ? '<span class="muted">Transfer</span>' : `<select data-catfor="${t.id}" aria-label="Category for ${what}" class="${c ? '' : 'needs'}">${catOptions(t.kind, t.category_id)}</select>`}</td>
     <td class="left open wrap muted">${esc(t.note)}</td>
-    <td class="open"><button class="btn small ghost" aria-label="Edit">Edit</button></td>
+    <td class="open"><button class="btn small ghost" aria-label="Edit ${what}">Edit</button></td>
   </tr>`;
 }
 async function saveTx(id, p, quiet) {
@@ -938,7 +965,7 @@ function openTx(id) {
       if (rv) go(rv.i + 1);
     }, 'Saved');
   };
-  $('#txDialog').showModal();
+  openDialog($('#txDialog'));
 }
 
 // ---------- reimbursements ----------
@@ -1100,7 +1127,7 @@ function renderReceipts() {
     <div class="card">
       <div class="section-title"><div><h2>What the money went on</h2><p>Buckets for receipts linked to expenses in this bank category, ${monthName(month)}. Change the period at the top of Grocery buckets.</p></div>
         <select id="rcCat" aria-label="Category">${d.categories.filter((c) => c.kind === 'expense').map((c) => `<option value="${c.id}" ${c.id === catSel ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></div>
-      ${subs.length ? `<div class="chart-wrap" style="height:${Math.max(160, bars.length * 30 + 50)}px"><canvas id="subChart"></canvas></div>
+      ${subs.length ? `<div class="chart-wrap" style="height:${Math.max(160, bars.length * 30 + 50)}px"><canvas id="subChart" aria-label="Receipt spending by bucket"></canvas></div>
         ${linked.reduce((a, r) => a + (r.total ?? txById.get(r.tx_id)?.amount ?? 0), 0) > catTotal + 0.5 ? `<p class="banner warn">Receipts add up to more than was spent here. That usually means a receipt was saved twice or linked to the wrong charge${rcIssues.length ? ': see "Check these receipts" below' : ''}.</p>` : ''}
         <p class="meta">Receipts cover ${m0(covered)} of ${m0(catTotal)} spent (${pct(catTotal ? covered / catTotal : 0)}). The grey bar is what was spent without a scanned receipt; the more receipts you scan, the smaller it gets. Click a bar to see what's in it.</p>
         <div id="subList"></div>` : `<p class="muted" style="margin-top:8px">No receipts linked in this category yet. Scan receipts with the iPhone app, or add a photo below.</p>`}
@@ -1227,7 +1254,7 @@ async function openReceipt(id) {
     const items = $$('#rcItems tr').map((tr) => ({ name: $('[name=iname]', tr).value, code: tr.dataset.code || null, amount: +$('[name=iamount]', tr).value, ...itemWhere($('[name=isub]', tr).value), biz: $('[name=ibiz]', tr).value || null })).filter((i) => i.name);
     act(async () => { await patch(`/api/receipts/${id}`, { store: f.get('store'), date: f.get('date'), total: f.get('total'), tx_id: f.get('tx_id') ? +f.get('tx_id') : null, items, ...(f.has('biz_entity') ? { biz_entity: f.get('biz_entity') ? +f.get('biz_entity') : null } : {}) }); $('#receiptDialog').close(); await reload(); }, 'Receipt saved');
   };
-  $('#receiptDialog').showModal();
+  openDialog($('#receiptDialog'));
 }
 // the item's dropdown holds both grocery buckets and spending categories
 // one item's bucket-or-category menu (grocery buckets, then spending categories)
@@ -1257,7 +1284,7 @@ function renderImport() {
     </div>
     <div class="card"><h2>Budget spreadsheet</h2>
       <p>Import the "Household Budget" workbook (.xlsx) once to bring in its history, categories and budgets. Importing it again only adds rows that aren't already here.</p>
-      <p style="margin-top:10px"><input type="file" id="xlsxFile" accept=".xlsx"></p>
+      <p style="margin-top:10px"><input type="file" id="xlsxFile" accept=".xlsx" aria-label="Budget spreadsheet (.xlsx)"></p>
     </div>
     <div class="card"><h2>Import history</h2><div class="table-wrap"><table><thead><tr><th class="left">When</th><th class="left">File</th><th class="left">Account</th><th>Added</th><th>Skipped</th><th class="left">By</th><th></th></tr></thead>
       <tbody>${d.imports.map((i) => `<tr><td class="left">${fmtDate(i.at.slice(0, 10))}</td><td class="left">${esc(i.filename)}</td><td class="left">${esc(i.account)}</td><td>${i.added}</td><td>${i.skipped}</td><td class="left">${esc(i.by_name || '')}</td><td class="nowrap">${(() => { const tx = d.transactions.filter((t) => t.import_id === i.id), un = tx.filter((t) => t.kind !== 'transfer' && !t.category_id).length;
@@ -1458,7 +1485,7 @@ function openDoc(id, preset = {}, after) {
       $('#docDialog').close(); await reload(); if (after) after();
     }, id ? 'Saved' : 'Uploaded');
   };
-  $('#docDialog').showModal();
+  openDialog($('#docDialog'));
 }
 
 // ---------- business ----------
@@ -2017,7 +2044,7 @@ function renderLoans() {
 
     <div class="card">
       <div class="section-title"><div><h2>Pay more each month</h2><p>What paying extra does: how much sooner you're debt-free, and how much interest you save.</p></div>
-        <label class="field-inline">Extra each month $<input type="number" id="loanExtra" min="0" step="10" value="${custom}" style="width:100px"></label></div>
+        <label class="field-inline loan-extra">Extra each month $<input type="number" id="loanExtra" min="0" step="10" value="${custom}" style="width:100px"></label></div>
       ${advice}
       ${chosen ? `<p class="loan-headline">Paying <b>${m0(chosen.extra)} more</b> a month (${m0(monthly + chosen.extra)} in all), you'd be debt-free in <b>${monthName(chosen.plan.debtFree, { month: 'long', year: 'numeric' })}</b>, ${yearsMonths(chosen.monthsSooner)} sooner, and save <b>${m0(chosen.interestSaved)}</b> in interest.</p>` : ''}
       <div class="table-wrap"><table><thead><tr><th class="left">Pay each month</th><th>Debt-free</th><th>Sooner by</th><th>Interest</th><th>You save</th></tr></thead><tbody>

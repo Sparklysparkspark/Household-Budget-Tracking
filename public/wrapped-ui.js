@@ -18,14 +18,14 @@ function slideHtml(s, money, i, n, fx = false) {
   const sc = fx ? scene(s) : null;
   const list = s.list ? `<ol class="wr-list">${s.list.map((l, k) => `<li><span class="wr-rank">${k + 1}</span><span class="wr-label">${esc(l.label)}</span><span class="wr-val">${fmt(l.value, l.fmt, money)}${l.unit ? `<small>${l.unit === '%' ? '%' : ` ${esc(l.unit)}`}</small>` : ''}</span></li>`).join('')}</ol>` : '';
   // long numbers ($143,678) shrink to fit the card's width: the size comes from the finished number's length
-  const big = s.value != null ? `<p class="wr-big"><span class="wr-num" style="--chars:${fmt(s.value, s.fmt, money).length}" data-to="${s.value}" data-fmt="${s.fmt}">${fmt(s.value, s.fmt, money)}</span>${s.unit ? `<span class="wr-unit">${esc(s.unit)}</span>` : ''}</p>` : '';
+  const big = s.value != null ? `<p class="wr-big"><span class="wr-num" style="--chars:${fmt(s.value, s.fmt, money).length}" data-to="${s.value}" data-fmt="${s.fmt}" aria-hidden="true">${fmt(s.value, s.fmt, money)}</span><span class="sr-only">${fmt(s.value, s.fmt, money)}</span>${s.unit ? `<span class="wr-unit">${esc(s.unit)}</span>` : ''}</p>` : '';
   const sum = s.summary ? `<div class="wr-sum">
       <div><h4>Top shops</h4><ol>${s.summary.shops.map((x) => `<li>${esc(x)}</li>`).join('')}</ol></div>
       <div><h4>Top categories</h4><ol>${s.summary.cats.map((x) => `<li>${esc(x)}</li>`).join('')}</ol></div>
       ${s.summary.saved != null ? `<div><h4>Saved</h4><p>${s.summary.saved}%</p></div>` : `<div><h4>Purchases</h4><p>${s.summary.purchases.toLocaleString('en-CA')}</p></div>`}
       <div><h4>No-spend days</h4><p>${s.summary.nospend.toLocaleString('en-CA')}</p></div>
     </div>` : '';
-  return `<article class="wr-slide wr-t${s.theme}${s.summary ? ' wr-summary' : ''}${sc?.bottom ? ' wr-top' : ''}" data-id="${esc(s.id)}" aria-roledescription="slide" aria-label="${i + 1} of ${n}">
+  return `<article class="wr-slide wr-t${s.theme}${s.summary ? ' wr-summary' : ''}${sc?.bottom ? ' wr-top' : ''}" data-id="${esc(s.id)}" aria-roledescription="card" aria-label="Card ${i + 1} of ${n}">
     <div class="wr-blob a" aria-hidden="true"></div><div class="wr-blob b" aria-hidden="true"></div>
     ${sc ? `<div class="wr-fx ${sc.cls}" aria-hidden="true">${sc.html}</div>` : ''}
     <div class="wr-body">
@@ -69,17 +69,17 @@ export function showWrapped(el, w, { money, view = 'story', onView }) {
     return;
   }
   el.innerHTML = `${head}<div class="wr-stage">
-    <div class="wr-phone" tabindex="0" aria-label="Wrapped, ${n} cards. Left and right arrows move between them, space pauses.">
+    <div class="wr-phone" tabindex="0" role="region" aria-roledescription="story" aria-label="Wrapped, ${n} cards. Left and right arrows move between them, space pauses.">
       <div class="wr-bars" aria-hidden="true">${w.slides.map(() => '<span><i></i></span>').join('')}</div>
       <div class="wr-view" aria-live="polite"></div>
       <button type="button" class="wr-tap prev" aria-label="Previous card"></button>
       <button type="button" class="wr-tap next" aria-label="Next card"></button>
     </div>
     <div class="wr-controls">
-      <button type="button" class="btn small" id="wrPrev" aria-label="Previous">‹</button>
-      <button type="button" class="btn small" id="wrPause" aria-label="Pause">Pause</button>
-      <button type="button" class="btn small" id="wrNext" aria-label="Next">›</button>
-      <span class="meta" id="wrCount"></span>
+      <button type="button" class="btn small" id="wrPrev" aria-label="Previous card">‹</button>
+      <button type="button" class="btn small" id="wrPause">Pause</button>
+      <button type="button" class="btn small" id="wrNext" aria-label="Next card">›</button>
+      <span class="meta" id="wrCount" aria-hidden="true"></span>
     </div></div>`;
   el.querySelectorAll('[data-view]').forEach((b) => (b.onclick = () => onView(b.dataset.view)));
 
@@ -87,7 +87,7 @@ export function showWrapped(el, w, { money, view = 'story', onView }) {
   let i = 0, paused = reduced(), held = false, started = 0, elapsed = 0, raf = 0;
   const pauseBtn = el.querySelector('#wrPause'), phone = el.querySelector('.wr-phone');
   const freeze = () => phone.classList.toggle('paused', paused || held);
-  const setPaused = (p) => { paused = p; freeze(); pauseBtn.textContent = p ? 'Play' : 'Pause'; pauseBtn.setAttribute('aria-label', p ? 'Play' : 'Pause'); if (!p) started = performance.now() - elapsed; };
+  const setPaused = (p) => { paused = p; freeze(); pauseBtn.textContent = p ? 'Play' : 'Pause'; if (!p) started = performance.now() - elapsed; };
   const show = (k) => {
     i = Math.max(0, Math.min(n - 1, k));
     view$.innerHTML = slideHtml(w.slides[i], money, i, n, true);
@@ -112,6 +112,7 @@ export function showWrapped(el, w, { money, view = 'story', onView }) {
   el.querySelector('#wrNext').onclick = next;
   el.querySelector('#wrPrev').onclick = prev;
   pauseBtn.onclick = () => setPaused(!paused);
+  phone.addEventListener('focusin', (e) => { if (!paused && e.target.matches(':focus-visible')) setPaused(true); });
   let downAt = 0;
   phone.addEventListener('pointerdown', () => { downAt = performance.now(); held = true; freeze(); });
   const up = () => { held = false; freeze(); };

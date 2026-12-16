@@ -5,11 +5,11 @@
 .btn.ghost { background: transparent; border-color: transparent; }
 .btn.small { padding: 4px 10px; font-size: 12px; }
 .muted { color: var(--text-tertiary); }
-.warn-text { color: var(--warning); }
+.warn-text { color: var(--warning-text); }
 .nowrap { white-space: nowrap; }
 .clickable { cursor: pointer; }
 .t-sep { border-top: 1px solid var(--border); margin: 4px 0; }
-.kpi.tithe .value { color: var(--series-3); }
+.kpi.tithe .value { color: var(--tithe-text); }
 .kpis.compact { grid-template-columns: repeat(3, 1fr); margin: 10px 0 0; }
 .kpis.compact .value { font-size: 20px; }
 .kpis.five { grid-template-columns: repeat(5, minmax(0, 1fr)); }
@@ -54,17 +54,28 @@ table.items input.amt, input.amt { width: 90px; text-align: right; }
 table.inner { width: 100%; }
 table.inner td { border: none; padding: 3px 6px; }
 table.cats input:not([type=checkbox]) { width: 100%; min-width: 120px; }
+.toast:empty { visibility: hidden; }
 .toast { position: fixed; left: 50%; bottom: calc(20px + env(safe-area-inset-bottom)); transform: translateX(-50%); background: var(--text-primary); color: var(--bg); padding: 10px 16px; border-radius: 8px; z-index: 100; max-width: 90vw; }
 .error { color: var(--critical-text); }
 details summary { cursor: pointer; color: var(--accent); }
 
 @media (max-width: 700px) {
-  .topbar { flex-wrap: wrap; gap: 8px; padding-top: calc(10px + env(safe-area-inset-top)); }
-  .controls { width: 100%; justify-content: space-between; }
-  .tabs { overflow-x: auto; white-space: nowrap; -webkit-overflow-scrolling: touch; }
-  main { padding: 10px; }
+  .topbar { flex-wrap: wrap; gap: 8px; padding: calc(10px + env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) 10px max(12px, env(safe-area-inset-left)); }
+  .brand { min-width: 0; }
+  .brand h1, .brand .meta { overflow-wrap: anywhere; }
+  /* year, add and hide-amounts on the left, sign out on the right, all on one line when they fit */
+  .controls { width: 100%; justify-content: flex-start; gap: 8px; }
+  #logoutBtn { margin-left: auto; }
+  .tabs { overflow-x: auto; white-space: nowrap; -webkit-overflow-scrolling: touch; padding: 0 max(6px, env(safe-area-inset-right)) 0 max(6px, env(safe-area-inset-left)); }
+  main { padding: 10px max(10px, env(safe-area-inset-right)) calc(40px + env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left)); }
+  /* small tables that aren't in a scrolling box wrap their text instead of pushing the page sideways */
+  :not(.table-wrap) > table td.left:not(.nowrap) { white-space: normal; overflow-wrap: anywhere; }
+  .card { padding: 14px; }
+  /* the amount stays on screen next to the description; the rest of the row scrolls */
+  table.tx td.wrap { min-width: 140px; }
+  table.tx th, table.tx td { padding-inline: 6px; }
   .kpis, .kpis.compact, .kpis.five { grid-template-columns: 1fr 1fr; }
-  .grid-2 { grid-template-columns: 1fr; }
+  .grid-2 { grid-template-columns: minmax(0, 1fr); }
   .receipt-layout { grid-template-columns: 1fr; padding: 12px; }
   table.tx td.check, table.tx th.check, table.tx td:nth-child(6), table.tx th:nth-child(6) { display: none; }
   input, select, button { font-size: 16px; } /* stops iOS zooming into fields */
@@ -122,7 +133,7 @@ tr.dropping td { background: color-mix(in srgb, var(--accent) 10%, transparent);
 .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 10px; align-items: center; }
 .chip { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border: 1px solid var(--border, #444); border-radius: 999px; cursor: pointer; font-size: 14px; }
 .chip input { position: absolute; opacity: 0; pointer-events: none; }
-.chip:has(input:checked) { background: var(--series-1); border-color: var(--series-1); color: #fff; }
+.chip:has(input:checked) { background: var(--accent-strong); border-color: var(--accent-strong); color: #fff; }
 .chip:has(input:focus-visible) { outline: 2px solid var(--series-1); outline-offset: 2px; }
 .share-add { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 8px; }
 .cca td, .cca th { white-space: nowrap; }
@@ -167,7 +178,7 @@ body.private #privacyBtn .i-eye-off { display: block; }
 .year-table td, .year-table th { padding: 6px 8px; text-align: right; font-variant-numeric: tabular-nums; }
 .year-table .left { text-align: left; }
 .year-table .swatch { margin-right: 8px; }
-.year-table .good { color: var(--good-text); } .year-table .bad { color: var(--critical, inherit); }
+.year-table .good { color: var(--good-text); } .year-table .bad { color: var(--critical-text, inherit); }
 .issue-list { list-style: none; padding: 0; margin: 10px 0 0; display: grid; gap: 8px; }
 .issue-list li { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
 
@@ -191,9 +202,10 @@ dialog .dialog-actions { position: sticky; bottom: 0; z-index: 2; background: va
   input[type=checkbox], input[type=radio] { width: 22px; height: 22px; }
   label:has(> input[type=checkbox]), label:has(> input[type=radio]), .check { min-height: 44px; display: inline-flex; align-items: center; gap: 10px; }
   /* links in text keep their look; the area you can tap grows to 44pt tall around them */
-  a:not(.btn):not(.tabs a) { padding-block: 12px; margin-block: -12px; }
-  td a:not(.btn) { display: inline-block; padding-block: 12px; margin-block: -12px; }
+  a:not(.btn):not(.tabs a) { padding-block: 15px; margin-block: -15px; }
+  td a:not(.btn) { display: inline-block; padding-block: 15px; margin-block: -15px; }
   .table-wrap { -webkit-overflow-scrolling: touch; }
+  input[type=file] { min-height: 44px; }
 }
 @media (pointer: coarse) {
   .section-title > a:not(.btn) { display: inline-flex; align-items: center; min-height: 44px; padding-block: 0; margin-block: 0; }
@@ -409,3 +421,13 @@ tr.sel td { background:var(--surface-2); }
 @media (max-width: 700px) { .loan-grid { grid-template-columns:1fr; } }
 .good-text { color: var(--good-text); }
 .loan-tax { margin:12px 0 0; padding:10px 12px; border-radius:8px; background:var(--surface-2); }
+/* the after-tax switch sits beside the averages heading, or on its own line when it wraps (no separator left dangling) */
+.group-label:has(> .group-check) { display: flex; flex-wrap: wrap; align-items: center; column-gap: 12px; }
+.group-check { display: inline-flex; text-transform: none; letter-spacing: 0; }
+.loan-extra { white-space: nowrap; }
+@media (max-width: 700px) {
+  /* a title's controls drop under it on a phone instead of squeezing the words into a column */
+  .section-title { flex-wrap: wrap; }
+  .section-title > .field-inline { flex: 1 1 100%; }
+  .controls .field-inline { gap: 8px; }
+}

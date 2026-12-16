@@ -1,31 +1,143 @@
-# Household Budget
+<p align="center">
+  <img src="./public/icon.png" alt="" width="96">
+</p>
 
-A self-hosted budget app for two people, running on a TrueNAS box and reached
-from anywhere over Tailscale. It replaces the "Household Budget" Google Sheet.
+<h1 align="center">Household Budget</h1>
 
-What it does better than the sheet:
+<p align="center">
+  <a href="#download"><strong>Download</strong></a> ·
+  <a href="#getting-started">Getting started</a> ·
+  <a href="#run-it-your-way">Run it your way</a> ·
+  <a href="deploy/TRUENAS.md">Run it on a NAS</a> ·
+  <a href="#privacy-and-security">Privacy</a>
+</p>
 
-- **Tithe.** 10% (adjustable) of *earned* income: pay, side projects, gifts,
-  meal allowance. Not reimbursements or tax refunds. Tracks what you've given
-  (expenses in a "Giving" category) against what's owed, by month and year.
-- **Paid-back purchases.** Mark a purchase as paid back by someone (all of it or
-  just part). That part is left out of your spending and averages, and the money
-  that comes back is left out of income. A ledger shows who still owes what.
-  Notes like "will be reimbursed" or "ACME Comp" (any company name followed by "Comp") are picked up on import.
-- **Suggestions.** Budgets that don't match real spending (with a one-click fix),
-  categories trending up, repeating charges, bank fees and card interest, and
-  the biggest flexible categories.
-- **Bank CSV import.** Works out the columns, remembers them per bank, suggests
-  categories from past choices and skips anything already imported.
-- **Receipts.** Attach a photo to an expense; line items are sorted into
-  sub-categories (produce, meat, snacks...) to show what grocery money goes on.
-  The iPhone app (see [ios/README.md](ios/README.md)) reads receipts on the phone.
-- **Two logins**, with who-changed-what recorded.
+<p align="center">
+  <a href="https://github.com/Sparklysparkspark/Household-Budget-Tracking/releases/latest"><img src="https://img.shields.io/github/v/release/Sparklysparkspark/Household-Budget-Tracking?label=release" alt="Latest release"></a>
+  <a href="https://github.com/Sparklysparkspark/Household-Budget-Tracking/actions/workflows/image.yml"><img src="https://github.com/Sparklysparkspark/Household-Budget-Tracking/actions/workflows/image.yml/badge.svg?branch=main" alt="Build"></a>
+  <img src="https://img.shields.io/badge/platforms-Mac%20%C2%B7%20Windows%20%C2%B7%20Linux%20%C2%B7%20Android-blue" alt="Mac, Windows, Linux, Android">
+</p>
+
+Household Budget is a budgeting app for a household that gives, saves, and sometimes works for
+itself. It runs on your own computer or home server: there's no account to sign up for and
+nothing is sent to anyone else.
+
+It does the everyday things (where the money went, budgets that match real life, a year in review),
+plus the things most budget apps leave to a spreadsheet: tithing on what you actually earned,
+purchases someone pays you back for, student loans, and setting money aside for tax when you're
+self-employed in Canada.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./docs/img/overview-dark.jpg">
+  <img src="./docs/img/overview.jpg" alt="The overview: income, spending, savings, tithe and tax to set aside, month by month">
+</picture>
+
+<sub>Screenshots use a made-up household.</sub>
+
+## See where the money goes
+
+Import a CSV from your bank (it works out the columns and remembers them per bank) or bring over
+years of history from the budget spreadsheet. Categories are suggested from what you picked before,
+and anything already imported is skipped. Every month shows earned income, your own spending,
+what you gave and what you saved.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./docs/img/transactions-dark.jpg">
+  <img src="./docs/img/transactions.jpg" alt="Transactions with spending by category, month by month">
+</picture>
+
+## Suggestions that pay for themselves
+
+Budgets that don't match how you really spend (with a one-click fix), categories creeping up,
+subscriptions and other repeating charges, bank fees, and the flexible categories where a little
+less would add up to the most over a year.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./docs/img/suggestions-dark.jpg">
+  <img src="./docs/img/suggestions.jpg" alt="Suggestions: tithe left to give, repeating charges, trends and budgets">
+</picture>
+
+## Tithe on what you actually earned
+
+Set a percentage (10% to start) and the app works it out from *earned* income: pay, contract
+income, gifts and allowances, after the tax you'll owe on self-employed income. Reimbursements
+and tax refunds don't count. It tracks what you've given against what's owed, by month and by year.
+
+## Paid back, not spent
+
+Bought something for work, or covered a friend's half of dinner? Mark it as paid back (all of it or
+just part). That part stays out of your spending and averages, the money that comes back stays out
+of your income, and a ledger shows who still owes what. Notes like "will be reimbursed" are picked
+up on import.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./docs/img/paid-back-dark.jpg">
+  <img src="./docs/img/paid-back.jpg" alt="Who owes what: purchases paid for others and what's been paid back">
+</picture>
+
+## Loans, and what paying more saves
+
+Enter a loan's balance, rate and payment from the lender's site and the app keeps it current from
+your bank imports. See when each one is paid off, the interest still to come, and what paying 10%,
+25% or any amount more each month does: how much sooner you're debt-free and how much interest you
+save. Extra goes to the loan charging the most first.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./docs/img/loans-dark.jpg">
+  <img src="./docs/img/loans.jpg" alt="Loans: debt-free date, interest saved by paying more, and the balance over time">
+</picture>
+
+## Taxes for the self-employed
+
+No tax comes off contract income when it's paid, so the app estimates the year's federal and
+provincial tax and CPP as you go, and how much of each payment to set aside. At tax time it lays out
+your return in the order tax software asks for it, with the number for each box: business income and
+expenses (T2125), equipment write-offs (CCA), working from home, moving costs, FHSA and RRSP, and
+interest on student loans. Alberta and British Columbia for now. It's an estimate to plan with,
+not tax advice.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./docs/img/tax-dark.jpg">
+  <img src="./docs/img/tax.jpg" alt="Estimated tax for the year and the filing checklist">
+</picture>
+
+## Your year, wrapped
+
+A look back at the year in cards: what you spent and where, your top shop and busiest day, the
+biggest month, no-spend days, how much you gave and saved. Play it like a story or see them all.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./docs/img/wrapped-dark.jpg">
+  <img src="./docs/img/wrapped.jpg" alt="Wrapped: a year in review as cards">
+</picture>
+
+## Receipts from your phone
+
+<img src="./docs/img/phone.jpg" alt="The budget on a phone" width="260" align="right">
+
+Pair a phone by scanning a QR code from the computer app. Snap a receipt and it's read on the phone
+itself, matched to the purchase, and its items sorted so you can see what the grocery money really
+goes on. Scanned somewhere without signal? It's kept on the phone and sent when you're home (or on
+Tailscale). The whole budget is on the phone too, and the last copy opens even offline.
+
+An Android app is in the downloads below. The iPhone app is built from source for now (see
+[ios/README.md](ios/README.md)).
+
+<br clear="right">
+
+## Run it your way
+
+|                  | **On your computer**          | **On a home server (NAS)**                   |
+| ---------------- | ----------------------------- | -------------------------------------------- |
+| What you install | The computer app              | A Docker container ([TrueNAS guide](deploy/TRUENAS.md)) |
+| Where data lives | That computer                 | The server                                   |
+| Who can reach it | That computer, plus paired phones on your Wi-Fi | Anyone you give a login, at home or over Tailscale |
+| Phones           | Pair with a QR code           | Pair with a QR code                          |
+
+The computer app can also open a budget that runs on a server: choose **Connect to my budget
+server** and enter its address.
 
 ## Download
-
-Get the app for your computer and your phone. Your budget is kept on your own computer;
-nothing is sent anywhere else.
 
 | | Download |
 |---|---|
@@ -37,41 +149,49 @@ nothing is sent anywhere else.
 | Android phone | [Household-Budget-Android.apk](https://github.com/Sparklysparkspark/Household-Budget-Tracking/releases/latest/download/Household-Budget-Android.apk) |
 
 All versions: [Releases](https://github.com/Sparklysparkspark/Household-Budget-Tracking/releases).
+The Mac app is signed and notarized by Apple.
 
-From 1.1.6 on, the apps keep themselves up to date: the computer app downloads new versions and asks to restart (the Linux .deb and the Android app say when a new version is ready to download). Installed an older version? Download the new one once by hand; after that it updates itself.
+From 1.1.6 on, the apps keep themselves up to date: the computer app downloads new versions and
+asks to restart (the Linux .deb and the Android app say when a new version is ready to download).
+Installed an older version? Download the new one once by hand; after that it updates itself.
 
-**Setting up**
+## Getting started
 
 1. Install the computer app and open it. It asks where your budget is:
    - **Keep it on this computer** to start your own budget, then pick a username and password.
    - **Connect to my budget server** if your budget already runs on a NAS: enter its address
      (e.g. `192.168.1.20:30080`). On a Mac, click **Allow** when it asks to find devices on your network.
+
    You can change this later: File, Switch budget.
 2. **Windows:** if it says "Windows protected your PC", click **More info**, then **Run anyway**.
    **Linux AppImage:** right-click it, Properties, allow it to run as a program (or `chmod +x`), then open it.
-3. To add a phone: in the computer app go to **Settings**, **Phones**, **Pair a phone**, then scan
+3. **Bring in your history:** on the **Import** tab, choose a CSV from your bank or the budget spreadsheet.
+4. **Self-employed?** In **Settings**, set your province and add your business (named like the income
+   category its pay goes to, so it's linked automatically).
+5. **Add a phone:** in the computer app go to **Settings**, **Phones**, **Pair a phone**, then scan
    the code with the phone app. The phone must be on the same Wi-Fi as the computer (or both on Tailscale).
-4. **Android:** open the `.apk` on the phone. If asked, allow your browser or Files app to
+   **Android:** open the `.apk` on the phone. If asked, allow your browser or Files app to
    "install unknown apps". Android 8 or newer.
-5. Keep the computer app running (closing the window leaves it in the tray, or the Dock on a Mac)
-   so your phone can send receipts. Receipts scanned while away are saved on the phone and sent
-   when it can reach the computer again.
+6. Keep the computer app running (closing the window leaves it in the tray, or the Dock on a Mac)
+   so your phone can send receipts.
 
-## Run it
+## For developers
 
-- On TrueNAS: see [deploy/TRUENAS.md](deploy/TRUENAS.md).
-- On a computer for testing: `npm install && npm start`, then open
-  http://localhost:8080 (data goes in `./data`, which git ignores).
-- Tests: `npm test`.
+- Run the server locally: `npm install && npm start`, then open http://localhost:8080 (data goes in
+  `./data`, which git ignores). Tests: `npm test`.
+- On TrueNAS: [deploy/TRUENAS.md](deploy/TRUENAS.md). Computer app: [desktop/README.md](desktop/README.md).
+  iPhone: [ios/README.md](ios/README.md). Android: `android/`.
+- A made-up household to try things with (and to retake these screenshots):
+  [`scripts/demo-data.mjs`](scripts/demo-data.mjs) and [`scripts/screenshots.cjs`](scripts/screenshots.cjs).
 
 ## Privacy and security
 
-- Data stays in one SQLite file (`finance.db`) plus receipt photos, in the NAS
-  dataset. Nothing is sent anywhere.
-- Reach it only over Tailscale (or your home network); it is not meant to be
-  exposed to the internet.
-- Passwords are hashed (scrypt). Sessions are HttpOnly, SameSite=Strict cookies.
-  Logins are rate-limited. Writes must come from the app's own page.
-- The first account needs a one-time setup code printed in the app's logs.
-- The container runs as a non-root user with a read-only filesystem.
+- Your budget is one SQLite file (`finance.db`) plus receipt photos, on your computer or server.
+  Nothing is sent anywhere else. The only outside requests are the apps checking GitHub for updates.
+- It isn't meant to be on the open internet: reach it at home or over Tailscale.
+- Passwords are hashed (scrypt). Sessions are HttpOnly, SameSite=Strict cookies. Logins are
+  rate-limited. Writes must come from the app's own page.
+- Phones pair with a one-time code that expires in 5 minutes; removing a phone signs it out.
+- The server's first account needs a one-time setup code printed in its logs. The container runs as
+  a non-root user with a read-only filesystem.
 - Never commit `data/`, spreadsheets or CSVs (`.gitignore` blocks them).

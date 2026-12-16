@@ -8,6 +8,7 @@ final class ServerRoundTripTests: XCTestCase {
         let env = ProcessInfo.processInfo.environment
         guard let server = env["HF_SERVER"], let user = env["HF_USER"], let pw = env["HF_PASSWORD"] else { throw XCTSkip("no test server") }
         let api = Api()
+        api.demo = false // a UI test may have left the demo on
         api.serverURL = server
         try await api.login(username: user, password: pw)
         XCTAssertNotNil(api.userName)
@@ -35,6 +36,7 @@ final class ServerRoundTripTests: XCTestCase {
     func testQuickCheckFindsServer() async throws {
         guard let server = ProcessInfo.processInfo.environment["HF_SERVER"] else { throw XCTSkip("no test server") }
         let api = Api()
+        api.demo = false // a UI test may have left the demo on
         api.serverURL = server
         let ok = await api.reachable()
         XCTAssertTrue(ok)
@@ -45,6 +47,7 @@ final class ServerRoundTripTests: XCTestCase {
     /// seconds, not sit on "Sending…". 10.255.255.1 is a private address that never answers, like the NAS from a store.
     func testScanIsKeptQuicklyWhenServerDoesNotAnswer() async throws {
         let api = Api()
+        api.demo = false // a UI test may have left the demo on
         api.serverURL = "http://10.255.255.1:30080"
         for p in PendingScan.all() { p.remove() }
         let before = PendingScan.all().count
@@ -76,6 +79,7 @@ final class ServerRoundTripTests: XCTestCase {
     func testPairsWithAComputer() async throws {
         guard let json = ProcessInfo.processInfo.environment["HF_PAIR"], let p = PairingCode.parse(json) else { throw XCTSkip("no pairing code") }
         let api = Api()
+        api.demo = false // a UI test may have left the demo on
         try await api.pair(p)
         XCTAssertNotNil(api.userName)
         let r = try await api.receipts()

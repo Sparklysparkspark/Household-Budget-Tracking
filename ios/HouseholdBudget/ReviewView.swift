@@ -33,10 +33,10 @@ struct ReviewView: View {
                     Image(uiImage: scan.image).resizable().scaledToFit().frame(maxHeight: 220).frame(maxWidth: .infinity)
                 }
                 Section("Receipt") {
-                    TextField("Store", text: $r.store)
+                    TextField("Store", text: $r.store, axis: .vertical)
                     Toggle("Has a date", isOn: $hasDate)
                     if hasDate { DatePicker("Date", selection: Binding(get: { r.date ?? Date() }, set: { r.date = $0 }), displayedComponents: .date) }
-                    HStack { Text("Total"); Spacer(); TextField("0.00", text: $totalText).keyboardType(.decimalPad).multilineTextAlignment(.trailing) }
+                    LabeledContent("Total") { TextField("0.00", text: $totalText).keyboardType(.decimalPad).multilineTextAlignment(.trailing).accessibilityLabel("Total") }
                 }
                 Section {
                     ForEach($r.items) { $item in
@@ -148,10 +148,10 @@ struct MatchView: View {
         NavigationStack {
             List {
                 if let c = cands.first(where: { $0.id == linked }) {
-                    Section { Label("Matched to \(c.description)", systemImage: "checkmark.circle.fill").foregroundStyle(.green) }
+                    Section { DoneLabel(text: "Matched to \(c.description)") }
                         footer: { Text("Wrong one? Pick another below.") }
                 } else if linked != nil {
-                    Section { Label("Matched to an expense", systemImage: "checkmark.circle.fill").foregroundStyle(.green) }
+                    Section { DoneLabel(text: "Matched to an expense") }
                         footer: { Text("To change it, pick one below.") }
                 } else if cands.isEmpty {
                     Section { Text("No expense matches yet. It's kept, and matched automatically once the bank transaction is imported.") }
@@ -164,7 +164,7 @@ struct MatchView: View {
                         Button { addingTx = true } label: { Label("Add as a transaction…", systemImage: "plus.circle") }
                     } footer: { Text("For cash, or anything that won't show up in a bank import. \"Add as a transaction\" lets you set the date, category, account and a label.") }
                 } else if paidCash {
-                    Section { Label("Added as an expense", systemImage: "checkmark.circle.fill").foregroundStyle(.green) }
+                    Section { DoneLabel(text: "Added as an expense") }
                 }
                 Section("Expenses around that date") {
                     ForEach(cands) { c in

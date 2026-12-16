@@ -28,21 +28,21 @@ struct ExpenseForm: View {
         NavigationStack {
             Form {
                 Section {
-                    TextField("What it was (e.g. Save-On weekly shop)", text: $description)
-                    HStack {
-                        Text("Amount"); Spacer()
-                        TextField("0.00", text: $amountText).keyboardType(.decimalPad).multilineTextAlignment(.trailing)
+                    TextField("What it was", text: $description, axis: .vertical)
+                    // LabeledContent puts the field under its label at the biggest text sizes
+                    LabeledContent("Amount") {
+                        TextField("0.00", text: $amountText).keyboardType(.decimalPad).multilineTextAlignment(.trailing).accessibilityLabel("Amount")
                             .disabled(receipt != nil)
                     }
                     DatePicker("Date", selection: $date, displayedComponents: .date)
-                } footer: { Text("The date decides which month it counts in. A refund is a negative amount.") }
+                } footer: { Text("What it was: e.g. weekly groceries. The date decides which month it counts in. A refund is a negative amount.") }
                 Section {
                     Picker("Category", selection: $categoryId) {
                         Text("Choose…").tag(Int?.none)
                         ForEach(categories) { c in Text(c.name).tag(Int?.some(c.id)) }
                     }
-                    TextField("Account (e.g. Visa, Chequing)", text: $account)
-                    TextField("Note", text: $note)
+                    TextField("Account", text: $account, axis: .vertical).accessibilityHint("The card or bank account, e.g. Visa")
+                    TextField("Note", text: $note, axis: .vertical)
                 } footer: {
                     if receipt != nil { Text("The receipt is attached to it. If the same purchase later arrives in a bank import, it's skipped only if the details match, so check for doubles.") }
                 }

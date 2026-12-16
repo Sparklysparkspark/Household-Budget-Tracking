@@ -120,8 +120,8 @@ itself, matched to the purchase, and its items sorted so you can see what the gr
 goes on. Scanned somewhere without signal? It's kept on the phone and sent when you're home (or on
 Tailscale). The whole budget is on the phone too, and the last copy opens even offline.
 
-An Android app is in the downloads below. The iPhone app is built from source for now (see
-[ios/README.md](ios/README.md)).
+An Android app is in the downloads below. The iPhone app is on its way to the App Store (until then
+it's built from source: see [ios/README.md](ios/README.md)). Both have a **Try the demo** button.
 
 <br clear="right">
 
@@ -195,3 +195,5 @@ Installed an older version? Download the new one once by hand; after that it upd
 - The server's first account needs a one-time setup code printed in its logs. The container runs as
   a non-root user with a read-only filesystem.
 - Never commit `data/`, spreadsheets or CSVs (`.gitignore` blocks them).
+
+[Privacy policy](PRIVACY.md) · [Support](SUPPORT.md)

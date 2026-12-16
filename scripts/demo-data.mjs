@@ -2,13 +2,15 @@
 // Everything here is invented: the people, shops, amounts and loans.
 //
 //   DATA_DIR=/tmp/demo PORT=8099 node server.js        (note the setup code it prints)
-//   node scripts/demo-data.mjs http://127.0.0.1:8099 <setup code>
+//   node scripts/demo-data.mjs http://127.0.0.1:8099 <setup code> [last day, YYYY-MM-DD]
 //
+// It covers last year and this year up to the last day (yesterday unless given).
 // Then sign in as "alex" with the password "demo-password-123".
 
-const [BASE, CODE] = process.argv.slice(2);
-if (!BASE || !CODE) { console.error('usage: node scripts/demo-data.mjs <base url> <setup code>'); process.exit(1); }
-const YEAR = 2026, END = `${YEAR}-12-15`;
+const [BASE, CODE, LAST] = process.argv.slice(2);
+if (!BASE || !CODE) { console.error('usage: node scripts/demo-data.mjs <base url> <setup code> [last day]'); process.exit(1); }
+const END = LAST || new Date(Date.now() - 864e5).toLocaleDateString('en-CA');
+const YEAR = +END.slice(0, 4), START = `${YEAR - 1}-01-01`;
 
 // a fixed sequence of "random" numbers, so the demo comes out the same every time
 let seed = 42;
@@ -26,8 +28,10 @@ async function call(path, body, method = body ? 'POST' : 'GET') {
 }
 
 const iso = (d) => d.toISOString().slice(0, 10);
+// so many days before the last day (things that should always be recent, whatever the date)
+const ago = (n) => { const d = new Date(`${END}T12:00:00Z`); d.setUTCDate(d.getUTCDate() - n); return iso(d); };
 const days = (from, to, step) => { const out = []; for (let d = new Date(`${from}T12:00:00Z`); iso(d) <= to; d.setUTCDate(d.getUTCDate() + step)) out.push(iso(d)); return out; };
-const monthly = (day) => Array.from({ length: 12 }, (_, m) => `${YEAR}-${String(m + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`).filter((d) => d <= END);
+const monthly = (day) => [YEAR - 1, YEAR].flatMap((y) => Array.from({ length: 12 }, (_, m) => `${y}-${String(m + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`)).filter((d) => d <= END);
 
 await call('/api/setup', { setupCode: CODE, username: 'alex', displayName: 'Alex', password: 'demo-password-123' });
 await call('/api/me', { province: 'AB' }, 'PATCH');
@@ -53,10 +57,12 @@ const add = (date, description, amount, category, extra = {}) => { if (date <= E
 const income = (date, description, amount, category) => add(date, description, amount, category, { kind: 'income' });
 
 // income: Alex contracts (paid every two weeks, busier in spring and fall), Sam has a job
-for (const d of days(`${YEAR}-01-09`, END, 14)) { const m = +d.slice(5, 7); income(d, 'NORTHWIND LTD PAYMENT', between(2600, 3400) * ([3, 4, 5, 9, 10].includes(m) ? 1.2 : 1), 'Northwind contract'); }
-for (const d of days(`${YEAR}-01-02`, END, 14)) income(d, 'PAYROLL DEPOSIT CEDAR CLINIC', 2150, "Sam's pay");
-income(`${YEAR}-03-18`, 'E-TRANSFER FROM GRANDMA', 200, 'Gifts received');
-income(`${YEAR}-07-02`, 'E-TRANSFER FROM PAT', 150, 'Gifts received');
+for (const d of days(`${YEAR - 1}-01-09`, END, 14)) { const m = +d.slice(5, 7); income(d, 'NORTHWIND LTD PAYMENT', between(2600, 3400) * ([3, 4, 5, 9, 10].includes(m) ? 1.2 : 1), 'Northwind contract'); }
+for (const d of days(`${YEAR - 1}-01-02`, END, 14)) income(d, 'PAYROLL DEPOSIT CEDAR CLINIC', 2150, "Sam's pay");
+for (const y of [YEAR - 1, YEAR]) {
+  income(`${y}-03-18`, 'E-TRANSFER FROM GRANDMA', 200, 'Gifts received');
+  income(`${y}-07-02`, 'E-TRANSFER FROM PAT', 150, 'Gifts received');
+}
 
 // bills
 for (const d of monthly(1)) { add(d, 'PROPERTY MGMT RENT', 1850, 'Rent'); add(d, 'GRACE COMMUNITY CHURCH', between(560, 640), 'Giving'); }
@@ -66,7 +72,7 @@ for (const d of monthly(18)) { add(d, 'STREAMLY', 18.99, 'Subscriptions'); add(d
 for (const d of monthly(28)) { add(d, 'FEDERAL STUDENT LOAN', 210, 'Debt'); add(d, 'PROVINCIAL STUDENT LN', 245, 'Debt'); }
 
 // everyday spending, day by day
-for (const d of days(`${YEAR}-01-01`, END, 1)) {
+for (const d of days(START, END, 1)) {
   const wd = new Date(`${d}T12:00:00Z`).getUTCDay();
   if (wd === 6 || rnd() < 0.12) add(d, pick(['GREENLEAF GROCERS', 'MAPLE FOODS #112', 'FRESH FIELDS MARKET']), between(45, 190), 'Groceries');
   if (rnd() < 0.18) add(d, 'CORNER COFFEE CO', between(4.5, 9.75), 'Coffee');
@@ -77,29 +83,38 @@ for (const d of days(`${YEAR}-01-01`, END, 1)) {
   if (rnd() < 0.03) add(d, pick(['HOMEWORKS HARDWARE', 'NEST HOME GOODS']), between(15, 120), 'Home');
   if (rnd() < 0.02) add(d, pick(['WELLSPRING PHARMACY', 'BRIGHT SMILE DENTAL']), between(12, 160), 'Health');
 }
-add(`${YEAR}-02-14`, 'BLOOM FLOWERS', 68, 'Gifts');
-add(`${YEAR}-12-08`, 'BOOKNOOK', 74.3, 'Gifts');
-add(`${YEAR}-07-14`, 'SKYWAY AIRLINES', 742.6, 'Travel');
-add(`${YEAR}-07-16`, 'LAKESIDE CABINS', 520, 'Travel');
+for (const y of [YEAR - 1, YEAR]) {
+  add(`${y}-02-14`, 'BLOOM FLOWERS', 68, 'Gifts');
+  add(`${y}-12-08`, 'BOOKNOOK', 74.3, 'Gifts');
+  add(`${y}-07-14`, 'SKYWAY AIRLINES', between(640, 760), 'Travel');
+  add(`${y}-07-16`, 'LAKESIDE CABINS', 520, 'Travel');
+}
 
 // work things Northwind pays back
-add(`${YEAR}-04-08`, 'SKYWAY AIRLINES', 389.4, 'Travel', { note: 'Site visit, will be reimbursed by Northwind', reimb_from: 'Northwind', reimb_amount: 389.4 });
-add(`${YEAR}-04-30`, 'NORTHWIND EXPENSES', 389.4, 'Expense reimbursement', { kind: 'income', reimb_from: 'Northwind' });
-add(`${YEAR}-09-22`, 'HARBOUR HOTEL', 276, 'Travel', { note: 'Northwind workshop, reimbursed', reimb_from: 'Northwind', reimb_amount: 276 });
-add(`${YEAR}-11-03`, 'THE OLIVE TABLE', 96.4, 'Eating out', { note: 'Dinner with friends, Pat owes me half', reimb_from: 'Pat', reimb_amount: 48.2 });
+add(ago(250), 'SKYWAY AIRLINES', 389.4, 'Travel', { note: 'Site visit, will be reimbursed by Northwind', reimb_from: 'Northwind', reimb_amount: 389.4 });
+add(ago(228), 'NORTHWIND EXPENSES', 389.4, 'Expense reimbursement', { kind: 'income', reimb_from: 'Northwind' });
+add(ago(84), 'HARBOUR HOTEL', 276, 'Travel', { note: 'Northwind workshop, reimbursed', reimb_from: 'Northwind', reimb_amount: 276 });
+add(ago(42), 'THE OLIVE TABLE', 96.4, 'Eating out', { note: 'Dinner with friends, Pat owes me half', reimb_from: 'Pat', reimb_amount: 48.2 });
 
 // the business: a laptop and supplies
-add(`${YEAR}-02-03`, 'TECHWORLD', 1899, 'Business costs', { biz: 'capital', biz_class: '50' });
-add(`${YEAR}-05-20`, 'PAPER & INK', 64.8, 'Business costs', { biz: 'expense', biz_class: '8811' });
-add(`${YEAR}-08-11`, 'PAPER & INK', 42.15, 'Business costs', { biz: 'expense', biz_class: '8811' });
+add(ago(315), 'TECHWORLD', 1899, 'Business costs', { biz: 'capital', biz_class: '50' });
+add(ago(209), 'PAPER & INK', 64.8, 'Business costs', { biz: 'expense', biz_class: '8811' });
+add(ago(126), 'PAPER & INK', 42.15, 'Business costs', { biz: 'expense', biz_class: '8811' });
 
 tx.sort((a, b) => a.date.localeCompare(b.date));
 for (const t of tx) await call('/api/transactions', t);
 
 // a business for the contract (its income category has the same name, so it's linked), an FHSA, and loans
 await call('/api/entities', { name: 'Northwind contract' });
-await call('/api/tax-items', { kind: 'residence', province: 'AB', date: '2024-08-01', year: YEAR });
-await call('/api/tax-items', { kind: 'fhsa', amount: 8000, year: YEAR });
-await call('/api/loans', { name: 'Federal student loan', balance: 18420, as_of: `${YEAR}-12-01`, rate: 0, payment: 210, original: 24000, match: 'FEDERAL STUDENT LOAN', student: true });
-await call('/api/loans', { name: 'Provincial student loan', balance: 21360, as_of: `${YEAR}-12-01`, rate: 5.2, floating: true, payment: 245, original: 23800, match: 'PROVINCIAL STUDENT LN', student: true });
+await call('/api/tax-items', { kind: 'residence', province: 'AB', date: `${YEAR - 3}-08-01` });
+for (const y of [YEAR - 1, YEAR]) await call('/api/tax-items', { kind: 'fhsa', amount: 8000, date: `${y}-03-01` });
+await call('/api/loans', { name: 'Federal student loan', balance: 18420, as_of: `${END.slice(0, 8)}01`, rate: 0, payment: 210, original: 24000, match: 'FEDERAL STUDENT LOAN', student: true });
+await call('/api/loans', { name: 'Provincial student loan', balance: 21360, as_of: `${END.slice(0, 8)}01`, rate: 5.2, floating: true, payment: 245, original: 23800, match: 'PROVINCIAL STUDENT LN', student: true });
+// two grocery receipts, matched to their purchases
+for (const t of tx.filter((t) => t.category_id === cat.Groceries).slice(-2)) {
+  const items = [['BANANAS', 2.18, 'Produce'], ['MILK 2% 4L', 6.49, 'Dairy'], ['SOURDOUGH LOAF', 5.99, 'Bakery'], ['CHICKEN THIGHS', 14.82, 'Meat'], ['TORTILLA CHIPS', 4.29, 'Snacks']];
+  const rest = Math.round((t.amount - items.reduce((s, i) => s + i[1], 0)) * 100) / 100;
+  if (rest > 0) items.push(['PANTRY STAPLES', rest, 'Pantry']);
+  await call('/api/receipts', { store: t.description, date: t.date, total: t.amount, items: items.map(([name, amount, subcategory]) => ({ name, amount, subcategory })) });
+}
 console.log(`Added ${tx.length} transactions. Sign in as alex / demo-password-123.`);

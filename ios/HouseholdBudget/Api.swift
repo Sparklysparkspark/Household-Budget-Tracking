@@ -60,6 +60,13 @@ final class Api: ObservableObject {
     /// True when the last try couldn't reach the server (not home, no Tailscale, NAS off).
     @Published var offline = false
     @Published var pending: [PendingScan] = PendingScan.all()
+    /// Trying the made-up demo budget instead of a real one.
+    @Published var demo = UserDefaults.standard.bool(forKey: "demo")
+
+    func startDemo() {
+        demo = true; UserDefaults.standard.set(true, forKey: "demo")
+        userName = "Alex (demo)"; offline = false
+    }
 
     private let pathMonitor = NWPathMonitor()
     private var retryTask: Task<Void, Never>?
@@ -93,6 +100,7 @@ final class Api: ObservableObject {
     /// A quick "are you there?" to the server. Away from home a request to the home address often gets no
     /// answer at all rather than an error, so without this a send would sit on "Sending…" until it timed out.
     func reachable() async -> Bool {
+        if demo { offline = false; return true }
         guard let base, let url = URL(string: base.absoluteString + "/api/session") else { return false }
         var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 4)
         req.setValue("hf", forHTTPHeaderField: "X-Requested-With")
@@ -158,6 +166,7 @@ final class Api: ObservableObject {
     }
 
     private func request(_ path: String, method: String = "GET", json: Any? = nil, body: Data? = nil) async throws -> Data {
+        if demo { return try DemoBudget.shared.api(path, method: method, body: try body ?? json.map { try JSONSerialization.data(withJSONObject: $0) }) }
         guard let base, let url = URL(string: base.absoluteString + path) else { throw ApiError.badURL }
         // reads give up quickly when away from home; sending a photo gets longer
         var req = URLRequest(url: url, timeoutInterval: method == "GET" ? 8 : 60)
@@ -183,6 +192,7 @@ final class Api: ObservableObject {
     }
 
     func checkSession() async {
+        if demo { userName = "Alex (demo)"; offline = false; return }
         guard base != nil else { return }
         do {
             let s = try JSONDecoder().decode(SessionInfo.self, from: try await request("/api/session"))
@@ -201,6 +211,7 @@ final class Api: ObservableObject {
     }
 
     func logout() async {
+        if demo { demo = false; UserDefaults.standard.set(false, forKey: "demo"); userName = nil; return }
         _ = try? await request("/api/logout", method: "POST", json: [String: String]())
         userName = nil
         UserDefaults.standard.removeObject(forKey: "userName")
@@ -250,7 +261,7 @@ final class Api: ObservableObject {
     private var sending = false
     /// Send scans that were saved while offline. Safe to call often; stops at the first one that can't get through.
     func sendPending() async {
-        guard !sending, base != nil, userName != nil, !PendingScan.all().isEmpty else { return }
+        guard !demo, !sending, base != nil, userName != nil, !PendingScan.all().isEmpty else { return }
         sending = true; defer { sending = false; pending = PendingScan.all() }
         guard await reachable() else { return }
         for p in PendingScan.all() {
@@ -271,7 +282,7 @@ final class Api: ObservableObject {
 
     /// Refresh the copy of the budget kept for offline viewing.
     func saveBudgetForOffline() async {
-        guard let base, !offline else { return }
+        guard !demo, let base, !offline else { return }
         _ = await OfflineSite.refresh(base: base)
     }
 
@@ -285,7 +296,7 @@ final class Api: ObservableObject {
     }
 
     /// The server's address, for the Budget tab.
-    var baseURL: URL? { base }
+    var baseURL: URL? { demo ? DemoBudget.siteURL : base }
 
     func candidates(receipt id: Int) async throws -> [Candidate] {
         try JSONDecoder().decode([Candidate].self, from: try await request("/api/receipts/\(id)/candidates"))

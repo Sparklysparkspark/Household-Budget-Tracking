@@ -83,10 +83,7 @@ struct HomeView: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button { addingExpense = true } label: { Image(systemName: "plus") }.accessibilityLabel("Add an expense")
                 }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Menu { Text("Signed in as \(api.userName ?? "")"); Button("Sign out", role: .destructive) { Task { await api.logout() } } }
-                    label: { Image(systemName: "person.crop.circle") }.accessibilityLabel("Account")
-                }
+                ToolbarItem(placement: .topBarTrailing) { AccountMenu() }
             }
             .refreshable { await load() }
             .task { await load() }
@@ -144,21 +141,60 @@ struct HomeView: View {
     }
 }
 
+/// Who's signed in, and signing out (or leaving the demo).
+struct AccountMenu: View {
+    @EnvironmentObject var api: Api
+    var body: some View {
+        Menu {
+            Text(api.demo ? "Trying the demo" : "Signed in as \(api.userName ?? "")")
+            Button(api.demo ? "Leave the demo" : "Sign out", role: .destructive) { Task { await api.logout() } }
+        } label: { Image(systemName: "person.crop.circle") }
+        .accessibilityLabel("Account")
+    }
+}
+
 struct ReceiptRow: View {
     let r: Receipt
     var hide = false
+    var day: String {
+        guard let d = r.date, let date = Api.day.date(from: d) else { return "No date" }
+        return date.formatted(date: .abbreviated, time: .omitted)
+    }
     var body: some View {
         HStack {
             VStack(alignment: .leading) {
                 Text(r.store.isEmpty ? "Receipt" : r.store).font(.body.weight(.medium))
-                Text("\(r.date ?? "No date") · \(r.items.count) items").font(.caption).foregroundStyle(.secondary)
+                Text("\(day) · \(r.items.count) items").font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
             VStack(alignment: .trailing) {
-                if let t = r.total { Text(t, format: .currency(code: "CAD")).blur(radius: hide ? 6 : 0) }
-                Text(r.tx_id == nil ? "Needs a match" : "Matched").font(.caption).foregroundStyle(r.tx_id == nil ? .orange : .green)
+                if let t = r.total {
+                    Text(t, format: .currency(code: "CAD")).blur(radius: hide ? 6 : 0)
+                        .accessibilityLabel(hide ? "Amount hidden" : t.formatted(.currency(code: "CAD")))
+                }
+                // the icon carries the colour; the words stay readable grey
+                Label(r.tx_id == nil ? "Needs a match" : "Matched", systemImage: r.tx_id == nil ? "exclamationmark.circle.fill" : "checkmark.circle.fill")
+                    .labelStyle(StatusLabel(color: r.tx_id == nil ? .orange : .green))
             }
         }
+        .accessibilityElement(children: .combine)
+        .accessibilityHint("Opens the receipt to match it to a purchase")
+    }
+}
+
+/// Small status text with a coloured icon, so the colour isn't the only signal and the text has enough contrast.
+struct StatusLabel: LabelStyle {
+    let color: Color
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 3) { configuration.icon.foregroundStyle(color); configuration.title.foregroundStyle(.secondary) }.font(.caption)
+    }
+}
+
+/// "Done" messages: a green tick with normal text (green text is hard to read on white).
+struct DoneLabel: View {
+    let text: String
+    var body: some View {
+        Label { Text(text) } icon: { Image(systemName: "checkmark.circle.fill").foregroundStyle(.green) }
     }
 }
 

@@ -49,11 +49,9 @@ struct LoginView: View {
                     Button { pairing = true } label: { Label("Scan pairing code", systemImage: "qrcode.viewfinder").font(.headline) }
                 } footer: { Text("On the computer with the budget: Settings, Phones, Pair a phone. Nothing to type.") }
                 Section {
-                    LabeledContent("Address") {
-                        TextField("e.g. 192.168.1.20:30080", text: $api.serverURL)
-                            .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
-                            .multilineTextAlignment(.trailing)
-                    }
+                    TextField("Address, e.g. 192.168.1.20:30080", text: $api.serverURL, axis: .vertical)
+                        .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+                        .accessibilityLabel("Server address")
                 } header: { Text("Or sign in with a password") } footer: { Text("The address you open Household Budget at in a browser. At home that's your NAS's IP with :30080; with Tailscale it's nas:30080, which also works away from home.") }
                 Section("Account") {
                     TextField("Username", text: $username).textContentType(.username).textInputAutocapitalization(.never).autocorrectionDisabled()
@@ -69,6 +67,9 @@ struct LoginView: View {
                         }
                     }.disabled(busy || username.isEmpty || password.isEmpty || api.serverURL.isEmpty)
                 }
+                Section {
+                    Button { api.startDemo() } label: { Label("Try the demo", systemImage: "sparkles") }
+                } header: { Text("Just looking?") } footer: { Text("A made-up household's budget, so you can see what the app does before setting up your own. Nothing you do in the demo is saved.") }
             }
             .navigationTitle("Budget")
             .sheet(isPresented: $pairing) { PairView() }

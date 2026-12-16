@@ -13,10 +13,15 @@
 		2CB103FFAC496E738FDFD416 /* BudgetView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A4D351D1A5CC70176082D5EB /* BudgetView.swift */; };
 		364E249FF63FFFADD4AC7EE5 /* sample-receipt.png in Resources */ = {isa = PBXBuildFile; fileRef = 0C562936DBBB8A32DB50FFD3 /* sample-receipt.png */; };
 		3D82D478731D776E7ED7F306 /* HomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 43CCC956254A51637414ADC4 /* HomeView.swift */; };
+		4AC6B5DE9E56F614BFCA0DC6 /* DemoTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 01B44D68E04C58EB0AE92F99 /* DemoTests.swift */; };
 		4FF896766C46F6E23057E15F /* ServerRoundTripTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B3583120D3912DE70A7C7F0 /* ServerRoundTripTests.swift */; };
 		52B9AACA0D37B1544BE7C57B /* ReceiptParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = F8584A7E806406F1C8A6FDA3 /* ReceiptParser.swift */; };
+		61FE6B41EEF9A8A285B15FA4 /* Demo.swift in Sources */ = {isa = PBXBuildFile; fileRef = C5048F7C8C2311DA47AEB482 /* Demo.swift */; };
 		64E07BB2ED30F37F6FC946D1 /* OCR.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0220C570DBFDC3DFDEAB6A2E /* OCR.swift */; };
+		76AA56CB16B6D886177EA59F /* demo.json in Resources */ = {isa = PBXBuildFile; fileRef = 3AF79658E22FEE13404470A6 /* demo.json */; };
+		8B196CA93DD9531936EE357C /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = A7B0DB1BE84E90DB18943D7B /* PrivacyInfo.xcprivacy */; };
 		95466DCE093545396A261E23 /* App.swift in Sources */ = {isa = PBXBuildFile; fileRef = B6E16ED0726EB068DB2B2742 /* App.swift */; };
+		A8FFCCA387DB9AEF04D283CB /* DemoUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4BFF484C89449F91D659B1D7 /* DemoUITests.swift */; };
 		B18A8C74E3DA8D8233ED3FFC /* ReceiptParserTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0CBA20089C77647EFDF955F7 /* ReceiptParserTests.swift */; };
 		CA7C68F62D547861A7868BA7 /* Pairing.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8BF20F2E80A2D3DEE20E6F1D /* Pairing.swift */; };
 		D5832D24BFBB3DD3F3451F96 /* Categorizer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 745B1E1639E7C01C170FFC58 /* Categorizer.swift */; };
@@ -25,6 +30,13 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
+		3424F83A35848B532C200F61 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 494C688CB2549C89F1446985 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = DAB0A0110A31265383E7C934;
+			remoteInfo = HouseholdBudget;
+		};
 		E6A94B4A189A196393B55ECF /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
 			containerPortal = 494C688CB2549C89F1446985 /* Project object */;
@@ -35,23 +47,29 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		01B44D68E04C58EB0AE92F99 /* DemoTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DemoTests.swift; sourceTree = "<group>"; };
 		0220C570DBFDC3DFDEAB6A2E /* OCR.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OCR.swift; sourceTree = "<group>"; };
 		086A36DFFF7EC58A5F5D9ADD /* HouseholdBudget.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = HouseholdBudget.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		0C562936DBBB8A32DB50FFD3 /* sample-receipt.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "sample-receipt.png"; sourceTree = "<group>"; };
 		0CBA20089C77647EFDF955F7 /* ReceiptParserTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReceiptParserTests.swift; sourceTree = "<group>"; };
+		1288303682014EF99A273DEC /* HouseholdBudgetUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = HouseholdBudgetUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		189D1DF4993D6E6F93A0920F /* Api.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Api.swift; sourceTree = "<group>"; };
 		219D4F91FC2B6BA4DBC335B0 /* HouseholdBudgetTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = HouseholdBudgetTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		2B3583120D3912DE70A7C7F0 /* ServerRoundTripTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServerRoundTripTests.swift; sourceTree = "<group>"; };
+		3AF79658E22FEE13404470A6 /* demo.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = demo.json; sourceTree = "<group>"; };
 		43CCC956254A51637414ADC4 /* HomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeView.swift; sourceTree = "<group>"; };
+		4BFF484C89449F91D659B1D7 /* DemoUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DemoUITests.swift; sourceTree = "<group>"; };
 		6F26549DE134848597FAC17C /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		745B1E1639E7C01C170FFC58 /* Categorizer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Categorizer.swift; sourceTree = "<group>"; };
 		78386F2EEBE0ABDE1159B91C /* Offline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Offline.swift; sourceTree = "<group>"; };
 		8BF20F2E80A2D3DEE20E6F1D /* Pairing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Pairing.swift; sourceTree = "<group>"; };
 		A4D351D1A5CC70176082D5EB /* BudgetView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BudgetView.swift; sourceTree = "<group>"; };
+		A7B0DB1BE84E90DB18943D7B /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		ACBBE034A16CE78A2950B877 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		B537C87E1390FADC98E8D64C /* ReviewView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReviewView.swift; sourceTree = "<group>"; };
 		B6E16ED0726EB068DB2B2742 /* App.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App.swift; sourceTree = "<group>"; };
 		BC6A480CC3E650D7DF7F179D /* Signing.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Signing.xcconfig; sourceTree = "<group>"; };
+		C5048F7C8C2311DA47AEB482 /* Demo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Demo.swift; sourceTree = "<group>"; };
 		F8584A7E806406F1C8A6FDA3 /* ReceiptParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReceiptParser.swift; sourceTree = "<group>"; };
 		FB58DD7026ED8F1BBCEF69B2 /* ExpenseForm.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExpenseForm.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -62,6 +80,7 @@
 			children = (
 				086A36DFFF7EC58A5F5D9ADD /* HouseholdBudget.app */,
 				219D4F91FC2B6BA4DBC335B0 /* HouseholdBudgetTests.xctest */,
+				1288303682014EF99A273DEC /* HouseholdBudgetUITests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -69,11 +88,20 @@
 		5F43C63E1118044C72EBBF90 /* HouseholdBudgetTests */ = {
 			isa = PBXGroup;
 			children = (
+				01B44D68E04C58EB0AE92F99 /* DemoTests.swift */,
 				0CBA20089C77647EFDF955F7 /* ReceiptParserTests.swift */,
 				0C562936DBBB8A32DB50FFD3 /* sample-receipt.png */,
 				2B3583120D3912DE70A7C7F0 /* ServerRoundTripTests.swift */,
 			);
 			path = HouseholdBudgetTests;
+			sourceTree = "<group>";
+		};
+		64B35AA0E8A52B4E001660C7 /* Demo */ = {
+			isa = PBXGroup;
+			children = (
+				3AF79658E22FEE13404470A6 /* demo.json */,
+			);
+			path = Demo;
 			sourceTree = "<group>";
 		};
 		70C525C763A71D69B6B161D6 /* ios */ = {
@@ -93,14 +121,17 @@
 				ACBBE034A16CE78A2950B877 /* Assets.xcassets */,
 				A4D351D1A5CC70176082D5EB /* BudgetView.swift */,
 				745B1E1639E7C01C170FFC58 /* Categorizer.swift */,
+				C5048F7C8C2311DA47AEB482 /* Demo.swift */,
 				FB58DD7026ED8F1BBCEF69B2 /* ExpenseForm.swift */,
 				43CCC956254A51637414ADC4 /* HomeView.swift */,
 				6F26549DE134848597FAC17C /* Info.plist */,
 				0220C570DBFDC3DFDEAB6A2E /* OCR.swift */,
 				78386F2EEBE0ABDE1159B91C /* Offline.swift */,
 				8BF20F2E80A2D3DEE20E6F1D /* Pairing.swift */,
+				A7B0DB1BE84E90DB18943D7B /* PrivacyInfo.xcprivacy */,
 				F8584A7E806406F1C8A6FDA3 /* ReceiptParser.swift */,
 				B537C87E1390FADC98E8D64C /* ReviewView.swift */,
+				64B35AA0E8A52B4E001660C7 /* Demo */,
 			);
 			path = HouseholdBudget;
 			sourceTree = "<group>";
@@ -110,14 +141,41 @@
 			children = (
 				82E5CFCD1904E31D48283C2B /* HouseholdBudget */,
 				5F43C63E1118044C72EBBF90 /* HouseholdBudgetTests */,
+				F01F4E03417D10A5ACEB8C83 /* HouseholdBudgetUITests */,
 				70C525C763A71D69B6B161D6 /* ios */,
 				42E7FCECC768CA1064CF90B8 /* Products */,
 			);
 			sourceTree = "<group>";
 		};
+		F01F4E03417D10A5ACEB8C83 /* HouseholdBudgetUITests */ = {
+			isa = PBXGroup;
+			children = (
+				4BFF484C89449F91D659B1D7 /* DemoUITests.swift */,
+			);
+			path = HouseholdBudgetUITests;
+			sourceTree = "<group>";
+		};
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
+		064777F73795F8E7257B6E47 /* HouseholdBudgetUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = D83F6B6E7CD0682243FC786A /* Build configuration list for PBXNativeTarget "HouseholdBudgetUITests" */;
+			buildPhases = (
+				B3E29C4DAD7408ACD66255CE /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				911EF4E14A22CB5A117F715E /* PBXTargetDependency */,
+			);
+			name = HouseholdBudgetUITests;
+			packageProductDependencies = (
+			);
+			productName = HouseholdBudgetUITests;
+			productReference = 1288303682014EF99A273DEC /* HouseholdBudgetUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
 		66D89398FF30235C41A0C4EA /* HouseholdBudgetTests */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = 7D2AF72FFC16CB49EC8C7FFE /* Build configuration list for PBXNativeTarget "HouseholdBudgetTests" */;
@@ -142,6 +200,7 @@
 			buildConfigurationList = FC072E92A9BFCFAED904FC4D /* Build configuration list for PBXNativeTarget "HouseholdBudget" */;
 			buildPhases = (
 				065316CF921A4FAEE305D175 /* Sources */,
+				318E33FF3CA5A7C0A02D3D50 /* Copy the budget website for the demo */,
 				41EC5B46373F5EEC8F97D4BE /* Resources */,
 			);
 			buildRules = (
@@ -164,6 +223,10 @@
 				BuildIndependentTargetsInParallel = YES;
 				LastUpgradeCheck = 1600;
 				TargetAttributes = {
+					064777F73795F8E7257B6E47 = {
+						DevelopmentTeam = "";
+						TestTargetID = DAB0A0110A31265383E7C934;
+					};
 					66D89398FF30235C41A0C4EA = {
 						DevelopmentTeam = "";
 					};
@@ -189,6 +252,7 @@
 			targets = (
 				DAB0A0110A31265383E7C934 /* HouseholdBudget */,
 				66D89398FF30235C41A0C4EA /* HouseholdBudgetTests */,
+				064777F73795F8E7257B6E47 /* HouseholdBudgetUITests */,
 			);
 		};
 /* End PBXProject section */
@@ -199,6 +263,8 @@
 			buildActionMask = 2147483647;
 			files = (
 				07109E450264BE0F189F2FF0 /* Assets.xcassets in Resources */,
+				8B196CA93DD9531936EE357C /* PrivacyInfo.xcprivacy in Resources */,
+				76AA56CB16B6D886177EA59F /* demo.json in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -212,6 +278,28 @@
 		};
 /* End PBXResourcesBuildPhase section */
 
+/* Begin PBXShellScriptBuildPhase section */
+		318E33FF3CA5A7C0A02D3D50 /* Copy the budget website for the demo */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Copy the budget website for the demo";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "set -e\nSITE=\"$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/site\"\nCHART=\"$SRCROOT/../node_modules/chart.js/dist/chart.umd.js\"\nif [ ! -f \"$CHART\" ]; then echo \"error: run npm install in the repo folder first (the demo needs chart.js)\"; exit 1; fi\nrm -rf \"$SITE\"; mkdir -p \"$SITE/vendor\"\nrsync -a --exclude package.json \"$SRCROOT/../public/\" \"$SITE/\"\ncp \"$CHART\" \"$SITE/vendor/chart.js\"\n";
+		};
+/* End PBXShellScriptBuildPhase section */
+
 /* Begin PBXSourcesBuildPhase section */
 		065316CF921A4FAEE305D175 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
@@ -221,6 +309,7 @@
 				95466DCE093545396A261E23 /* App.swift in Sources */,
 				2CB103FFAC496E738FDFD416 /* BudgetView.swift in Sources */,
 				D5832D24BFBB3DD3F3451F96 /* Categorizer.swift in Sources */,
+				61FE6B41EEF9A8A285B15FA4 /* Demo.swift in Sources */,
 				24B325F6A9AD1A344748D41D /* ExpenseForm.swift in Sources */,
 				3D82D478731D776E7ED7F306 /* HomeView.swift in Sources */,
 				64E07BB2ED30F37F6FC946D1 /* OCR.swift in Sources */,
@@ -235,8 +324,17 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				4AC6B5DE9E56F614BFCA0DC6 /* DemoTests.swift in Sources */,
 				B18A8C74E3DA8D8233ED3FFC /* ReceiptParserTests.swift in Sources */,
 				4FF896766C46F6E23057E15F /* ServerRoundTripTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		B3E29C4DAD7408ACD66255CE /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A8FFCCA387DB9AEF04D283CB /* DemoUITests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -247,6 +345,11 @@
 			isa = PBXTargetDependency;
 			target = DAB0A0110A31265383E7C934 /* HouseholdBudget */;
 			targetProxy = E6A94B4A189A196393B55ECF /* PBXContainerItemProxy */;
+		};
+		911EF4E14A22CB5A117F715E /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = DAB0A0110A31265383E7C934 /* HouseholdBudget */;
+			targetProxy = 3424F83A35848B532C200F61 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -286,7 +389,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 2;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -299,7 +402,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 1.0;
+				MARKETING_VERSION = 1.1.6;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -316,9 +419,12 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CODE_SIGN_STYLE = Automatic;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = HouseholdBudget/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Budget;
+				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.finance";
 				INFOPLIST_KEY_NSCameraUsageDescription = "Take pictures of receipts so they can be added to your budget.";
 				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Connect to your Household Budget server on your home network.";
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -356,9 +462,12 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CODE_SIGN_STYLE = Automatic;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = HouseholdBudget/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Budget;
+				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.finance";
 				INFOPLIST_KEY_NSCameraUsageDescription = "Take pictures of receipts so they can be added to your budget.";
 				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Connect to your Household Budget server on your home network.";
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -370,6 +479,40 @@
 				PRODUCT_BUNDLE_IDENTIFIER = "$(BUNDLE_ID_PREFIX).householdbudget";
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		88D442DEB90554D2635815A3 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(BUNDLE_ID_PREFIX).householdbudget.uitests";
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = HouseholdBudget;
+			};
+			name = Release;
+		};
+		938ED9EDA90FAB016528F734 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(BUNDLE_ID_PREFIX).householdbudget.uitests";
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = HouseholdBudget;
 			};
 			name = Debug;
 		};
@@ -408,7 +551,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 2;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
@@ -427,7 +570,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 1.0;
+				MARKETING_VERSION = 1.1.6;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -473,6 +616,15 @@
 			buildConfigurations = (
 				506C9504B36421AA1D15007D /* Debug */,
 				AC95C8DF4CF0190F3DA26658 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		D83F6B6E7CD0682243FC786A /* Build configuration list for PBXNativeTarget "HouseholdBudgetUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				938ED9EDA90FAB016528F734 /* Debug */,
+				88D442DEB90554D2635815A3 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;

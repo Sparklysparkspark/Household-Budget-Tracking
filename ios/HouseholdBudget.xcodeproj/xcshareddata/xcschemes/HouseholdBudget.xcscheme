@@ -36,6 +36,20 @@
                ReferencedContainer = "container:HouseholdBudget.xcodeproj">
             </BuildableReference>
          </BuildActionEntry>
+         <BuildActionEntry
+            buildForTesting = "YES"
+            buildForRunning = "NO"
+            buildForProfiling = "NO"
+            buildForArchiving = "NO"
+            buildForAnalyzing = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "064777F73795F8E7257B6E47"
+               BuildableName = "HouseholdBudgetUITests.xctest"
+               BlueprintName = "HouseholdBudgetUITests"
+               ReferencedContainer = "container:HouseholdBudget.xcodeproj">
+            </BuildableReference>
+         </BuildActionEntry>
       </BuildActionEntries>
    </BuildAction>
    <TestAction
@@ -62,6 +76,17 @@
                BlueprintIdentifier = "66D89398FF30235C41A0C4EA"
                BuildableName = "HouseholdBudgetTests.xctest"
                BlueprintName = "HouseholdBudgetTests"
+               ReferencedContainer = "container:HouseholdBudget.xcodeproj">
+            </BuildableReference>
+         </TestableReference>
+         <TestableReference
+            skipped = "NO"
+            parallelizable = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "064777F73795F8E7257B6E47"
+               BuildableName = "HouseholdBudgetUITests.xctest"
+               BlueprintName = "HouseholdBudgetUITests"
                ReferencedContainer = "container:HouseholdBudget.xcodeproj">
             </BuildableReference>
          </TestableReference>

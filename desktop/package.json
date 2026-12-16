@@ -84,6 +84,9 @@
       "category": "Office",
       "icon": "build/icon.png",
       "maintainer": "Household Budget"
+    },
+    "dmg": {
+      "sign": true
     }
   },
   "homepage": "https://github.com/Sparklysparkspark/Household-Budget-Tracking"

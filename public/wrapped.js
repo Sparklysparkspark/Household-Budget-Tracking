@@ -246,14 +246,18 @@ export function wrapped(data, { year, today } = {}) {
   }
 
   // ----- no-spend days -----
+  // Only the days the records cover: to the last thing entered, not today, so days not entered yet don't count
   const spendDays = new Set(spend.map((t) => t.date));
+  const dated = inYear.map((t) => t.date).filter((d) => d <= lastDay).sort();
+  const coverTo = dated.length ? dated[dated.length - 1] : lastDay;
+  const covered = dayNum(coverTo) - dayNum(first) + 1;
   let free = 0, streak = 0, best = 0, bestEnd = null, cal = '';
-  for (let d = dayNum(first); d <= dayNum(lastDay); d++) {
+  for (let d = dayNum(first); d <= dayNum(coverTo); d++) {
     const iso = new Date(d * DAY).toISOString().slice(0, 10);
     if (spendDays.has(iso)) { streak = 0; cal += '0'; continue; }
     free++; streak++; cal += '1'; if (streak > best) { best = streak; bestEnd = iso; }
   }
-  if (free) S({ id: 'nospend', theme: 1, kicker: 'No-spend days', value: free, fmt: 'int', unit: 'days', title: '', calendar: { start: first, days: cal }, body: `Days the bank saw nothing go out. Your longest run was ${plural(best, 'day')}${bestEnd ? `, ending ${new Date(`${bestEnd}T12:00:00Z`).toLocaleDateString('en-CA', { month: 'long', day: 'numeric', timeZone: 'UTC' })}` : ''}.` });
+  if (free) S({ id: 'nospend', theme: 1, kicker: 'No-spend days', value: free, fmt: 'int', unit: 'days', title: '', calendar: { start: first, days: cal }, body: `Days with nothing spent, counted across the year (not in a row). Your longest run in a row was ${plural(best, 'day')}${bestEnd ? `, ending ${new Date(`${bestEnd}T12:00:00Z`).toLocaleDateString('en-CA', { month: 'long', day: 'numeric', timeZone: 'UTC' })}` : ''}.` });
 
   // ----- coffee, streaming, Amazon, gas, flights -----
   const coffee = spend.filter((t) => COFFEE.test(t.description));
@@ -315,7 +319,7 @@ export function wrapped(data, { year, today } = {}) {
   allTimeSlides(data, all, y, lastDay, names, S);
 
   // ----- personality + summary -----
-  const persona = personality({ cats, topShops, coffee: coffee.length, amazon: amazon.length, flights: flights.length, total, weekendShare, free, days });
+  const persona = personality({ cats, topShops, coffee: coffee.length, amazon: amazon.length, flights: flights.length, total, weekendShare, free, days: covered });
   S({ id: 'persona', theme: 2, kicker: 'Your spending personality', value: null, fmt: 'text', title: persona.name, body: persona.why });
   S({ id: 'summary', theme: 3, kicker: `${y} Wrapped`, value: total, fmt: 'money', title: persona.name, body: 'spent this year', summary: { shops: topShops.slice(0, 5).map((s) => s.name), cats: cats.slice(0, 5).map(([n]) => n), purchases: spend.length, saved: out.slides.find((x) => x.id === 'saved')?.value ?? null, nospend: free } });
   return out;
@@ -330,7 +334,7 @@ function personality({ cats, topShops, coffee, amazon, flights, total, weekendSh
   if (share(/going out|restaurant|dining|dates|entertain/i) > 0.15) return { name: 'The Social Butterfly', why: 'Nights out and good times were a big part of the year.' };
   if (coffee >= 50) return { name: 'The Tea Connoisseur', why: `${coffee} cups of tea from the coffee shop. Steeped in habit.` };
   if (share(/grocer/i) > 0.2) return { name: 'The Home Chef', why: 'Groceries beat eating out. Your kitchen was busy.' };
-  if (free / days > 0.4) return { name: 'The Minimalist', why: `${free} days without spending a cent.` };
+  if (free / days > 0.4) return { name: 'The Minimalist', why: `${free} of ${days} days with no spending at all (not in a row: in total).` };
   if (weekendShare > 0.45) return { name: 'The Weekend Warrior', why: 'Saturday and Sunday did most of the shopping.' };
   return { name: 'The Steady Planner', why: 'No wild swings: a year that went to plan.' };
 }

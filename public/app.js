@@ -3,7 +3,7 @@ import { priceObservations, priceBook, overpaid, storeSavings, unitShow, parseSi
 import { taxPlan } from './tax.js?v=4';
 import { loansToday, loanPayments, payMore, bestTarget, interestPaidIn } from './loans.js?v=2';
 import { incomeByYear, yearOverYear, LADDERS, percentileOf, describePercentile } from './compare.js?v=1';
-import { wrapped } from './wrapped.js?v=5';
+import { wrapped } from './wrapped.js?v=6';
 import { showWrapped } from './wrapped-ui.js?v=5';
 
 const $ = (s, el = document) => el.querySelector(s);

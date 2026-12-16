@@ -22,6 +22,35 @@ What it does better than the sheet:
   The iPhone app (see [ios/README.md](ios/README.md)) reads receipts on the phone.
 - **Two logins**, with who-changed-what recorded.
 
+## Download
+
+Get the app for your computer and your phone. Your budget is kept on your own computer;
+nothing is sent anywhere else.
+
+| | Download |
+|---|---|
+| Mac (Apple chip: M1 and newer) | [Household-Budget-Mac-AppleChip.dmg](https://github.com/Sparklysparkspark/Household-Budget-Tracking/releases/latest/download/Household-Budget-Mac-AppleChip.dmg) |
+| Mac (Intel) | [Household-Budget-Mac-Intel.dmg](https://github.com/Sparklysparkspark/Household-Budget-Tracking/releases/latest/download/Household-Budget-Mac-Intel.dmg) |
+| Windows | [Household-Budget-Windows-Setup.exe](https://github.com/Sparklysparkspark/Household-Budget-Tracking/releases/latest/download/Household-Budget-Windows-Setup.exe) |
+| Linux (any) | [Household-Budget-Linux.AppImage](https://github.com/Sparklysparkspark/Household-Budget-Tracking/releases/latest/download/Household-Budget-Linux.AppImage) |
+| Linux (Debian, Ubuntu) | [Household-Budget-Linux.deb](https://github.com/Sparklysparkspark/Household-Budget-Tracking/releases/latest/download/Household-Budget-Linux.deb) |
+| Android phone | [Household-Budget-Android.apk](https://github.com/Sparklysparkspark/Household-Budget-Tracking/releases/latest/download/Household-Budget-Android.apk) |
+
+All versions: [Releases](https://github.com/Sparklysparkspark/Household-Budget-Tracking/releases).
+
+**Setting up**
+
+1. Install the computer app and open it. Pick a username and password for yourself.
+2. **Windows:** if it says "Windows protected your PC", click **More info**, then **Run anyway**.
+   **Linux AppImage:** right-click it, Properties, allow it to run as a program (or `chmod +x`), then open it.
+3. To add a phone: in the computer app go to **Settings**, **Phones**, **Pair a phone**, then scan
+   the code with the phone app. The phone must be on the same Wi-Fi as the computer (or both on Tailscale).
+4. **Android:** open the `.apk` on the phone. If asked, allow your browser or Files app to
+   "install unknown apps". Android 8 or newer.
+5. Keep the computer app running (closing the window leaves it in the tray, or the Dock on a Mac)
+   so your phone can send receipts. Receipts scanned while away are saved on the phone and sent
+   when it can reach the computer again.
+
 ## Run it
 
 - On TrueNAS: see [deploy/TRUENAS.md](deploy/TRUENAS.md).

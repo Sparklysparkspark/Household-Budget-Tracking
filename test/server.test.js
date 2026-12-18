@@ -612,3 +612,24 @@ test('adding a business links the income category with the same name', async () 
   assert.equal(cat.business, 1);
   await req(`/api/entities/${e.body.id}`, { method: 'DELETE' });
 });
+
+test('instalment reminders are for the signed-in person, and only with a business of their own', async () => {
+  const year = new Date().getFullYear();
+  await req('/api/categories', { method: 'POST', body: { name: 'Reminder Client', kind: 'income', role: 'earned' } });
+  const e = await req('/api/entities', { method: 'POST', body: { name: 'REMINDER CLIENT' } });
+  const cat = (await req('/api/data')).body.categories.find((c) => c.entity === e.body.id);
+  await req('/api/transactions', { method: 'POST', body: { date: `${year}-01-10`, description: 'Client pay', amount: 90000, kind: 'income', category_id: cat.id } });
+  for (const y of [year - 1, year - 2]) assert.equal((await req('/api/tax-items', { method: 'POST', body: { kind: 'tax_owing', year: y, amount: 6000 } })).status, 200);
+  const r = (await req('/api/reminders')).body.reminders;
+  assert.ok(r.length > 0);
+  const today = new Date().toLocaleDateString('en-CA');
+  for (const x of r) { assert.ok(x.due >= today); assert.match(x.title, /^Tax instalment due /); assert.ok(x.minimum >= 0); }
+  // someone else signed in gets none
+  const saved = cookie;
+  await req('/api/users', { method: 'POST', body: { username: 'second', displayName: 'Second', password: 'long-enough-pw' } });
+  cookie = '';
+  await req('/api/login', { method: 'POST', body: { username: 'second', password: 'long-enough-pw' } });
+  assert.deepEqual((await req('/api/reminders')).body.reminders, []);
+  cookie = saved;
+  await req(`/api/entities/${e.body.id}`, { method: 'DELETE' });
+});

@@ -663,6 +663,7 @@ export const TAX_ITEM_KINDS = [
   ['moving_transport', 'Moving: movers, truck rental, truck fuel, storage'], ['moving_vehicle', 'Moving: driving your own vehicle (km × CRA rate)'],
   ['moving_meals', 'Moving: meals on the way'], ['moving_lodging', 'Moving: hotels and temporary living'], ['moving_other', 'Moving: other (lease cancellation, utility hookups…)'],
   ['instalment', 'Tax instalment paid to the CRA'], ['tuition_carry', 'Unused tuition carried in (federal, from your last notice of assessment)'], ['residence', 'Moved to a province (lived and worked there from this date)'],
+  ['tax_owing', 'Net tax owing on a notice of assessment (for instalments)'],
 ];
 export const taxKindLabel = (k) => (TAX_ITEM_KINDS.find((x) => x[0] === k) || [k, k])[1];
 /** Where someone lived on a date, from their "moved to" items: null when it's before the first one. */

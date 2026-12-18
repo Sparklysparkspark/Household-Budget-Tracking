@@ -77,6 +77,7 @@ class Api private constructor(context: Context) {
         const val SESSION_COOKIE = "hf_session"
     }
 
+    private val appContext: Context = context
     private val prefs: SharedPreferences = context.getSharedPreferences("budget", Context.MODE_PRIVATE)
     val store = OfflineStore(context)
 
@@ -153,6 +154,7 @@ class Api private constructor(context: Context) {
 
     /** The device was removed on the computer, or the session ran out: back to the sign-in screen. */
     private fun signedOut() {
+        Reminders.clear(appContext)
         userName = null
         sessionToken = null
         prefs.edit().remove("userName").apply()
@@ -238,6 +240,20 @@ class Api private constructor(context: Context) {
         offline = true
         val where = if (p.name.isNotBlank()) p.name else "the budget computer"
         throw ApiException.Server("Couldn't reach $where. Make sure this phone is on the same Wi-Fi as it, or connected to Tailscale, and that the Budget app is open there.")
+    }
+
+    /**
+     * Fetch this person's tax instalment reminders and schedule them on the phone; returns how many there are.
+     * Signed out: none. Away from home (or an older server without reminders): the ones already scheduled stay.
+     */
+    suspend fun refreshReminders(): Int {
+        if (base == null || sessionToken == null) { Reminders.clear(appContext); return 0 }
+        return try {
+            val list = json.decodeFromString(RemindersReply.serializer(), request("/api/reminders")).reminders
+            Reminders.schedule(appContext, list)
+            Reminders.keepFresh(appContext)
+            list.size
+        } catch (e: ApiException.NotSignedIn) { 0 } catch (e: Exception) { -1 }
     }
 
     suspend fun logout() {

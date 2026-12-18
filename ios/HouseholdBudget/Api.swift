@@ -210,8 +210,19 @@ final class Api: ObservableObject {
         await checkSession()
     }
 
+    /// Fetch this person's tax instalment reminders and schedule them on the phone. Signed out: none.
+    /// Away from home (or an older server without reminders): the ones already scheduled stay.
+    func refreshReminders(ask: Bool = true) async {
+        guard !demo, base != nil, userName != nil else { if !demo { await Reminders.clear() }; return }
+        do {
+            let r = try JSONDecoder().decode(RemindersReply.self, from: try await request("/api/reminders"))
+            await Reminders.schedule(r.reminders, ask: ask)
+        } catch ApiError.notSignedIn { await Reminders.clear() } catch {}
+    }
+
     func logout() async {
         if demo { demo = false; UserDefaults.standard.set(false, forKey: "demo"); userName = nil; return }
+        await Reminders.clear()
         _ = try? await request("/api/logout", method: "POST", json: [String: String]())
         userName = nil
         UserDefaults.standard.removeObject(forKey: "userName")

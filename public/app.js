@@ -1,9 +1,10 @@
-import { gstReturn, gstReg, ITC_RULES, lifeOf, guessLife, shopName, localDay, addDay, formsFor, PROVINCES, businessReport, taxSummary, personalTax, TAX_ITEM_KINDS, taxKindLabel, T2125_LINES, CCA_CLASSES, lineLabel, classLabel, splitGroceryBudget, buildModel, recurring, enrich, money, MONTHS, flowPart } from './finance.js?v=20';
+import { gstReturn, gstReg, ITC_RULES, lifeOf, guessLife, shopName, localDay, addDay, formsFor, PROVINCES, businessReport, taxSummary, personalTax, TAX_ITEM_KINDS, taxKindLabel, T2125_LINES, CCA_CLASSES, lineLabel, classLabel, splitGroceryBudget, buildModel, recurring, enrich, money, MONTHS, flowPart } from './finance.js?v=21';
 import { priceObservations, priceBook, overpaid, storeSavings, unitShow, parseSize, prefKey, STAPLES, WEIGHED } from './prices.js?v=1';
-import { taxPlan } from './tax.js?v=4';
+import { taxPlan } from './tax.js?v=5';
+import { upcomingInstalments } from './instalments.js?v=1';
 import { loansToday, loanPayments, payMore, bestTarget, interestPaidIn } from './loans.js?v=2';
 import { incomeByYear, yearOverYear, LADDERS, percentileOf, describePercentile } from './compare.js?v=1';
-import { wrapped } from './wrapped.js?v=6';
+import { wrapped } from './wrapped.js?v=7';
 import { showWrapped } from './wrapped-ui.js?v=6';
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -96,6 +97,27 @@ async function boot() {
   state.me = s.user;
   $('#auth').hidden = true; $('#app').hidden = false;
   await reload();
+  startDesktopReminders();
+}
+// desktop app: tax instalment reminders as notifications, a week before each due date (the phone apps schedule their own)
+let reminderTimer = null;
+function startDesktopReminders() {
+  if (!/Electron\//.test(navigator.userAgent) || typeof Notification === 'undefined' || reminderTimer) return;
+  const check = async () => {
+    let list;
+    try { ({ reminders: list } = await api('/api/reminders')); } catch { return; }
+    const today = localDay();
+    for (const r of list) {
+      const key = `hf-reminded:${state.me?.id}:${r.id}`;
+      if (r.remindOn > today || r.due < today || localStorage.getItem(key)) continue;
+      if (Notification.permission === 'default') await Notification.requestPermission();
+      if (Notification.permission !== 'granted') return;
+      new Notification(r.title, { body: r.body });
+      localStorage.setItem(key, '1');
+    }
+  };
+  check();
+  reminderTimer = setInterval(check, 3600e3);
 }
 function showAuth(setup = false) {
   $('#app').hidden = true; $('#auth').hidden = false;
@@ -117,7 +139,7 @@ $('#authForm').addEventListener('submit', async (e) => {
 });
 setPrivate(!!localStorage.getItem('hf-private'));
 $('#privacyBtn').onclick = () => setPrivate(!document.body.classList.contains('private'));
-$('#logoutBtn').onclick = async () => { await post('/api/logout', {}); location.hash = ''; showAuth(); };
+$('#logoutBtn').onclick = async () => { await post('/api/logout', {}); clearInterval(reminderTimer); reminderTimer = null; location.hash = ''; showAuth(); };
 
 // ---------- load & render ----------
 async function reload() {
@@ -1630,7 +1652,8 @@ function personalCard(filer, year) {
       <p class="meta">${kind === 'moving_vehicle' ? 'Driving your own vehicle: the CRA publishes a cents-per-km rate for each province every year (search "moving expenses kilometre rates"); use the rate for the province the drive started in. That rate covers your own car\'s gas, so don\'t also add that gas.'
         : kind === 'residence' ? 'Add one for the province you lived in before the move (any date on or before Jan 1) and one for the day you moved. The checklist uses them to split business income between provinces.'
         : kind.startsWith('moving_') ? 'Moving costs count when you moved at least 40 km closer to where you work (for you, the home office). They can only be deducted from income earned at the new home.'
-        : kind === 'instalment' ? 'Payments you sent the CRA during the year toward this year\'s tax. They come off what you owe.' : 'Contributions made by Dec 31 count for this year. Keep the confirmation; the bank also sends a tax slip.'}</p>
+        : kind === 'instalment' ? 'Payments you sent the CRA toward this year\'s tax. They come off what you owe, and the instalment reminders count them.'
+        : kind === 'tax_owing' ? 'From the notice of assessment for this tax year: "Total payable" (line 43500) minus "Total income tax deducted" (line 43700). Leave the date blank. The instalment reminders use the last two years to work out what the CRA expects.' : 'Contributions made by Dec 31 count for this year. Keep the confirmation; the bank also sends a tax slip.'}</p>
     </div>`;
 }
 function bindPersonal(filer, year) {
@@ -1646,6 +1669,20 @@ function bindPersonal(filer, year) {
     const id = state.taxEdit;
     act(async () => { if (id) await patch(`/api/tax-items/${id}`, body); else await post('/api/tax-items', body); state.taxEdit = null; state.taxKind = null; await reload(); }, id ? 'Saved' : 'Added');
   };
+}
+// the next tax instalment, shown with this year's estimate
+function instalmentNote(filer, year) {
+  const today = localDay();
+  if (year !== +today.slice(0, 4)) return '';
+  const x = upcomingInstalments(state.data, { person: filer.id, today, count: 1 })[0];
+  if (!x) return '';
+  const up = (n) => m0(Math.ceil(n)), more = x.share - x.minimum >= 1;
+  const what = x.minimum >= 1
+    ? `pay at least <b>${up(x.minimum)}</b> to avoid interest${more ? `. About <b>${up(x.share)}</b> keeps the next April bill small` : ''}`
+    : `you've paid enough to avoid interest. About <b>${up(x.share)}</b> more keeps the next April bill small`;
+  return `<h3>Next tax instalment</h3>
+        <p><b>${fmtDate(x.due)}</b>, toward ${x.year}: ${what}.</p>
+        <p class="meta">The phone and desktop apps remind you a week before. Add each payment above as "Tax instalment paid to the CRA" so the amounts stay right. To avoid interest the app follows the CRA's rule (the smallest of its three ways of counting), using last year's tax from "Net tax owing" items or the app's own estimate.</p>`;
 }
 // estimated tax for the year, from the business numbers and personal items
 function taxCard(filer, year) {
@@ -1673,6 +1710,7 @@ function taxCard(filer, year) {
         <h3>Set aside</h3>
         <p><b>${pct(p.rate, 1)}</b> of every business payment. So far this year that's <b>${m2(p.setAsideSoFar)}</b> of ${m2(p.gross)} received.</p>
         <p class="meta">Each extra dollar of business income costs about ${pct(E.marginal)} in tax and CPP; each extra dollar of FHSA or RRSP saves about ${pct(Math.max(0, E.marginal - (E.net < 85000 ? 0.119 : 0)))}.</p>
+        ${instalmentNote(filer, year)}
         ${p.missingTuition ? '<p class="notice">Got unused tuition? Add "Unused tuition carried in" above, from your last notice of assessment. It can cut your federal tax a lot.</p>' : ''}
         ${p.tuitionStale ? `<p class="notice">The unused tuition on file is from ${p.personal.tuition.year}. Add this year's amount from your latest notice of assessment; until then it isn't counted.</p>` : ''}
         <p class="meta">Counts federal and provincial tax and CPP on business income, the FHSA, RRSP and moving costs listed above, unused federal tuition, and interest on student loans from the Loans page. Leaves out other income (interest, investments), other credits, and the B.C. low-income reduction, so the real figure can differ by a few hundred dollars.</p>

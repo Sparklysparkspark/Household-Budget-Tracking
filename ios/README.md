@@ -30,6 +30,11 @@ press Run again. Your sign-in and data aren't affected.
   website's **Receipts** tab (the bank may not have posted it yet).
 - Change an item's kind (e.g. "Pantry" to "Snacks") on the website once and
   that item is sorted that way from then on.
+- **Tax instalment reminders**: if you need to pay instalments, the app asks to
+  send notifications and schedules one for 9 am a week before each due date,
+  with the amounts. They're refreshed each time the app opens (and now and then
+  in the background), and removed when you sign out. Record payments on the
+  website (Business, Personal tax items) so the amounts stay right.
 
 ## The demo
 
@@ -65,3 +70,8 @@ TEST_RUNNER_HF_SERVER=http://localhost:8091 TEST_RUNNER_HF_USER=test TEST_RUNNER
   xcodebuild test -project HouseholdBudget.xcodeproj -scheme HouseholdBudget \
   -destination 'platform=iOS Simulator,name=iPhone 17 Pro'
 ```
+
+With a test server that has someone with a business (e.g. `node scripts/demo-data.mjs`, user `alex`), the
+reminder tests check the whole path: `RemindersUITests` signs in and taps Allow on the notifications
+question, then `RemindersServerTests` (run it after, as its own `-only-testing`) checks the reminders were
+scheduled for 9 am a week before each due date and that signing out removes them.

@@ -48,6 +48,9 @@ targets:
     info:
       path: HouseholdBudget/Info.plist
       properties:
+        # tax instalment reminders: iOS wakes the app now and then to refresh their amounts
+        UIBackgroundModes: [fetch]
+        BGTaskSchedulerPermittedIdentifiers: [com.householdbudget.reminders]
         NSAppTransportSecurity:
           # The server is reached over Tailscale (already encrypted) or your home network, by plain http.
           NSAllowsArbitraryLoads: true

@@ -1,11 +1,13 @@
 package com.householdbudget.app
 
+import android.Manifest
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Arrangement
@@ -49,6 +51,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -62,10 +65,21 @@ import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private val api by lazy { Api.get(this) }
+    private val askToNotify = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
+
+    /** Refresh this person's reminders; the first time there are some, ask to allow notifications. */
+    private suspend fun refreshReminders() {
+        if (api.refreshReminders() <= 0 || Reminders.canNotify(this) || Build.VERSION.SDK_INT < 33) return
+        val prefs = getSharedPreferences("budget", Context.MODE_PRIVATE)
+        if (prefs.getBoolean("askedToNotify", false)) return
+        prefs.edit().putBoolean("askedToNotify", true).apply()
+        askToNotify.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
     private var retryJob: Job? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
@@ -82,6 +96,9 @@ class MainActivity : ComponentActivity() {
             }
         }
         runCatching { cm.registerDefaultNetworkCallback(cb); networkCallback = cb }
+
+        // signing in (or someone else signing in) brings that person's reminders; signing out takes them away
+        lifecycleScope.launch { snapshotFlow { api.userName }.distinctUntilChanged().collect { if (it != null) refreshReminders() } }
     }
 
     override fun onResume() {
@@ -91,6 +108,7 @@ class MainActivity : ComponentActivity() {
         retryJob?.cancel()
         retryJob = lifecycleScope.launch {
             api.sendPending()
+            refreshReminders()
             while (true) {
                 delay(60_000)
                 if (api.pending.isNotEmpty()) api.sendPending()

@@ -7,6 +7,11 @@ struct HouseholdBudgetApp: App {
         WindowGroup {
             RootView().environmentObject(api)
         }
+        // now and then, refresh the instalment reminders' amounts without the app being opened
+        .backgroundTask(.appRefresh(Reminders.refreshTask)) {
+            await api.refreshReminders(ask: false)
+            Reminders.scheduleBackgroundRefresh()
+        }
     }
 }
 
@@ -25,13 +30,16 @@ struct RootView: View {
                 }
             }
         }
-        .task { await api.checkSession(); checked = true; await api.sendPending() }
-        // coming back to the app: try to send anything that was scanned offline
+        .task { await api.checkSession(); checked = true; await api.sendPending(); await api.refreshReminders() }
+        // coming back to the app: try to send anything that was scanned offline, and refresh the reminders
         .onChange(of: phase) { _, p in
-            if p == .active { Task { await api.sendPending() } }
+            if p == .active { Task { await api.sendPending(); await api.refreshReminders() } }
+            if p == .background { Reminders.scheduleBackgroundRefresh() }
             api.keepRetrying(p == .active && !api.pending.isEmpty)
         }
         .onChange(of: api.pending.count) { _, n in api.keepRetrying(phase == .active && n > 0) }
+        // signing in (or someone else signing in) brings that person's reminders; signing out takes them away
+        .onChange(of: api.userName) { _, _ in Task { await api.refreshReminders() } }
     }
 }
 

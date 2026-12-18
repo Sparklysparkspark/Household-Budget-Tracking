@@ -132,7 +132,7 @@ function cleanLoan(b) {
 
 const validPassword = (pw) => typeof pw === 'string' && pw.length >= 10 && pw.length <= 200;
 
-const TAX_KINDS = ['fhsa', 'rrsp', 'moving_transport', 'moving_vehicle', 'moving_meals', 'moving_lodging', 'moving_other', 'instalment', 'residence', 'tuition_carry'];
+const TAX_KINDS = ['fhsa', 'rrsp', 'moving_transport', 'moving_vehicle', 'moving_meals', 'moving_lodging', 'moving_other', 'instalment', 'residence', 'tuition_carry', 'tax_owing'];
 function cleanTaxItem(b) {
   const kind = String(b.kind || '');
   if (!TAX_KINDS.includes(kind)) throw bad('Pick what kind of item it is');
@@ -181,6 +181,10 @@ function cleanAsset(b) {
   if (doc_id != null && !db.prepare('SELECT 1 FROM documents WHERE id = ?').get(doc_id)) throw bad('That document no longer exists');
   return { name, date, cost, pct, cls, months, gst, reg_value, claim_from: claim_from === bought ? null : claim_from, entity, doc_id, note: String(b.note || '').slice(0, 1000) };
 }
+
+// the instalment rules live with the website's tax code, so the page and the reminders always agree
+let instalmentsLoad = null;
+const instalmentsModule = () => (instalmentsLoad ||= import(require('url').pathToFileURL(path.join(ROOT, 'public', 'instalments.js')).href));
 
 // ---------- data ----------
 // each transaction carries the key its shop name is stored under (same matching as the category guesses)
@@ -359,6 +363,11 @@ async function api(req, res, p, user) {
   }
   const m = req.method;
   if (p === '/api/data' && m === 'GET') return send(res, 200, loadAll(user));
+  // tax instalment reminders for whoever is signed in (the phone apps schedule them as notifications)
+  if (p === '/api/reminders' && m === 'GET') {
+    const { upcomingInstalments } = await instalmentsModule();
+    return send(res, 200, { reminders: upcomingInstalments(loadAll(user), { person: user.id, today: new Date().toLocaleDateString('en-CA') }) });
+  }
 
   if (p === '/api/transactions' && m === 'POST') {
     const b = await json(req);

@@ -96,6 +96,10 @@ expenses (T2125), equipment write-offs (CCA), working from home, moving costs, F
 interest on student loans. Alberta and British Columbia for now. It's an estimate to plan with,
 not tax advice.
 
+If you owe enough to pay tax instalments, the phone and desktop apps remind you a week before each
+one is due, with the least you can pay to avoid interest (by the CRA's own rules) and the amount that
+keeps April's bill small. Each person only gets reminders for their own business.
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="./docs/img/tax-dark.jpg">
   <img src="./docs/img/tax.jpg" alt="Estimated tax for the year and the filing checklist">

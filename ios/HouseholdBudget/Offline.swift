@@ -143,6 +143,10 @@ final class SavedSiteHandler: NSObject, WKURLSchemeHandler {
         var status = 200, mime = OfflineSite.mime(path), body: Data
         if method == "GET", let d = try? Data(contentsOf: OfflineSite.file(for: path)) {
             body = d
+        } else if method == "GET", !path.hasPrefix("/api/"), let f = DemoSiteHandler.file(path), let d = try? Data(contentsOf: f) {
+            // a website file missing from the saved copy (saved before the website added it): the copy
+            // built into the app stands in, so one missing script doesn't leave the page blank
+            body = d
         } else {
             status = path.hasPrefix("/api/") ? 503 : 404; mime = "application/json"
             let msg = method == "GET" ? "That isn't saved on this phone. Connect to home to see it." : "You're offline, so changes can't be saved. Connect to home (or Tailscale) and try again."

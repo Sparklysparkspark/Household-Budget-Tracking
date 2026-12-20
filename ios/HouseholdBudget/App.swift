@@ -32,7 +32,8 @@ struct RootView: View {
         }
         .task {
             // someone signed in before: open straight away on what's saved, and check with the server behind it
-            if api.demo || UserDefaults.standard.string(forKey: "userName") != nil { api.userName = api.demo ? "Alex (demo)" : UserDefaults.standard.string(forKey: "userName"); checked = true }
+            let saved = UserDefaults.standard.string(forKey: "userName").flatMap { $0.isEmpty ? nil : $0 }
+            if api.demo || saved != nil { api.userName = api.demo ? "Alex (demo)" : saved; checked = true }
             await api.checkSession(); checked = true
             api.watch(phase == .active)
             await api.sendPending(); await api.refreshReminders()

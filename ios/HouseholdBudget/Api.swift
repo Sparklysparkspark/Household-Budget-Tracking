@@ -241,7 +241,7 @@ final class Api: ObservableObject {
     func checkSession() async {
         if demo { userName = "Alex (demo)"; link = .online; return }
         guard base != nil else { link = .offline; return }
-        if userName == nil { userName = UserDefaults.standard.string(forKey: "userName") }
+        if userName == nil { userName = UserDefaults.standard.string(forKey: "userName").flatMap { $0.isEmpty ? nil : $0 } }
         guard await probe(force: true) else { return }
         do {
             let s = try JSONDecoder().decode(SessionInfo.self, from: try await request("/api/session"))

@@ -2024,7 +2024,7 @@ function renderSettings() {
       <h3 style="margin-top:14px">Your province</h3>
       <p class="meta">Picks the provincial tax form and sales tax notes. Only the province is stored, not your address.</p>
       <p><select id="myProvince" aria-label="Province"><option value="">Not set</option>${Object.entries(PROVINCES).map(([k, n]) => `<option value="${k}" ${d.users.find((u) => u.id === state.me.id)?.province === k ? 'selected' : ''}>${n}</option>`).join('')}</select>
-        ${d.users.filter((u) => u.id !== state.me.id).map((u) => `<span class="meta"> · ${esc(u.display_name)}: ${u.province ? PROVINCES[u.province] : 'not set'} (they set their own)</span>`).join('')}</p>
+        ${d.users.filter((u) => u.id !== state.me.id).map((u) => `<span class="meta" style="display:block;margin-top:4px">${esc(u.display_name)}: ${u.province ? PROVINCES[u.province] : 'not set'} (they set their own)</span>`).join('')}</p>
       <h3 style="margin-top:14px">Working from home and part-business costs</h3>
       <p class="meta">Count part of a whole category: e.g. 10% of Rent and Utilities if your office is 10% of your home (business-use-of-home, line 9945), or 50% of Internet (line 9220). Every purchase in the category is counted at that share.</p>
       ${(d.shares || []).length ? `<div class="table-wrap"><table class="cats"><thead><tr>${(d.entities || []).length > 1 ? '<th class="left">Business</th>' : ''}<th class="left">Category</th><th>Business share</th><th class="left">When</th><th class="left">Goes on</th><th></th></tr></thead><tbody>
@@ -2142,7 +2142,7 @@ function loanForm(l = {}) {
     <label class="field">Bank payments say<input name="match" maxlength="120" placeholder="e.g. NSLSC" value="${esc(l.match || '')}"></label>
     <label class="field">Whose loan<select name="owner">${userOpts(l.id ? l.owner : state.me?.id, 'Nobody in particular')}</select></label>
     <label class="check"><input type="checkbox" name="floating" ${l.floating ? 'checked' : ''}> Floating rate</label>
-    <label class="check" style="grid-column:span 2"><input type="checkbox" name="student" ${(l.id ? l.student : true) ? 'checked' : ''}> Government student loan (its interest is a tax credit)</label>
+    <label class="check" style="grid-column:1 / -1"><input type="checkbox" name="student" ${(l.id ? l.student : true) ? 'checked' : ''}> Government student loan (its interest is a tax credit)</label>
     <p class="meta wide">"Bank payments say": words from the payment's description in your bank imports (separate several with commas). The app takes each one found after the "as of" date off the balance.</p>
     <p class="wide"><button class="btn small primary">${l.id ? 'Save' : 'Add loan'}</button> ${l.id ? `<button type="button" class="btn small ghost" data-loancancel>Cancel</button> <button type="button" class="btn small ghost danger" data-loandel="${l.id}">Delete loan</button>` : ''}</p>
   </form>`;
@@ -2221,7 +2221,7 @@ function renderLoans() {
       { label: `Paying ${m0(monthly)}`, data: [owing, ...base.schedule.map((s) => s.total)], borderColor: css('--series-1'), backgroundColor: css('--series-1'), borderWidth: 2, pointRadius: 0, pointHoverRadius: 4 },
       ...(chosen ? [{ label: `Paying ${m0(monthly + chosen.extra)}`, data: [owing, ...lbl.map((_, i) => (i < withExtra.length ? withExtra[i].total : i === withExtra.length ? 0 : null))], borderColor: css('--series-2'), backgroundColor: css('--series-2'), borderWidth: 2, pointRadius: 0, pointHoverRadius: 4 }] : []),
     ] },
-    options: chartOpts({ x: { ticks: { color: css('--text-secondary'), autoSkip: true, maxTicksLimit: 10, maxRotation: 0 } } }),
+    options: chartOpts({ x: { ticks: { color: css('--text-secondary'), autoSkip: true, autoSkipPadding: 16, maxTicksLimit: 10, maxRotation: 0 } } }),
   });
   bindLoans(el);
 }

@@ -47,8 +47,10 @@ tr.transfer td { color: var(--text-tertiary); }
 .insight.reimb { border-left: 3px solid var(--series-2); }
 dialog.sheet { width: min(760px, 96vw); max-height: 92vh; overflow: auto; }
 .field.wide { grid-column: 1 / -1; }
-fieldset.flow, fieldset.splitset { border: 1px solid var(--border); border-radius: 8px; margin: 12px 0; padding: 10px 12px; }
-fieldset.flow legend, fieldset.splitset legend { font-weight: 600; padding: 0 4px; }
+fieldset.flow, fieldset.splitset, fieldset.bigset, fieldset.bizset { border: 1px solid var(--border); border-radius: 8px; margin: 12px 0; padding: 10px 12px; }
+fieldset.flow legend, fieldset.splitset legend, fieldset.bigset legend, fieldset.bizset legend { font-weight: 600; padding: 0 4px; }
+/* the checklist's grey hints wrap instead of pushing the amounts out of the card */
+#bzChecklist td.left { white-space: normal; }
 .receipt-mini { margin: 10px 0; display: flex; gap: 8px; flex-wrap: wrap; }
 .receipt-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; margin-top: 10px; }
 .receipt-card { display: flex; gap: 10px; text-align: left; background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; padding: 8px; color: inherit; font: inherit; cursor: pointer; }

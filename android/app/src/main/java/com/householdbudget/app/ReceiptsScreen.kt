@@ -40,7 +40,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.TextButton
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
@@ -88,6 +91,7 @@ fun ReceiptsScreen(api: Api) {
     var addingExpense by remember { mutableStateOf(false) }
     var hide by remember { mutableStateOf(api.hideAmounts) }
     var accountMenu by remember { mutableStateOf(false) }
+    var addresses by remember { mutableStateOf(false) }
 
     suspend fun load() {
         try { receipts = api.receipts(); error = null }
@@ -141,6 +145,7 @@ fun ReceiptsScreen(api: Api) {
     // again when the server is back, and after waiting receipts were sent
     LaunchedEffect(api.onlineCount, api.sentCount) { load() }
 
+    if (addresses) AddressesDialog(api) { addresses = false }
     Scaffold(topBar = {
         TopAppBar(
             title = { Text("Receipts") },
@@ -151,7 +156,7 @@ fun ReceiptsScreen(api: Api) {
                     IconButton(onClick = { accountMenu = true }) { Icon(Icons.Default.AccountCircle, "Account") }
                     DropdownMenu(accountMenu, { accountMenu = false }) {
                         DropdownMenuItem(text = { Text("Signed in as ${api.userName ?: ""}") }, onClick = {}, enabled = false)
-                        DropdownMenuItem(text = { Text(api.serverURL.removePrefix("http://")) }, onClick = {}, enabled = false)
+                        DropdownMenuItem(text = { Text("Server addresses") }, onClick = { accountMenu = false; addresses = true })
                         DropdownMenuItem(text = { Text("Sign out", color = MaterialTheme.colorScheme.error) }, onClick = {
                             accountMenu = false; scope.launch { api.logout() }
                         })
@@ -265,4 +270,36 @@ fun ReceiptsScreen(api: Api) {
 @Composable
 fun SectionTitle(text: String) {
     Text(text, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 8.dp))
+}
+
+/**
+ * Where the phone looks for your budget: the address in use and the others it tries (home network, Tailscale).
+ * All are tried at once and whichever answers is used, so it switches on its own.
+ */
+@Composable
+fun AddressesDialog(api: Api, onDone: () -> Unit) {
+    var adding by remember { mutableStateOf("") }
+    AlertDialog(onDismissRequest = onDone, confirmButton = { TextButton(onClick = onDone) { Text("Done") } },
+        dismissButton = { TextButton(onClick = { api.retry() }) { Text("Check now") } },
+        title = { Text("Server addresses") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(when (api.link) { Link.Online -> "Connected"; Link.Checking -> "Connecting…"; Link.Offline -> "Can't reach your budget" }, fontWeight = FontWeight.SemiBold)
+                Text("In use", style = MaterialTheme.typography.labelMedium)
+                Text(api.serverURL.ifEmpty { "None" })
+                Text("Also tried", style = MaterialTheme.typography.labelMedium)
+                if (api.fallbacks.isEmpty()) Text("None yet", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                for (a in api.fallbacks) Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(a, Modifier.weight(1f))
+                    IconButton(onClick = { api.removeAddress(a) }) { Icon(Icons.Default.Delete, "Remove $a") }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(adding, { adding = it }, Modifier.weight(1f), singleLine = true, label = { Text("Add an address") },
+                        placeholder = { Text("nas.your-tailnet.ts.net:30080") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
+                    TextButton(onClick = { api.addAddress(adding); adding = "" }, enabled = adding.isNotBlank()) { Text("Add") }
+                }
+                Text("When the address in use doesn't answer, these are tried too, all at once, and the first that answers is used. Add your Tailscale address (the NAS's Tailscale name or 100.x.x.x address, with :30080) and the app switches to it on its own when you're away from home, and back at home.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        })
 }

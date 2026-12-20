@@ -1,4 +1,5 @@
 import Foundation
+import WebKit
 import Network
 import UIKit
 
@@ -154,8 +155,19 @@ final class Api: ObservableObject {
     /// Other addresses the paired computer gave, tried when the main one doesn't answer.
     private var fallbacks: [String] {
         get { UserDefaults.standard.stringArray(forKey: "fallbackURLs") ?? [] }
-        set { UserDefaults.standard.set(Array(newValue.prefix(8)), forKey: "fallbackURLs") }
+        set { objectWillChange.send(); UserDefaults.standard.set(Array(newValue.prefix(8)), forKey: "fallbackURLs") }
     }
+    /// The other addresses tried when the one in use doesn't answer (Settings: Server addresses).
+    var otherAddresses: [String] { fallbacks.filter { $0 != serverURL } }
+    /// Add an address by hand, like the Tailscale one (nas.tailnet.ts.net:30080 or 100.x.x.x:30080).
+    func addAddress(_ text: String) {
+        var a = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !a.isEmpty else { return }
+        if !a.contains("://") { a = "http://" + a }
+        while a.hasSuffix("/") { a.removeLast() }
+        fallbacks = Self.merge(current: serverURL, saved: fallbacks, learned: [a])
+    }
+    func removeAddress(_ a: String) { fallbacks = fallbacks.filter { $0 != a } }
 
     /// The first of these addresses to answer, all tried at the same time; nil when none does within the timeout.
     nonisolated static func firstAnswering(_ addresses: [String], answers: @escaping @Sendable (String) async -> Bool = Api.answers) async -> String? {
@@ -189,7 +201,7 @@ final class Api: ObservableObject {
         userName = r.user.display_name
         UserDefaults.standard.set(userName, forKey: "userName")
     }
-    nonisolated private static let quick: URLSession = {
+    nonisolated static let quick: URLSession = {
         let c = URLSessionConfiguration.default
         c.timeoutIntervalForRequest = 3; c.timeoutIntervalForResource = 4; c.waitsForConnectivity = false
         return URLSession(configuration: c)
@@ -270,13 +282,27 @@ final class Api: ObservableObject {
         } catch ApiError.notSignedIn { await Reminders.clear() } catch {}
     }
 
+    /// Signed out on the phone at once. The server is told in the background, and only waited on for a few
+    /// seconds: when it can't be reached, signing out mustn't hang (the sign-in is gone from the phone anyway).
     func logout() async {
         if demo { demo = false; UserDefaults.standard.set(false, forKey: "demo"); userName = nil; return }
-        await Reminders.clear()
-        _ = try? await request("/api/logout", method: "POST", json: [String: String]())
+        let cookies = base.flatMap { HTTPCookieStorage.shared.cookies(for: $0) } ?? []
+        for c in cookies { HTTPCookieStorage.shared.deleteCookie(c) }
+        await WKWebsiteDataStore.default().removeData(ofTypes: [WKWebsiteDataTypeCookies], modifiedSince: .distantPast)
         userName = nil
         UserDefaults.standard.removeObject(forKey: "userName")
         OfflineStore.clearSite()
+        OfflineStore.siteSaved = nil
+        if let base, let url = URL(string: base.absoluteString + "/api/logout"), !cookies.isEmpty {
+            var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 3)
+            req.httpMethod = "POST"; req.httpShouldHandleCookies = false
+            req.setValue("hf", forHTTPHeaderField: "X-Requested-With")
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.httpBody = Data("{}".utf8)
+            for (k, v) in HTTPCookie.requestHeaderFields(with: cookies) { req.setValue(v, forHTTPHeaderField: k) }
+            Task.detached { _ = try? await Api.quick.data(for: req) }
+        }
+        await Reminders.clear()
     }
 
     /// GET that keeps a copy on the phone, and falls back to it when the server can't be reached. While it's

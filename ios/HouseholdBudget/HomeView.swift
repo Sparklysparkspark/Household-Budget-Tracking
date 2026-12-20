@@ -143,12 +143,60 @@ struct HomeView: View {
 /// Who's signed in, and signing out (or leaving the demo).
 struct AccountMenu: View {
     @EnvironmentObject var api: Api
+    @State private var addresses = false
     var body: some View {
         Menu {
             Text(api.demo ? "Trying the demo" : "Signed in as \(api.userName ?? "")")
+            if !api.demo { Button { addresses = true } label: { Label("Server addresses", systemImage: "network") } }
             Button(api.demo ? "Leave the demo" : "Sign out", role: .destructive) { Task { await api.logout() } }
         } label: { Image(systemName: "person.crop.circle") }
         .accessibilityLabel("Account")
+        .sheet(isPresented: $addresses) { AddressesView() }
+    }
+}
+
+/// Where the phone looks for your budget: the address in use and the others it tries (home network,
+/// Tailscale). All are tried at once and whichever answers is used, so it switches on its own.
+struct AddressesView: View {
+    @EnvironmentObject var api: Api
+    @Environment(\.dismiss) private var dismiss
+    @State private var newAddress = ""
+    @State private var checking = false
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    LabeledContent("Status", value: api.link == .online ? "Connected" : api.link == .checking ? "Connecting…" : "Can't reach your budget")
+                    Button { Task { checking = true; _ = await api.probe(force: true); checking = false } } label: {
+                        HStack { Text("Check now"); if checking { Spacer(); ProgressView() } }
+                    }.disabled(checking)
+                }
+                Section {
+                    Text(api.serverURL.isEmpty ? "None" : api.serverURL).textSelection(.enabled)
+                } header: { Text("In use") }
+                Section {
+                    ForEach(api.otherAddresses, id: \.self) { a in Text(a).textSelection(.enabled) }
+                        .onDelete { idx in for i in idx { api.removeAddress(api.otherAddresses[i]) } }
+                    if api.otherAddresses.isEmpty { Text("None yet").foregroundStyle(.secondary) }
+                    HStack {
+                        TextField("e.g. nas.your-tailnet.ts.net:30080", text: $newAddress)
+                            .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+                            .accessibilityLabel("New address")
+                            .onSubmit(add)
+                        Button("Add", action: add).disabled(newAddress.trimmingCharacters(in: .whitespaces).isEmpty)
+                    }
+                } header: { Text("Also tried") } footer: {
+                    Text("When the address in use doesn't answer, these are tried too, all at once, and the first that answers is used. Add your Tailscale address (the NAS's Tailscale name or 100.x.x.x address, with :30080) and the app switches to it on its own when you're away from home, and back at home. Addresses are also learned from the server and from pairing.")
+                }
+            }
+            .navigationTitle("Server addresses")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+        }
+    }
+    func add() {
+        api.addAddress(newAddress); newAddress = ""
+        Task { _ = await api.probe(force: true) }
     }
 }
 

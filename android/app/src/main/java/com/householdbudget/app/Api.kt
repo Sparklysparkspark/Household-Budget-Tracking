@@ -369,14 +369,34 @@ class Api private constructor(context: Context) {
         } catch (e: ApiException.NotSignedIn) { 0 } catch (e: Exception) { -1 }
     }
 
+    /**
+     * Signed out on the phone at once. The server is told in the background and only waited on for a few
+     * seconds: when it can't be reached, signing out mustn't hang (the sign-in is gone from the phone anyway).
+     */
     suspend fun logout() {
-        runCatching { request("/api/logout", "POST", "{}") }
+        val token = sessionToken
+        val root = base
         signedOut()
         store.clearSite()
         savedAt = 0
         sessionChecked = false
         CookieManager.getInstance().removeAllCookies(null)
+        if (token != null && root != null) scope.launch(Dispatchers.IO) {
+            val url = ("$root/api/logout").toHttpUrlOrNull() ?: return@launch
+            val req = Request.Builder().url(url).header("X-Requested-With", "hf").header("Cookie", "$SESSION_COOKIE=$token")
+                .post("{}".toRequestBody(jsonType)).build()
+            runCatching { quick.newBuilder().cookieJar(CookieJar.NO_COOKIES).build().newCall(req).execute().close() }
+        }
     }
+
+    /** Add an address by hand, like the Tailscale one (nas.tailnet.ts.net:30080 or 100.x.x.x:30080). */
+    fun addAddress(text: String) {
+        val main = base ?: return
+        val merged = Probe.merge(main, fallbacks, listOf(text.trim()))
+        if (merged != fallbacks) setServer(main, merged)
+        retry()
+    }
+    fun removeAddress(a: String) { base?.let { setServer(it, fallbacks.filter { f -> f != a }) } }
 
     /** Hand the session to the Budget tab's web page so it opens signed in. */
     fun shareSessionWithWebView() {

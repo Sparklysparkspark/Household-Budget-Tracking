@@ -55,8 +55,10 @@ const isLoopback = (h) => /^(localhost|127\.\d+\.\d+\.\d+|\[::1\])(:\d+)?$/i.tes
 function pairAddresses(req) {
   const out = [];
   const add = (a) => { if (a && !out.includes(a)) out.push(a); };
-  if (!isLoopback(req.headers.host)) add(req.headers.host);
+  const host = String(req.headers.host || '').toLowerCase();
+  if (!isLoopback(host) && ADDRESS_RE.test(host)) add(host);
   for (const a of (process.env.PAIR_ADDRESSES || '').split(',')) add(a.trim());
+  for (const a of reachedAt) add(a); // the other ways people have reached it (home network, Tailscale)
   if (!fs.existsSync('/.dockerenv')) { // in a container its own addresses mean nothing to a phone
     const port = hooks.port || server.address()?.port;
     const ips = Object.values(os.networkInterfaces()).flat().filter((i) => i && i.family === 'IPv4' && !i.internal && !i.address.startsWith('169.254.')).map((i) => i.address);
@@ -65,6 +67,18 @@ function pairAddresses(req) {
   }
   return out.slice(0, 8);
 }
+// Every address this server has been reached at by someone signed in (the home network's IP, a Tailscale
+// name…), newest first. In a container the server can't see its own addresses, so this is how the phone apps
+// learn the other ways to reach it, and switch between home and Tailscale on their own.
+const ADDRESS_RE = /^(\[[0-9a-f:]+\]|[a-z0-9.-]{1,253})(:\d{1,5})?$/i;
+let reachedAt = D.getSettings(db).reachedAt || [];
+function noteAddress(req) {
+  const h = String(req.headers.host || '').toLowerCase();
+  if (!h || isLoopback(h) || !ADDRESS_RE.test(h) || reachedAt[0] === h) return;
+  reachedAt = [h, ...reachedAt.filter((a) => a !== h)].slice(0, 8);
+  D.setSetting(db, 'reachedAt', reachedAt);
+}
+const knownAddresses = pairAddresses;
 const seen = new Map();
 function noteDeviceSeen(token) {
   if (!token) return;
@@ -345,7 +359,7 @@ async function api(req, res, p, user) {
   if (p === '/api/pair-codes' && req.method === 'POST') {
     pairing = { code: String(crypto.randomInt(0, 1e6)).padStart(6, '0'), userId: user.id, expires: Date.now() + PAIR_MS, wrong: 0 };
     await hooks.pairingOpened();
-    const payload = { v: 1, kind: 'household-budget', name: os.hostname().split('.')[0].slice(0, 40), addresses: pairAddresses(req), code: pairing.code };
+    const payload = { v: 1, kind: 'household-budget', name: os.hostname().split('.')[0].slice(0, 40), addresses: knownAddresses(req), code: pairing.code };
     const qr = await QR.toString(JSON.stringify(payload), { type: 'svg', margin: 1, errorCorrectionLevel: 'M' });
     return send(res, 200, { payload, qr, expires: pairing.expires });
   }
@@ -366,6 +380,8 @@ async function api(req, res, p, user) {
   }
   const m = req.method;
   if (p === '/api/data' && m === 'GET') return send(res, 200, loadAll(user));
+  // the addresses this server can be reached at, for the phone apps to try when one stops answering
+  if (p === '/api/addresses' && m === 'GET') return send(res, 200, { addresses: knownAddresses(req) });
   // tax instalment reminders for whoever is signed in (the phone apps schedule them as notifications)
   if (p === '/api/reminders' && m === 'GET') {
     const { upcomingInstalments } = await instalmentsModule();
@@ -875,6 +891,7 @@ const server = http.createServer(async (req, res) => {
     const user = D.sessionUser(db, token);
     if (!user) return send(res, 401, { error: 'Please sign in' });
     noteDeviceSeen(token);
+    noteAddress(req);
     return await api(req, res, p, user);
   } catch (e) {
     const status = e.status || 500;

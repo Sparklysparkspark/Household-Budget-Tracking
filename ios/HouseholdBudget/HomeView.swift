@@ -29,11 +29,6 @@ struct HomeView: View {
     var body: some View {
         NavigationStack {
             List {
-                if api.offline {
-                    Section {
-                        Label("Can't reach your budget right now", systemImage: "wifi.slash").font(.subheadline.weight(.medium))
-                    } footer: { Text("You can still scan: receipts are kept on this phone and sent when you're home or on Tailscale. The list below is from your last sync.") }
-                }
                 if !api.pending.isEmpty {
                     Section {
                         ForEach(api.pending) { p in
@@ -53,7 +48,7 @@ struct HomeView: View {
                             }
                         }
                         Button { Task { await load() } } label: { Label("Send now", systemImage: "arrow.up.circle") }
-                    } header: { Text("Waiting to send (\(api.pending.count))") } footer: { Text("These go to your budget automatically once it can be reached.") }
+                    } header: { Text("Waiting to send (\(api.pending.count))") } footer: { Text("Saved on this phone. They go to your budget in the background, and are matched to their purchase there.") }
                 }
                 Section {
                     Button { showScanner = true } label: { Label("Scan a receipt", systemImage: "doc.viewfinder").font(.headline) }
@@ -74,6 +69,7 @@ struct HomeView: View {
                     }
                 }
             }
+            .safeAreaInset(edge: .top, spacing: 0) { ConnectionBanner() }
             .navigationTitle("Receipts")
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
@@ -85,8 +81,11 @@ struct HomeView: View {
                 }
                 ToolbarItem(placement: .topBarTrailing) { AccountMenu() }
             }
-            .refreshable { await load() }
+            .refreshable { _ = await api.probe(force: true); await load() }
             .task { await load() }
+            // back in touch with the server, or a waiting receipt was sent: show the fresh list
+            .onChange(of: api.backOnline) { _, _ in Task { await load() } }
+            .onChange(of: api.pending.count) { old, new in if new < old { Task { receipts = (try? await api.receipts()) ?? receipts } } }
             .fullScreenCover(isPresented: $showScanner) {
                 DocumentScanner { pages in
                     showScanner = false

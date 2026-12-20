@@ -30,14 +30,19 @@ struct RootView: View {
                 }
             }
         }
-        .task { await api.checkSession(); checked = true; await api.sendPending(); await api.refreshReminders() }
-        // coming back to the app: try to send anything that was scanned offline, and refresh the reminders
-        .onChange(of: phase) { _, p in
-            if p == .active { Task { await api.sendPending(); await api.refreshReminders() } }
-            if p == .background { Reminders.scheduleBackgroundRefresh() }
-            api.keepRetrying(p == .active && !api.pending.isEmpty)
+        .task {
+            // someone signed in before: open straight away on what's saved, and check with the server behind it
+            if api.demo || UserDefaults.standard.string(forKey: "userName") != nil { api.userName = api.demo ? "Alex (demo)" : UserDefaults.standard.string(forKey: "userName"); checked = true }
+            await api.checkSession(); checked = true
+            api.watch(phase == .active)
+            await api.sendPending(); await api.refreshReminders()
         }
-        .onChange(of: api.pending.count) { _, n in api.keepRetrying(phase == .active && n > 0) }
+        // coming back to the app: look for the server again, send anything waiting, and refresh the reminders
+        .onChange(of: phase) { _, p in
+            if p == .active { Task { if await api.probe(force: true) { await api.sendPending() }; await api.refreshReminders() } }
+            if p == .background { Reminders.scheduleBackgroundRefresh() }
+            api.watch(p == .active)
+        }
         // signing in (or someone else signing in) brings that person's reminders; signing out takes them away
         .onChange(of: api.userName) { _, _ in Task { await api.refreshReminders() } }
     }

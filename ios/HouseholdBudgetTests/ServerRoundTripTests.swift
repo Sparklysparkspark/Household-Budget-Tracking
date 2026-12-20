@@ -43,8 +43,8 @@ final class ServerRoundTripTests: XCTestCase {
         XCTAssertFalse(api.offline)
     }
 
-    /// Away from home the server's address gets no answer at all. A scan must be kept on the phone within
-    /// seconds, not sit on "Sending…". 10.255.255.1 is a private address that never answers, like the NAS from a store.
+    /// Away from home the server's address gets no answer at all. A scan must be kept on the phone at once,
+    /// not sit on "Sending…". 10.255.255.1 is a private address that never answers, like the NAS from a store.
     func testScanIsKeptQuicklyWhenServerDoesNotAnswer() async throws {
         let api = Api()
         api.demo = false // a UI test may have left the demo on
@@ -58,10 +58,13 @@ final class ServerRoundTripTests: XCTestCase {
         do { _ = try await api.upload(image: nil, parsed: parsed, ocrText: ""); XCTFail("should not send") }
         catch ApiError.queued {}
         let took = Date().timeIntervalSince(start)
-        XCTAssertLessThan(took, 8, "took \(took)s")
-        XCTAssertTrue(api.offline)
+        XCTAssertLessThan(took, 1, "saved on the phone at once, took \(took)s")
         XCTAssertEqual(PendingScan.all().count, before + 1)
         XCTAssertEqual(api.pending.count, before + 1)
+        // the send behind it finds no server within seconds, and the receipt stays waiting
+        for _ in 0..<60 where !api.offline { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertTrue(api.offline)
+        XCTAssertEqual(PendingScan.all().count, before + 1)
         for p in PendingScan.all() { p.remove() }
     }
 

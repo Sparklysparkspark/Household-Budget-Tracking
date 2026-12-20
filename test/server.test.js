@@ -710,3 +710,24 @@ test('categories keep the order you set, per kind', async () => {
   assert.equal((await req('/api/categories/order', { method: 'POST', body: { kind: 'income', ids: [exp] } })).status, 400);
   assert.equal((await req('/api/categories/order', { method: 'POST', body: { kind: 'nope', ids: [] } })).status, 400);
 });
+
+test('the server remembers the addresses it was reached at and lists them for the phone apps', async () => {
+  const http = require('http');
+  const port = new URL(base).port;
+  const get = (host) => new Promise((resolve, reject) => {
+    const r = http.request({ host: '127.0.0.1', port, path: '/api/addresses', headers: { Host: host, Cookie: cookie } }, (res) => { let b = ''; res.on('data', (c) => (b += c)); res.on('end', () => resolve({ status: res.statusCode, body: JSON.parse(b || '{}') })); });
+    r.on('error', reject); r.end();
+  });
+  await get('192.168.50.7:30080');
+  const r = await get('budget-nas.example.ts.net:30080');
+  assert.equal(r.status, 200);
+  assert.equal(r.body.addresses[0], 'budget-nas.example.ts.net:30080'); // the one asked at comes first
+  assert.ok(r.body.addresses.includes('192.168.50.7:30080'), 'and the one reached before is remembered');
+  // junk in the Host header isn't kept
+  const j = await get('evil.example/<script>');
+  assert.ok(!j.body.addresses.some((a) => a.includes('<')));
+  // signed out: nothing
+  const saved = cookie; cookie = '';
+  assert.equal((await get('192.168.50.7:30080')).status, 401);
+  cookie = saved;
+});

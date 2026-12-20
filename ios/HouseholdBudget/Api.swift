@@ -43,7 +43,7 @@ enum ApiError: LocalizedError {
     case server(String), notSignedIn, badURL, queued
     var errorDescription: String? {
         switch self {
-        case .queued: return "Saved on this phone. It'll be sent when you're connected to home."
+        case .queued: return "Saved. It's sent to your budget in the background."
         case .server(let m): return m
         case .notSignedIn: return "Please sign in again."
         case .badURL: return "The server address doesn't look right. Example: http://nas:30080"
@@ -57,62 +57,98 @@ enum ApiError: LocalizedError {
 final class Api: ObservableObject {
     @Published var serverURL: String = UserDefaults.standard.string(forKey: "serverURL") ?? ""
     @Published var userName: String? = nil
-    /// True when the last try couldn't reach the server (not home, no Tailscale, NAS off).
-    @Published var offline = false
+    /// Whether the budget server can be reached: still finding out, yes, or no (not home, no Tailscale, NAS off).
+    enum Link: Equatable { case checking, online, offline }
+    @Published var link: Link = .checking
+    /// True when the last try couldn't reach the server.
+    var offline: Bool { link == .offline }
+    /// Goes up each time the server comes back, so screens can reload.
+    @Published var backOnline = 0
+    private var lastProbe: Date?
     @Published var pending: [PendingScan] = PendingScan.all()
     /// Trying the made-up demo budget instead of a real one.
     @Published var demo = UserDefaults.standard.bool(forKey: "demo")
 
     func startDemo() {
         demo = true; UserDefaults.standard.set(true, forKey: "demo")
-        userName = "Alex (demo)"; offline = false
+        userName = "Alex (demo)"; link = .online
     }
 
     private let pathMonitor = NWPathMonitor()
-    private var retryTask: Task<Void, Never>?
+    private var watchTask: Task<Void, Never>?
 
     init() {
-        // Joining home Wi-Fi or Tailscale connecting changes the network path: try the waiting scans then.
+        // Joining home Wi-Fi or Tailscale connecting changes the network path: look for the server again then.
         pathMonitor.pathUpdateHandler = { [weak self] path in
             guard path.status == .satisfied else { return }
             Task { @MainActor [weak self] in
                 try? await Task.sleep(for: .seconds(2)) // let the new connection settle first
-                await self?.sendPending()
+                guard let self else { return }
+                // even when connected: leaving home Wi-Fi can make the address in use stop working, and
+                // the check moves to another one (Tailscale) that answers
+                let was = self.link
+                if await self.probe(force: true), was != .online { await self.cameBack() }
             }
         }
         pathMonitor.start(queue: DispatchQueue(label: "network-path"))
     }
 
-    /// While scans are waiting and the app is open, look for the server once a minute
-    /// (Tailscale can connect without the phone's network changing).
-    func keepRetrying(_ on: Bool) {
-        retryTask?.cancel(); retryTask = nil
-        guard on else { return }
-        retryTask = Task { [weak self] in
+    /// While the app is open: when the server can't be reached, look for it every 15 seconds (Tailscale can
+    /// connect without the phone's network changing); when it can, send any waiting receipts now and then.
+    func watch(_ on: Bool) {
+        watchTask?.cancel(); watchTask = nil
+        guard on, !demo else { return }
+        watchTask = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(60))
-                guard let self, !Task.isCancelled, !self.pending.isEmpty else { continue }
-                await self.sendPending()
+                try? await Task.sleep(for: .seconds(15))
+                guard let self, !Task.isCancelled else { return }
+                if self.link != .online {
+                    if await self.probe(force: true) { await self.cameBack() }
+                } else if !self.pending.isEmpty { await self.sendPending() }
             }
         }
     }
 
-    /// A quick "are you there?" to the server. Away from home a request to the home address often gets no
-    /// answer at all rather than an error, so without this a send would sit on "Sending…" until it timed out.
-    func reachable() async -> Bool {
-        if demo { offline = false; return true }
-        guard let base, let url = URL(string: base.absoluteString + "/api/session") else { return false }
-        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 4)
-        req.setValue("hf", forHTTPHeaderField: "X-Requested-With")
-        var ok = (try? await Self.quick.data(for: req)).map { ($0.1 as? HTTPURLResponse) != nil } ?? false
-        // paired by QR code: the computer's other addresses (home network, Tailscale), in case this one changed
-        if !ok, let other = await firstAnswering(fallbacks.filter { $0 != serverURL }) {
-            fallbacks = [serverURL] + fallbacks.filter { $0 != other && $0 != serverURL }
-            serverURL = other; UserDefaults.standard.set(other, forKey: "serverURL")
-            ok = true
+    /// The server answers again: send what's waiting, refresh the saved copy, and let the screens reload.
+    private func cameBack() async {
+        backOnline += 1
+        await sendPending()
+        await saveBudgetForOffline()
+    }
+
+    /// A quick "are you there?" to every address the server is known by at once (the one in use, and the
+    /// others the paired computer gave: home network, Tailscale), so a server that isn't there is known in
+    /// about 3 seconds rather than after a long timeout. A recent answer is reused unless `force`.
+    @discardableResult
+    func probe(force: Bool = false) async -> Bool {
+        if demo { link = .online; return true }
+        if !force, link != .checking, let t = lastProbe, Date().timeIntervalSince(t) < 15 { return link == .online }
+        guard base != nil else { link = .offline; return false }
+        let found = await Self.firstAnswering([serverURL] + fallbacks.filter { $0 != serverURL })
+        if let found, found != serverURL {
+            fallbacks = [serverURL] + fallbacks.filter { $0 != found && $0 != serverURL }
+            serverURL = found; UserDefaults.standard.set(found, forKey: "serverURL")
         }
-        offline = !ok
-        return ok
+        lastProbe = Date()
+        link = found == nil ? .offline : .online
+        return found != nil
+    }
+    func reachable() async -> Bool { await probe() }
+
+    /// Ask the server for every address it's been reached at (home network, Tailscale…), so the phone can switch
+    /// to another when the one in use stops answering, also when it was signed in with a password rather than paired.
+    func learnAddresses() async {
+        struct Reply: Decodable { let addresses: [String] }
+        guard let d = try? await request("/api/addresses"), let r = try? JSONDecoder().decode(Reply.self, from: d) else { return } // an older server: nothing new
+        fallbacks = Self.merge(current: serverURL, saved: fallbacks, learned: r.addresses)
+    }
+    /// The other addresses to keep: what was saved, then what the server gave, without the one in use or repeats.
+    nonisolated static func merge(current: String, saved: [String], learned: [String]) -> [String] {
+        let norm = { (a: String) -> String in var s = a.contains("://") ? a : "http://" + a; while s.hasSuffix("/") { s.removeLast() }; return s }
+        let cur = norm(current)
+        var out: [String] = []
+        for a in saved + learned { let n = norm(a); if n != cur && !out.contains(n) { out.append(n) } }
+        return Array(out.prefix(8))
     }
 
     /// Other addresses the paired computer gave, tried when the main one doesn't answer.
@@ -121,22 +157,29 @@ final class Api: ObservableObject {
         set { UserDefaults.standard.set(Array(newValue.prefix(8)), forKey: "fallbackURLs") }
     }
 
-    private func firstAnswering(_ addresses: [String]) async -> String? {
-        for a in addresses {
-            var s = a.contains("://") ? a : "http://" + a
-            while s.hasSuffix("/") { s.removeLast() }
-            guard let url = URL(string: s + "/api/session") else { continue }
-            var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 4)
-            req.setValue("hf", forHTTPHeaderField: "X-Requested-With")
-            if let (_, r) = try? await Self.quick.data(for: req), r is HTTPURLResponse { return s }
+    /// The first of these addresses to answer, all tried at the same time; nil when none does within the timeout.
+    nonisolated static func firstAnswering(_ addresses: [String], answers: @escaping @Sendable (String) async -> Bool = Api.answers) async -> String? {
+        let list = addresses.map { a -> String in var s = a.contains("://") ? a : "http://" + a; while s.hasSuffix("/") { s.removeLast() }; return s }
+        guard !list.isEmpty else { return nil }
+        return await withTaskGroup(of: String?.self) { group in
+            for a in list { group.addTask { await answers(a) ? a : nil } }
+            for await found in group { if let found { group.cancelAll(); return found } }
+            return nil
         }
-        return nil
+    }
+    /// Whether the budget server answers at this address (any reply, even "signed out", counts).
+    nonisolated static func answers(_ address: String) async -> Bool {
+        guard let url = URL(string: address + "/api/session") else { return false }
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 3)
+        req.setValue("hf", forHTTPHeaderField: "X-Requested-With")
+        guard let (_, r) = try? await quick.data(for: req) else { return false }
+        return r is HTTPURLResponse
     }
 
     /// Pair with the computer from its QR code: find an address that answers, trade the one-time code for
     /// this phone's own sign-in, and remember the other addresses for later.
     func pair(_ p: PairingCode) async throws {
-        guard let found = await firstAnswering(p.addresses) else {
+        guard let found = await Self.firstAnswering(p.addresses) else {
             throw ApiError.server("Couldn't reach \(p.name ?? "the computer"). Make sure this phone is on the same Wi-Fi (or Tailscale is on) and the budget app is open there.")
         }
         serverURL = found
@@ -146,9 +189,9 @@ final class Api: ObservableObject {
         userName = r.user.display_name
         UserDefaults.standard.set(userName, forKey: "userName")
     }
-    private static let quick: URLSession = {
+    nonisolated private static let quick: URLSession = {
         let c = URLSessionConfiguration.default
-        c.timeoutIntervalForRequest = 4; c.timeoutIntervalForResource = 6; c.waitsForConnectivity = false
+        c.timeoutIntervalForRequest = 3; c.timeoutIntervalForResource = 4; c.waitsForConnectivity = false
         return URLSession(configuration: c)
     }()
 
@@ -168,8 +211,10 @@ final class Api: ObservableObject {
     private func request(_ path: String, method: String = "GET", json: Any? = nil, body: Data? = nil) async throws -> Data {
         if demo { return try DemoBudget.shared.api(path, method: method, body: try body ?? json.map { try JSONSerialization.data(withJSONObject: $0) }) }
         guard let base, let url = URL(string: base.absoluteString + path) else { throw ApiError.badURL }
+        // the server was just found to be out of reach: don't wait on it again, so saved copies show at once
+        if method == "GET", link == .offline, let t = lastProbe, Date().timeIntervalSince(t) < 15 { throw URLError(.cannotConnectToHost) }
         // reads give up quickly when away from home; sending a photo gets longer
-        var req = URLRequest(url: url, timeoutInterval: method == "GET" ? 8 : 60)
+        var req = URLRequest(url: url, timeoutInterval: method == "GET" ? 6 : 60)
         req.httpMethod = method
         req.setValue("hf", forHTTPHeaderField: "X-Requested-With")
         if let json {
@@ -180,8 +225,8 @@ final class Api: ObservableObject {
             req.httpBody = body
         }
         let data: Data, resp: URLResponse
-        do { (data, resp) = try await URLSession.shared.data(for: req); offline = false }
-        catch { if Self.isUnreachable(error) { offline = true }; throw error }
+        do { (data, resp) = try await URLSession.shared.data(for: req); link = .online }
+        catch { if Self.isUnreachable(error) { link = .offline; lastProbe = Date() }; throw error }
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
         if code == 401 && path != "/api/login" && path != "/api/pair" { userName = nil; throw ApiError.notSignedIn }
         guard (200..<300).contains(code) else {
@@ -191,13 +236,18 @@ final class Api: ObservableObject {
         return data
     }
 
+    /// Signed in? Someone signed in before shows straight away; the server is asked in the background,
+    /// and when it can't be reached they stay signed in with what's saved on the phone.
     func checkSession() async {
-        if demo { userName = "Alex (demo)"; offline = false; return }
-        guard base != nil else { return }
+        if demo { userName = "Alex (demo)"; link = .online; return }
+        guard base != nil else { link = .offline; return }
+        if userName == nil { userName = UserDefaults.standard.string(forKey: "userName") }
+        guard await probe(force: true) else { return }
         do {
             let s = try JSONDecoder().decode(SessionInfo.self, from: try await request("/api/session"))
             userName = s.user?.display_name
             UserDefaults.standard.set(userName, forKey: "userName")
+            if userName != nil { await learnAddresses() }
         } catch where Self.isUnreachable(error) {
             // away from home: stay "signed in" with what was saved, so the saved numbers and scanning still work
             userName = UserDefaults.standard.string(forKey: "userName")
@@ -229,8 +279,13 @@ final class Api: ObservableObject {
         OfflineStore.clearSite()
     }
 
-    /// GET that keeps a copy on the phone, and falls back to it when the server can't be reached.
+    /// GET that keeps a copy on the phone, and falls back to it when the server can't be reached. While it's
+    /// still unknown whether the server is there, the saved copy is used at once and refreshed behind it.
     private func cachedGet(_ path: String, file: String) async throws -> Data {
+        if link != .online, !demo, let saved = OfflineStore.load(file) {
+            Task { if await self.probe(), let d = try? await self.request(path) { OfflineStore.save(d, file) } }
+            return saved
+        }
         do { let d = try await request(path); OfflineStore.save(d, file); return d }
         catch { if Self.isUnreachable(error), let d = OfflineStore.load(file) { return d }; throw error }
     }
@@ -258,15 +313,12 @@ final class Api: ObservableObject {
         if let t = parsed.total { body["total"] = t }
         if let image { body["image"] = image.base64EncodedString() }
         let data = try JSONSerialization.data(withJSONObject: body)
-        func keep() throws -> Never {
-            // keep it on the phone and send it later
-            try PendingScan.add(body: data, store: parsed.store, total: parsed.total, date: body["date"] as? String)
-            pending = PendingScan.all()
-            throw ApiError.queued
-        }
-        guard await reachable() else { try keep() }
-        do { return try JSONDecoder().decode(UploadResult.self, from: try await request("/api/receipts", method: "POST", body: data)) }
-        catch where Self.isUnreachable(error) { try keep() } // reachable a moment ago, but the connection dropped
+        if demo { return try JSONDecoder().decode(UploadResult.self, from: try await request("/api/receipts", method: "POST", body: data)) }
+        // saved on the phone first, so it's done at once; it's sent in the background (and kept if that fails)
+        try PendingScan.add(body: data, store: parsed.store, total: parsed.total, date: body["date"] as? String)
+        pending = PendingScan.all()
+        Task { await self.sendPending() }
+        throw ApiError.queued
     }
 
     private var sending = false
@@ -274,10 +326,10 @@ final class Api: ObservableObject {
     func sendPending() async {
         guard !demo, !sending, base != nil, userName != nil, !PendingScan.all().isEmpty else { return }
         sending = true; defer { sending = false; pending = PendingScan.all() }
-        guard await reachable() else { return }
+        guard await probe() else { return }
         for p in PendingScan.all() {
             guard let body = p.body else { p.remove(); continue }
-            do { _ = try await request("/api/receipts", method: "POST", body: body); p.remove() }
+            do { _ = try await request("/api/receipts", method: "POST", body: body); p.remove(); pending = PendingScan.all() }
             catch where Self.isUnreachable(error) { return }
             catch { p.noting(error.localizedDescription) } // the server refused it: keep it and show why
         }

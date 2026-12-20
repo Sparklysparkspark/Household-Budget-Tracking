@@ -6,35 +6,29 @@ import WebKit
 struct BudgetView: View {
     @EnvironmentObject var api: Api
     @State private var reloadToken = 0
-    /// nil while checking; true = live from the NAS; false = the copy saved on this phone
-    @State private var live: Bool?
     var body: some View {
         NavigationStack {
             Group {
                 if api.demo {
                     WebPage(url: DemoBudget.siteURL, reloadToken: reloadToken, demo: true).id("demo")
-                } else if let url = api.baseURL, let live {
-                    if live {
-                        WebPage(url: url, reloadToken: reloadToken) { Task { await api.saveBudgetForOffline() } }.id("live")
+                } else if let url = api.baseURL {
+                    // live when the server answers; until then (or when it can't be reached) the copy saved on this phone
+                    if api.link == .online {
+                        WebPage(url: url, reloadToken: reloadToken, onLoaded: { Task { await api.saveBudgetForOffline() } }, onFailed: { Task { await api.probe(force: true) } }).id("live")
                     } else if OfflineSite.available {
                         WebPage(url: URL(string: "\(OfflineSite.scheme)://app/")!, reloadToken: reloadToken, savedAt: OfflineStore.siteSaved ?? Date()).id("saved")
+                    } else if api.link == .checking {
+                        ProgressView()
                     } else {
                         ContentUnavailableView("Can't reach your budget", systemImage: "wifi.slash", description: Text("Nothing is saved on this phone yet. Open this tab once at home (or on Tailscale) and your numbers are kept for when you're away."))
                     }
-                } else if api.baseURL == nil { Text("No server address set.").foregroundStyle(.secondary) }
-                else { ProgressView() }
+                } else { Text("No server address set.").foregroundStyle(.secondary) }
             }
+            .safeAreaInset(edge: .top, spacing: 0) { ConnectionBanner() }
             .navigationTitle("Budget")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .topBarLeading) { AccountMenu() }; ToolbarItem(placement: .topBarTrailing) { Button { Task { await check(); reloadToken += 1 } } label: { Image(systemName: "arrow.clockwise") }.accessibilityLabel("Reload") } }
-            .task { await check() }
+            .toolbar { ToolbarItem(placement: .topBarLeading) { AccountMenu() }; ToolbarItem(placement: .topBarTrailing) { Button { Task { await api.probe(force: true); reloadToken += 1 } } label: { Image(systemName: "arrow.clockwise") }.accessibilityLabel("Reload") } }
         }
-    }
-
-    /// Live when the NAS answers; otherwise the saved copy.
-    func check() async {
-        await api.checkSession()
-        live = !api.offline
     }
 }
 
@@ -47,13 +41,18 @@ struct WebPage: UIViewRepresentable {
     var demo = false
     /// Called after the live page finishes loading.
     var onLoaded: (() -> Void)? = nil
+    /// Called when the live page can't load because the server stopped answering.
+    var onFailed: (() -> Void)? = nil
 
-    func makeCoordinator() -> Coordinator { Coordinator(onLoaded: onLoaded) }
+    func makeCoordinator() -> Coordinator { Coordinator(onLoaded: onLoaded, onFailed: onFailed) }
     final class Coordinator: NSObject, WKNavigationDelegate {
         var lastToken = 0
-        let onLoaded: (() -> Void)?
-        init(onLoaded: (() -> Void)?) { self.onLoaded = onLoaded }
+        let onLoaded: (() -> Void)?, onFailed: (() -> Void)?
+        init(onLoaded: (() -> Void)?, onFailed: (() -> Void)?) { self.onLoaded = onLoaded; self.onFailed = onFailed }
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { onLoaded?() }
+        func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { failed(error) }
+        func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { failed(error) }
+        private func failed(_ error: Error) { if (error as NSError).domain == NSURLErrorDomain, (error as NSError).code != NSURLErrorCancelled { onFailed?() } }
     }
 
     /// Inside the app, signing out is in the app's own Account menu, so the page's button is hidden.
@@ -79,16 +78,8 @@ struct WebPage: UIViewRepresentable {
             return web
         }
         config.userContentController.addUserScript(Self.inApp)
-        if let savedAt {
-            config.setURLSchemeHandler(SavedSiteHandler(), forURLScheme: OfflineSite.scheme)
-            let when = savedAt.formatted(date: .abbreviated, time: .shortened)
-            let js = """
-            (function(){var b=document.createElement('div');b.textContent='Offline: your numbers as of \(when). Changes need a connection to home.';
-            b.style.cssText='position:sticky;top:0;z-index:9999;padding:8px 12px;background:#5a4300;color:#fff;font:600 13px -apple-system,sans-serif;text-align:center';
-            document.body.prepend(b);})();
-            """
-            config.userContentController.addUserScript(WKUserScript(source: js, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
-        }
+        // the saved copy: its age is shown in the banner above the page
+        if savedAt != nil { config.setURLSchemeHandler(SavedSiteHandler(), forURLScheme: OfflineSite.scheme) }
         let web = WKWebView(frame: .zero, configuration: config)
         web.navigationDelegate = context.coordinator
         if savedAt != nil { web.load(URLRequest(url: url)); return web }

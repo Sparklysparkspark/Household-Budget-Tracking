@@ -100,6 +100,8 @@ If you owe enough to pay tax instalments, the phone and desktop apps remind you 
 one is due, with the least you can pay to avoid interest (by the CRA's own rules) and the amount that
 keeps April's bill small. Each person only gets reminders for their own business.
 
+**For your accountant.** On the Business page, "Download for my accountant" makes one zip for a person's tax year: a summary PDF (the T2125 by line, the CCA schedule, GST, and personal items like FHSA, moving, donations and student loan interest), the business purchases and income as spreadsheets, and the documents and receipt photos behind them, sorted into folders. It's built on the server when you click; nothing goes to an outside service.
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="./docs/img/tax-dark.jpg">
   <img src="./docs/img/tax.jpg" alt="Estimated tax for the year and the filing checklist">

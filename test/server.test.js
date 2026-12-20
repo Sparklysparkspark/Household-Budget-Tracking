@@ -633,3 +633,39 @@ test('instalment reminders are for the signed-in person, and only with a busines
   cookie = saved;
   await req(`/api/entities/${e.body.id}`, { method: 'DELETE' });
 });
+
+test('the accountant package has the summary, spreadsheets and the files behind the numbers', async () => {
+  const { readZip } = require('../lib/zip');
+  await req('/api/categories', { method: 'POST', body: { name: 'Zip Client', kind: 'income', role: 'earned' } });
+  const e = await req('/api/entities', { method: 'POST', body: { name: 'ZIP CLIENT' } });
+  const data = (await req('/api/data')).body;
+  const cat = data.categories.find((c) => c.entity === e.body.id);
+  await req('/api/transactions', { method: 'POST', body: { date: '2025-03-10', description: 'Client pay', amount: 5000, kind: 'income', category_id: cat.id } });
+  const tx = await req('/api/transactions', { method: 'POST', body: { date: '2025-04-02', description: 'PAPER SHOP', amount: 52.5, kind: 'expense', biz: 'expense', biz_entity: e.body.id, biz_class: '8811' } });
+  const txId = tx.body.id ?? tx.body.transaction?.id;
+  const pdf = Buffer.from('%PDF-1.4\n% invoice\n');
+  const upload = (meta) => fetch(`${base}/api/documents`, { method: 'POST', headers: { Cookie: cookie, 'X-Requested-With': 'hf', 'X-Meta': encodeURIComponent(JSON.stringify(meta)) }, body: pdf });
+  assert.equal((await upload({ kind: 'invoice', title: 'Paper invoice', date: '2025-04-02', tx_id: txId })).status, 200);
+  assert.equal((await upload({ kind: 'donation', title: 'Church receipt', vendor: 'A Church', date: '2025-12-20', amount: 300 })).status, 200);
+  assert.equal((await upload({ kind: 'invoice', title: 'Another year', date: '2023-01-01' })).status, 200);
+
+  const me = data.me;
+  const res = await fetch(`${base}/api/accountant.zip?person=${me.id}&year=2025`, { headers: { Cookie: cookie } });
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get('content-type'), 'application/zip');
+  assert.match(res.headers.get('content-disposition'), /attachment; filename="alex-taxes-2025\.zip"/);
+  const files = readZip(Buffer.from(await res.arrayBuffer()));
+  const names = files.map((f) => f.name);
+  const folder = names[0].split('/')[0];
+  assert.equal(folder, 'Alex taxes 2025');
+  assert.ok(names.includes(`${folder}/Summary.pdf`));
+  assert.ok(names.includes(`${folder}/Documents/Receipts and invoices/2025-04-02 Paper invoice.pdf`));
+  assert.ok(names.includes(`${folder}/Documents/Donation receipts/2025-12-20 Church receipt.pdf`));
+  assert.ok(!names.some((n) => n.includes('Another year')), 'documents from other years stay out');
+  assert.ok(files.find((f) => f.name.endsWith('Summary.pdf')).data.subarray(0, 5).equals(Buffer.from('%PDF-')));
+  const expenses = files.find((f) => f.name.endsWith('Business expenses.csv')).data.toString('utf8');
+  assert.match(expenses, /"PAPER SHOP".*8811.*Documents\/Receipts and invoices\/2025-04-02 Paper invoice\.pdf/);
+  assert.match(files.find((f) => f.name.endsWith('Business income.csv')).data.toString('utf8'), /"ZIP CLIENT","2025-03-10","Client pay","Zip Client",5000/);
+  assert.equal((await fetch(`${base}/api/accountant.zip?person=999&year=2025`, { headers: { Cookie: cookie } })).status, 404);
+  await req(`/api/entities/${e.body.id}`, { method: 'DELETE' });
+});

@@ -185,6 +185,8 @@ function cleanAsset(b) {
 // the instalment rules live with the website's tax code, so the page and the reminders always agree
 let instalmentsLoad = null;
 const instalmentsModule = () => (instalmentsLoad ||= import(require('url').pathToFileURL(path.join(ROOT, 'public', 'instalments.js')).href));
+let accountantLoad = null;
+const accountantModule = () => (accountantLoad ||= import(require('url').pathToFileURL(path.join(ROOT, 'lib', 'accountant.mjs')).href));
 
 // ---------- data ----------
 // each transaction carries the key its shop name is stored under (same matching as the category guesses)
@@ -723,6 +725,18 @@ async function api(req, res, p, user) {
   if (mm && !mm[2] && m === 'PATCH') return send(res, 200, R.update(db, +mm[1], await json(req), user.id));
   if (mm && !mm[2] && m === 'DELETE') { R.remove(db, RECEIPT_DIR, +mm[1], user.id); return send(res, 200, { ok: true }); }
 
+  // one person's tax year in a zip for their accountant: summary PDF, spreadsheets, documents and receipt photos
+  if (p === '/api/accountant.zip' && m === 'GET') {
+    const q = new URL(req.url, 'http://x').searchParams;
+    const { accountantZip } = await accountantModule();
+    const read = async (f, mime) => (f && fs.existsSync(f) ? { data: await fsp.readFile(f), mime } : null);
+    const z = await accountantZip(loadAll(user), { person: +(q.get('person') || user.id), year: +q.get('year'), today: new Date().toLocaleDateString('en-CA') }, {
+      doc: (id) => { const f = DOC.file(db, DOC_DIR, id); return f ? read(f.path, f.mime) : null; },
+      receipt: (id) => { const f = R.imagePath(db, RECEIPT_DIR, id); return f ? read(f, DOC.TYPES.find(([e]) => e === path.extname(f).slice(1))?.[1] || 'image/jpeg') : null; },
+    });
+    D.audit(db, user.id, 'accountant export', { person: +(q.get('person') || user.id), year: +q.get('year') });
+    return send(res, 200, z.data, 'application/zip', { 'Content-Disposition': `attachment; filename="${z.name}"` });
+  }
   if (p === '/api/export.csv' && m === 'GET') return send(res, 200, exportCSV(), 'text/csv; charset=utf-8', { 'Content-Disposition': 'attachment; filename="household-finance-export.csv"' });
   if (p === '/api/audit' && m === 'GET') return send(res, 200, db.prepare('SELECT a.at, a.action, a.detail, u.display_name who FROM audit a LEFT JOIN users u ON u.id = a.user_id ORDER BY a.id DESC LIMIT 200').all());
 

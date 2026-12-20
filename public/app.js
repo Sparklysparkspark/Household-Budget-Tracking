@@ -1350,6 +1350,12 @@ function drawCsvPreview() {
   const P = state.csv.preview, m = P.mapping;
   const col = (name, val, allowNone) => `<select data-map="${name}">${allowNone ? `<option value="-1" ${val < 0 ? 'selected' : ''}>(none)</option>` : ''}${P.headers.map((h, i) => `<option value="${i}" ${val === i ? 'selected' : ''}>${esc(h)}</option>`).join('')}</select>`;
   const inc = P.rows.filter((r) => r.include).length;
+  // which rows to show, and in what order (the amount range and sort only change the view)
+  const C = state.csv, lo = C.min === '' || C.min == null ? null : +C.min, hi = C.max === '' || C.max == null ? null : +C.max;
+  const shown = P.rows.map((r, i) => ({ r, i }))
+    .filter(({ r }) => (lo == null || r.amount >= lo) && (hi == null || r.amount <= hi) && (!C.needsOnly || (r.include && r.kind !== 'transfer' && !r.category_id)));
+  const by = { big: (a, b) => b.r.amount - a.r.amount, small: (a, b) => a.r.amount - b.r.amount, new: (a, b) => b.r.date.localeCompare(a.r.date) || a.i - b.i, old: (a, b) => a.r.date.localeCompare(b.r.date) || a.i - b.i }[C.sort];
+  if (by) shown.sort(by);
   $('#csvPreview').innerHTML = `
     <h3 style="margin-top:14px">Columns ${P.savedMapping ? '<span class="tag ok">remembered from last time</span>' : ''}</h3>
     <div class="form-grid">
@@ -1364,8 +1370,15 @@ function drawCsvPreview() {
     ${P.errors.length ? `<p class="error">${P.errors.length} line(s) couldn't be read, e.g. line ${P.errors[0].line}: ${esc(P.errors[0].reason)}.</p>` : ''}
     <h3 style="margin-top:14px">${P.rows.length} transactions · ${inc} to import</h3>
     <p class="meta">Already-imported rows are unticked. "Possible duplicate" means the same amount within 3 days is already here (e.g. from the spreadsheet).</p>
+    <div class="form-grid" style="margin:8px 0">
+      <label class="field">Order<select id="csvSort">${[['file', 'As in the file'], ['big', 'Biggest amount first'], ['small', 'Smallest amount first'], ['new', 'Newest first'], ['old', 'Oldest first']].map(([v, l]) => `<option value="${v}" ${(state.csv.sort || 'file') === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+      <label class="field">Amount from<input type="number" id="csvMin" min="0" step="1" placeholder="any" value="${state.csv.min ?? ''}"></label>
+      <label class="field">Amount to<input type="number" id="csvMax" min="0" step="1" placeholder="any" value="${state.csv.max ?? ''}"></label>
+      <label class="check"><input type="checkbox" id="csvNeeds" ${state.csv.needsOnly ? 'checked' : ''}> Only rows that need a category</label>
+    </div>
+    ${shown.length < P.rows.length ? `<p class="meta">Showing ${shown.length} of ${P.rows.length}. Rows you can't see are still imported if they're ticked.</p>` : ''}
     <div class="table-wrap scroll-y"><table><thead><tr><th class="check">Import</th><th>Date</th><th class="left">Description</th><th>Amount</th><th class="left">Type</th><th class="left">Category</th><th class="left"></th></tr></thead><tbody>
-      ${P.rows.map((r, i) => `<tr class="${r.include ? '' : 'future'}"><td class="check"><input type="checkbox" data-inc="${i}" ${r.include ? 'checked' : ''} aria-label="Import"></td><td class="nowrap">${r.date}</td><td class="left wrap">${esc(r.description)}</td><td class="${r.kind === 'income' ? 'pos' : ''}">${m2(r.amount)}</td>
+      ${shown.map(({ r, i }) => `<tr class="${r.include ? '' : 'future'}"><td class="check"><input type="checkbox" data-inc="${i}" ${r.include ? 'checked' : ''} aria-label="Import"></td><td class="nowrap">${r.date}</td><td class="left wrap">${esc(r.description)}</td><td class="${r.kind === 'income' ? 'pos' : ''}">${m2(r.amount)}</td>
         <td class="left"><select data-kind="${i}">${['expense', 'income', 'transfer'].map((k) => `<option ${r.kind === k ? 'selected' : ''}>${k}</option>`).join('')}</select></td>
         <td class="left">${r.kind === 'transfer' ? '' : `<select data-rcat="${i}" class="${r.category_id ? '' : 'needs'}">${catOptions(r.kind, r.category_id)}</select>`}</td>
         <td class="left meta">${r.exact ? 'already imported' : r.possibleDuplicate ? `possible duplicate of ${esc(r.possibleDuplicate.slice(0, 40))}` : ''}</td></tr>`).join('')}
@@ -1410,6 +1423,10 @@ function drawCsvPreview() {
     };
     s.onchange = () => { pick(s); if (s.dataset.arrow) delete s.dataset.arrow; else next(s); };
   });
+  $('#csvSort').onchange = (e) => { state.csv.sort = e.target.value; drawCsvPreview(); };
+  $('#csvMin').onchange = (e) => { state.csv.min = e.target.value; drawCsvPreview(); };
+  $('#csvMax').onchange = (e) => { state.csv.max = e.target.value; drawCsvPreview(); };
+  $('#csvNeeds').onchange = (e) => { state.csv.needsOnly = e.target.checked; drawCsvPreview(); };
   $('#csvCancel').onclick = () => { state.csv = null; renderImport(); };
   $('#csvGo').onclick = () => act(async () => {
     const r = await post('/api/import/csv/commit', { filename: state.csv.filename, account: $('#csvAccount').value, signature: P.signature, mapping: P.mapping, rows: P.rows });

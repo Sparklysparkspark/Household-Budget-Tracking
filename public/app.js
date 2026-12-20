@@ -1869,12 +1869,12 @@ function renderBusiness() {
         <label class="field">Client or project<select id="bzProject"><option value="">All</option>${projects.map((p) => `<option ${p === B.project ? 'selected' : ''}>${esc(p)}</option>`).join('')}</select></label>
         <label class="check"><input type="checkbox" id="bzEach" ${B.eachShare ? 'checked' : ''}> List each home office / part-business payment</label>
         <label class="check"><input type="checkbox" id="bzPhotos" ${B.photos ? 'checked' : ''}> Attach receipt photos when printing</label>
-        <p><button type="button" class="btn" id="bzCsv">Download CSV</button> <button type="button" class="btn primary" id="bzPrint">Print / save as PDF</button></p>
+        <p class="btn-row"><button type="button" class="btn" id="bzCsv">Download CSV</button> <button type="button" class="btn primary" id="bzPrint">Print / save as PDF</button></p>
       </div>
     </div>
     ${filer ? `<div class="card no-print-controls" id="bzAccountant">
       <div class="section-title"><div><h2>For your accountant · ${esc(filer.display_name)} · ${B.year}</h2><p>One zip file with everything for the ${B.year} return: a summary PDF (the business statement, equipment write-offs, GST and personal items like FHSA, moving and donations), the business purchases and income as spreadsheets, and every document and receipt photo that backs them up. Pick the person and tax year above.</p></div></div>
-      <p><a class="btn primary" href="/api/accountant.zip?person=${filer.id}&amp;year=${B.year}" download>Download for my accountant</a></p>
+      <p class="btn-row"><a class="btn primary" href="/api/accountant.zip?person=${filer.id}&amp;year=${B.year}" download>Download for my accountant</a></p>
       <p class="meta">It's made on ${d.desktop ? 'this computer' : 'your NAS'} when you click, and nothing is sent anywhere else. Look it over before you pass it on: it includes the files linked to these purchases.</p>
     </div>` : ''}
     ${contractsCard(B.entity)}

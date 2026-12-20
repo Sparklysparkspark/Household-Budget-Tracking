@@ -3,6 +3,10 @@
 .auth-card { width: min(380px, 100%); background: var(--surface-1); border: 1px solid var(--border); border-radius: var(--radius); padding: 24px; display: grid; gap: 12px; }
 .auth-card .btn { justify-content: center; }
 .btn.ghost { background: transparent; border-color: transparent; }
+/* a link that looks like a button takes up a button's space, without the underline */
+a.btn { display: inline-block; text-decoration: none; line-height: normal; }
+.btn-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.card > .btn-row { margin: 10px 0 8px; }
 .btn.small { padding: 4px 10px; font-size: 12px; }
 .muted { color: var(--text-tertiary); }
 .warn-text { color: var(--warning-text); }

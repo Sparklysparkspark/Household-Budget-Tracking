@@ -301,6 +301,7 @@ function csvPreview(body) {
   for (const r of out) {
     if (I.TRANSFER_RE.test(r.description)) r.kind = 'transfer';
     r.category_id = r.kind === 'transfer' ? null : suggest(r.kind, r.description);
+    r.shop_key = I.vendorKey(r.description); // the screen fills in the rest of a shop's rows as you pick one
     r.exact = !!fpExists.get(r.fingerprint);
     const n = !r.exact && r.kind !== 'transfer' ? near.get(r.kind, r.amount, r.date, r.date) : null;
     r.possibleDuplicate = n ? `${n.date} ${n.description}` : null;
@@ -725,6 +726,15 @@ async function api(req, res, p, user) {
   if (mm && !mm[2] && m === 'PATCH') return send(res, 200, R.update(db, +mm[1], await json(req), user.id));
   if (mm && !mm[2] && m === 'DELETE') { R.remove(db, RECEIPT_DIR, +mm[1], user.id); return send(res, 200, { ok: true }); }
 
+  // undo an import: removes every transaction it added
+  mm = p.match(/^\/api\/imports\/(\d+)$/);
+  if (mm && m === 'DELETE') {
+    const imp = db.prepare('SELECT filename, account, added FROM imports WHERE id = ?').get(+mm[1]);
+    const r = D.removeImport(db, +mm[1]);
+    if (!r) throw bad('Not found', 404);
+    D.audit(db, user.id, 'import remove', { id: +mm[1], ...imp, ...r });
+    return send(res, 200, { ok: true, ...r });
+  }
   // one person's tax year in a zip for their accountant: summary PDF, spreadsheets, documents and receipt photos
   if (p === '/api/accountant.zip' && m === 'GET') {
     const q = new URL(req.url, 'http://x').searchParams;

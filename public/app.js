@@ -1310,13 +1310,24 @@ function renderImport() {
     </div>
     <div class="card"><h2>Import history</h2><div class="table-wrap"><table><thead><tr><th class="left">When</th><th class="left">File</th><th class="left">Account</th><th>Added</th><th>Skipped</th><th class="left">By</th><th></th></tr></thead>
       <tbody>${d.imports.map((i) => `<tr><td class="left">${fmtDate(i.at.slice(0, 10))}</td><td class="left">${esc(i.filename)}</td><td class="left">${esc(i.account)}</td><td>${i.added}</td><td>${i.skipped}</td><td class="left">${esc(i.by_name || '')}</td><td class="nowrap">${(() => { const tx = d.transactions.filter((t) => t.import_id === i.id), un = tx.filter((t) => t.kind !== 'transfer' && !t.category_id).length;
-        return tx.length ? `<button class="btn small" data-review="${i.id}">Review</button>${un ? ` <span class="tag warn">${un} need a category</span>` : ''}` : ''; })()}</td></tr>`).join('') || '<tr><td colspan="7">Nothing imported yet.</td></tr>'}</tbody></table></div></div>`;
+        return `${tx.length ? `<button class="btn small" data-review="${i.id}">Review</button>${un ? ` <span class="tag warn">${un} need a category</span>` : ''} ` : ''}<button class="btn small ghost" data-unimport="${i.id}">Remove</button>`; })()}</td></tr>`).join('') || '<tr><td colspan="7">Nothing imported yet.</td></tr>'}</tbody></table></div></div>`;
   // review one import: its transactions on the Transactions page, where categories can be fixed in place
   $$('[data-review]', el).forEach((b) => (b.onclick = () => {
     const imp = d.imports.find((i) => i.id === +b.dataset.review);
     const ids = d.transactions.filter((t) => t.import_id === imp.id).map((t) => t.id);
     state.tx = { ...state.tx, week: '', q: '', month: '', cat: '', view: 'all', since: '', ids, from: `imported ${fmtDate(imp.at.slice(0, 10))} from ${imp.filename}`, limit: 500 };
     location.hash = 'transactions';
+  }));
+  // undo an import: every transaction it added goes (after saying how many, and how many were changed since)
+  $$('[data-unimport]', el).forEach((b) => (b.onclick = () => {
+    const imp = d.imports.find((i) => i.id === +b.dataset.unimport);
+    const tx = d.transactions.filter((t) => t.import_id === imp.id);
+    const changed = tx.filter((t) => t.version > 1).length;
+    const msg = tx.length
+      ? `Remove the ${tx.length} transaction${tx.length === 1 ? '' : 's'} added by ${imp.filename} on ${fmtDate(imp.at.slice(0, 10))}?${changed ? `\n\n${changed} of them ${changed === 1 ? 'has' : 'have'} been changed since (a category, note, split or business detail); those changes go too.` : ''}\n\nReceipts and documents linked to them are kept. Importing the file again brings them back.`
+      : `Remove ${imp.filename} from the history? It has no transactions left.`;
+    if (!confirm(msg)) return;
+    act(async () => { const r = await api(`/api/imports/${imp.id}`, { method: 'DELETE' }); await reload(); return r; }, 'Import removed');
   }));
   $('#xlsxFile').onchange = async (e) => {
     const f = e.target.files[0]; if (!f) return;
@@ -1369,7 +1380,36 @@ function drawCsvPreview() {
   }));
   $$('[data-inc]').forEach((c) => (c.onchange = () => { P.rows[+c.dataset.inc].include = c.checked; drawCsvPreview(); }));
   $$('[data-kind]').forEach((s) => (s.onchange = () => { const r = P.rows[+s.dataset.kind]; r.kind = s.value; r.category_id = null; drawCsvPreview(); }));
-  $$('[data-rcat]').forEach((s) => (s.onchange = () => { P.rows[+s.dataset.rcat].category_id = s.value ? +s.value : null; }));
+  // picking a category fills in the other rows from the same shop (ones you haven't picked yourself),
+  // and Enter, Tab or choosing from the list moves on to the next row that still needs one
+  const pick = (s) => {
+    const i = +s.dataset.rcat, r = P.rows[i], v = s.value ? +s.value : null;
+    r.category_id = v; r.picked = !!v; // skipping past an empty one leaves it open to be filled in
+    s.classList.toggle('needs', !v);
+    let n = 0;
+    if (v && r.shop_key) P.rows.forEach((o, j) => {
+      if (j === i || o.picked || o.kind !== r.kind || o.shop_key !== r.shop_key || o.category_id === v) return;
+      o.category_id = v; n++;
+      const other = $(`[data-rcat="${j}"]`);
+      if (other) { other.value = String(v); other.classList.remove('needs'); other.classList.add('matched'); }
+    });
+    if (n) toast(`Also set ${n} more from the same shop.`, 2500);
+  };
+  const next = (s) => {
+    const sel = [...$$('[data-rcat]')], at = sel.indexOf(s);
+    const target = sel.slice(at + 1).find((x) => P.rows[+x.dataset.rcat].include && !x.value);
+    if (!target) { $('#csvGo').focus(); return; }
+    target.focus();
+    target.scrollIntoView({ block: 'center' });
+    try { target.showPicker(); } catch { /* browsers without showPicker: it's focused, so the arrow keys or Space open it */ }
+  };
+  $$('[data-rcat]').forEach((s) => {
+    s.onkeydown = (e) => {
+      if (e.key === 'ArrowUp' || e.key === 'ArrowDown') s.dataset.arrow = '1'; // changing with the arrows on a closed list isn't a choice yet
+      if ((e.key === 'Enter' || (e.key === 'Tab' && !e.shiftKey)) && !e.isComposing) { e.preventDefault(); delete s.dataset.arrow; pick(s); next(s); }
+    };
+    s.onchange = () => { pick(s); if (s.dataset.arrow) delete s.dataset.arrow; else next(s); };
+  });
   $('#csvCancel').onclick = () => { state.csv = null; renderImport(); };
   $('#csvGo').onclick = () => act(async () => {
     const r = await post('/api/import/csv/commit', { filename: state.csv.filename, account: $('#csvAccount').value, signature: P.signature, mapping: P.mapping, rows: P.rows });

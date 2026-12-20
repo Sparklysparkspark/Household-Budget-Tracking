@@ -669,3 +669,32 @@ test('the accountant package has the summary, spreadsheets and the files behind 
   assert.equal((await fetch(`${base}/api/accountant.zip?person=999&year=2025`, { headers: { Cookie: cookie } })).status, 404);
   await req(`/api/entities/${e.body.id}`, { method: 'DELETE' });
 });
+
+test('removing an import takes away the transactions it added, and only those', async () => {
+  const csv = 'Date,Description,Amount\n2026-10-01,UNDO SHOP ONE,-12.50\n2026-10-02,UNDO SHOP TWO,-30.00\n';
+  const prev = await req('/api/import/csv/preview', { method: 'POST', body: { filename: 'undo.csv', text: csv, account: 'Visa' } });
+  assert.equal(prev.status, 200);
+  assert.ok(prev.body.rows.every((r) => r.shop_key), 'each row has its shop key');
+  const keep = await req('/api/transactions', { method: 'POST', body: { date: '2026-10-03', description: 'NOT IMPORTED', amount: 5, kind: 'expense' } });
+  const done = await req('/api/import/csv/commit', { method: 'POST', body: { filename: 'undo.csv', account: 'Visa', signature: prev.body.signature, mapping: prev.body.mapping, rows: prev.body.rows } });
+  assert.equal(done.body.added, 2);
+  let data = (await req('/api/data')).body;
+  const imp = data.imports.find((i) => i.filename === 'undo.csv');
+  const mine = data.transactions.filter((t) => t.import_id === imp.id), ids = mine.map((t) => t.id);
+  const one = mine.find((t) => t.description === 'UNDO SHOP ONE'), two = mine.find((t) => t.description === 'UNDO SHOP TWO');
+  // a split part and a tax item on imported charges
+  assert.equal((await req(`/api/transactions/${one.id}/split`, { method: 'POST', body: { parts: [{ amount: 2.5 }] } })).status, 200);
+  assert.ok((await req('/api/data')).body.transactions.some((t) => t.split_of === one.id));
+  const ti = await req('/api/tax-items', { method: 'POST', body: { kind: 'moving_other', year: 2026, tx_id: two.id } });
+  const r = await req(`/api/imports/${imp.id}`, { method: 'DELETE' });
+  assert.equal(r.status, 200);
+  assert.equal(r.body.removed, 2);
+  data = (await req('/api/data')).body;
+  assert.ok(!data.transactions.some((t) => ids.includes(t.id) || t.split_of === one.id || /UNDO SHOP/.test(t.description)));
+  assert.ok(data.transactions.some((t) => t.description === 'NOT IMPORTED'));
+  assert.ok(!data.imports.some((i) => i.id === imp.id));
+  const item = data.taxItems.find((i) => i.id === ti.body.id);
+  if (item) { assert.equal(item.tx_id, null); assert.equal(item.amount, 30); }
+  assert.equal((await req(`/api/imports/${imp.id}`, { method: 'DELETE' })).status, 404);
+  await req(`/api/transactions/${keep.body.id}`, { method: 'DELETE' });
+});

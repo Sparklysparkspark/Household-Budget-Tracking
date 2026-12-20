@@ -15,6 +15,8 @@ with its data in the app's own folder on that computer.
    then notarize and staple each `.dmg`:
    `xcrun notarytool submit dist/<file>.dmg --keychain-profile household-budget --wait && xcrun stapler staple dist/<file>.dmg`
 3. Windows and Linux: `npx electron-builder --win --linux --publish never` (Linux .deb needs `--x64`).
+   Build the AppImage last (`npx electron-builder --linux AppImage --x64 --publish never`): each Linux
+   build rewrites `latest-linux.yml`, and the updater needs it to point at the AppImage, not the .deb.
 4. Android: see `../android`.
 5. Upload to a GitHub release:
    - **For the in-app updater**, every file in `dist/` as built (names have no spaces, so GitHub keeps

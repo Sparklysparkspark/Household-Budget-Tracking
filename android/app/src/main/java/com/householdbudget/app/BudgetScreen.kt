@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.net.Uri
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
@@ -15,6 +16,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Refresh
@@ -40,43 +42,43 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
-import java.text.DateFormat
-import java.util.Date
 
-/** The website's own pages (overview, charts, suggestions), shown inside the app and already signed in. */
+/**
+ * The website's own pages (overview, charts, suggestions), shown inside the app and already signed in.
+ * The copy saved on this phone shows straight away while connecting, and stays when the server can't be reached.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BudgetScreen(api: Api) {
-    val scope = rememberCoroutineScope()
-    /** null while checking; true = live from the server; false = the copy saved on this phone */
-    var live by remember { mutableStateOf<Boolean?>(null) }
     var reloadToken by remember { mutableIntStateOf(0) }
-
-    suspend fun check() {
-        api.checkSession()
-        live = !api.offline
-    }
-    LaunchedEffect(Unit) { check() }
+    val saved = remember(api.savedAt) { OfflineSite.available(api.store) }
 
     Scaffold(topBar = {
         TopAppBar(title = { Text("Budget") }, actions = {
-            IconButton(onClick = { scope.launch { check(); reloadToken++ } }) { Icon(Icons.Default.Refresh, "Reload") }
+            IconButton(onClick = {
+                // reloading also asks the server, so a page stuck on a silent address gives way to the saved copy within seconds
+                if (api.link == Link.Online) { reloadToken++; api.recheck() } else api.retry()
+            }) { Icon(Icons.Default.Refresh, "Reload") }
         })
     }) { pad ->
-        Box(Modifier.padding(pad).fillMaxSize(), contentAlignment = Alignment.Center) {
-            val base = api.base
-            when {
-                base == null -> Text("No server address set.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                live == null -> CircularProgressIndicator()
-                live == true -> key("live", base) {
-                    WebPage(api, base + "/", reloadToken, savedAt = null) { scope.launch { api.saveBudgetForOffline() } }
-                }
-                OfflineSite.available(api.store) -> key("saved") { WebPage(api, OfflineSite.URL, reloadToken, savedAt = api.store.siteSaved) }
-                else -> Column(Modifier.padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("Can't reach your budget", style = MaterialTheme.typography.titleMedium)
-                    Text("Nothing is saved on this phone yet. Open this tab once at home (or on Tailscale) and your numbers are kept for when you're away.",
-                        textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Column(Modifier.padding(pad).fillMaxSize()) {
+            ConnectionBanner(api)
+            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                val base = api.base
+                when {
+                    base == null -> Text("No server address set.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    api.link == Link.Online -> key("live", base) {
+                        WebPage(api, base + "/", reloadToken, saved = false, onLoaded = { scope -> scope.launch { api.saveBudgetForOffline() } })
+                    }
+                    saved -> key("saved") { WebPage(api, OfflineSite.URL, reloadToken, saved = true) }
+                    api.link == Link.Checking -> CircularProgressIndicator()
+                    else -> Column(Modifier.padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("Nothing saved yet", style = MaterialTheme.typography.titleMedium)
+                        Text("Open this tab once at home (or on Tailscale) and your numbers are kept for when you're away.",
+                            textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
             }
         }
@@ -85,9 +87,11 @@ fun BudgetScreen(api: Api) {
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-private fun WebPage(api: Api, url: String, reloadToken: Int, savedAt: Long?, onLoaded: (() -> Unit)? = null) {
+private fun WebPage(api: Api, url: String, reloadToken: Int, saved: Boolean, onLoaded: ((CoroutineScope) -> Unit)? = null) {
+    val scope = rememberCoroutineScope()
     var web by remember { mutableStateOf<WebView?>(null) }
     var canGoBack by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(false) }
     var lastToken by remember { mutableIntStateOf(reloadToken) }
     // file inputs on the website (bank statement imports, documents)
     var fileCallback by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
@@ -103,18 +107,18 @@ private fun WebPage(api: Api, url: String, reloadToken: Int, savedAt: Long?, onL
             settings.domStorageEnabled = true
             webViewClient = object : WebViewClient() {
                 override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
-                    if (savedAt != null) OfflineSite.serve(api.store, request) else null
+                    if (saved) OfflineSite.serve(api.store, request) else null
 
                 override fun onPageStarted(view: WebView, u: String?, favicon: Bitmap?) { canGoBack = view.canGoBack() }
 
                 override fun onPageFinished(view: WebView, u: String?) {
                     canGoBack = view.canGoBack()
-                    if (savedAt != null) {
-                        val note = "Offline: your numbers as of ${DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(savedAt))}. Changes need a connection to home."
-                        val js = "(function(){if(document.getElementById('hb-offline'))return;var b=document.createElement('div');b.id='hb-offline';b.textContent=${org.json.JSONObject.quote(note)};" +
-                            "b.style.cssText='position:sticky;top:0;z-index:9999;padding:8px 12px;background:#5a4300;color:#fff;font:600 13px sans-serif;text-align:center';document.body.prepend(b);})();"
-                        view.evaluateJavascript(js, null)
-                    } else onLoaded?.invoke()
+                    if (!saved && !failed) onLoaded?.invoke(scope)
+                }
+
+                // the live page couldn't load (connection dropped): mark offline, which swaps in the saved copy
+                override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+                    if (!saved && request.isForMainFrame) { failed = true; api.lostConnection() }
                 }
             }
             webChromeClient = object : WebChromeClient() {
@@ -126,7 +130,7 @@ private fun WebPage(api: Api, url: String, reloadToken: Int, savedAt: Long?, onL
                     return true
                 }
             }
-            if (savedAt == null) api.shareSessionWithWebView() // opens signed in with the app's session
+            if (!saved) api.shareSessionWithWebView() // opens signed in with the app's session
             loadUrl(url)
             web = this
         }

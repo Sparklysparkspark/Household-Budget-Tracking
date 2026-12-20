@@ -76,7 +76,7 @@ fun money(v: Double, hide: Boolean = false) = if (hide) "$•••" else cad.fo
 fun ReceiptsScreen(api: Api) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    var receipts by remember { mutableStateOf<List<Receipt>>(emptyList()) }
+    var receipts by remember { mutableStateOf(api.savedReceipts()) } // the last list straight away, then the live one
     var refreshing by remember { mutableStateOf(false) }
     var reading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -90,9 +90,8 @@ fun ReceiptsScreen(api: Api) {
     var accountMenu by remember { mutableStateOf(false) }
 
     suspend fun load() {
-        api.sendPending()
         try { receipts = api.receipts(); error = null }
-        catch (e: Exception) { if (!api.isUnreachable(e)) error = e.message } // offline: the note above says so; keep the last list
+        catch (e: Exception) { if (!api.isUnreachable(e)) error = e.message } // offline: the banner says so; keep the last list
     }
 
     suspend fun read(img: Bitmap) {
@@ -139,7 +138,8 @@ fun ReceiptsScreen(api: Api) {
             .addOnFailureListener { e -> error = "The scanner couldn't start (${e.message}). Choose a photo instead." }
     }
 
-    LaunchedEffect(Unit) { load() }
+    // again when the server is back, and after waiting receipts were sent
+    LaunchedEffect(api.onlineCount, api.sentCount) { load() }
 
     Scaffold(topBar = {
         TopAppBar(
@@ -160,20 +160,10 @@ fun ReceiptsScreen(api: Api) {
             },
         )
     }) { pad ->
-        PullToRefreshBox(isRefreshing = refreshing, onRefresh = { scope.launch { refreshing = true; load(); refreshing = false } }, modifier = Modifier.padding(pad)) {
+        Column(Modifier.padding(pad)) {
+        ConnectionBanner(api)
+        PullToRefreshBox(isRefreshing = refreshing, onRefresh = { scope.launch { refreshing = true; api.sendPending(); load(); refreshing = false } }, modifier = Modifier.weight(1f)) {
             LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                if (api.offline) item {
-                    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer)) {
-                        Column(Modifier.padding(16.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Default.Warning, null); Spacer(Modifier.width(8.dp))
-                                Text("Can't reach your budget right now", fontWeight = FontWeight.Medium)
-                            }
-                            Text("You can still scan: receipts are kept on this phone and sent when you're home or on Tailscale. The list below is from your last sync.",
-                                style = MaterialTheme.typography.bodySmall)
-                        }
-                    }
-                }
                 if (api.pending.isNotEmpty()) {
                     item { SectionTitle("Waiting to send (${api.pending.size})") }
                     items(api.pending, key = { it.id }) { p ->
@@ -194,7 +184,7 @@ fun ReceiptsScreen(api: Api) {
                         }
                     }
                     item {
-                        OutlinedButton(onClick = { scope.launch { load() } }) { Icon(Icons.Default.Refresh, null); Spacer(Modifier.width(6.dp)); Text("Send now") }
+                        OutlinedButton(onClick = { scope.launch { api.sendPending() } }) { Icon(Icons.Default.Refresh, null); Spacer(Modifier.width(6.dp)); Text("Send now") }
                         Text("These go to your budget automatically once it can be reached.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
@@ -208,7 +198,7 @@ fun ReceiptsScreen(api: Api) {
                         if (reading) Row(verticalAlignment = Alignment.CenterVertically) { CircularProgressIndicator(Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("Reading the receipt…") }
                         if (queue.isNotEmpty()) Text("${queue.size} more receipt${if (queue.size == 1) "" else "s"} to review after this one", style = MaterialTheme.typography.bodySmall)
                         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                        Text("Works with a screenshot of an emailed receipt too. It is read on this phone, sent to your budget, and matched to its expense, now or once the bank transaction is imported.",
+                        Text("Works with a screenshot of an emailed receipt too. It is read and saved on this phone, sent to your budget, and matched to its expense, now or once the bank transaction is imported.",
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
@@ -230,6 +220,7 @@ fun ReceiptsScreen(api: Api) {
                     HorizontalDivider()
                 }
             }
+        }
         }
     }
 

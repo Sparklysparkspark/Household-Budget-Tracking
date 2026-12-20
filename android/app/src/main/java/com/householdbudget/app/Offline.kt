@@ -42,11 +42,17 @@ class OfflineStore(context: Context) {
         get() = prefs.getLong("siteSaved", 0)
         set(v) { prefs.edit().putLong("siteSaved", v).apply() }
 
+    /** When receipts, categories or buckets were last saved from the server (ms), or 0. */
+    var synced: Long
+        get() = prefs.getLong("synced", 0)
+        set(v) { prefs.edit().putLong("synced", v).apply() }
+
     /** Forget the saved budget (on sign out). */
     fun clearSite() {
         File(root, "site").deleteRecursively()
         for (f in listOf("receipts.json", "categories.json", "buckets.json")) File(root, f).delete()
         siteSaved = 0
+        synced = 0
     }
 
     fun pending(): List<PendingScan> =

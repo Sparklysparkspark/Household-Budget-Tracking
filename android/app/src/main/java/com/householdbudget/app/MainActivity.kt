@@ -88,12 +88,13 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent { BudgetTheme { Root(api) } }
 
-        // Joining home Wi-Fi or Tailscale connecting changes the phone's network: try the waiting scans then.
+        // Joining or leaving home Wi-Fi, or Tailscale connecting, changes the phone's network: look again even
+        // when connected, since the address in use may have just stopped working (the probe switches to one that answers).
+        // Coming back online sends the waiting receipts.
         val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
         val cb = object : ConnectivityManager.NetworkCallback() {
-            override fun onAvailable(network: Network) {
-                lifecycleScope.launch { delay(2000); api.sendPending() } // let the new connection settle first
-            }
+            override fun onAvailable(network: Network) { recheck(2000) } // let the new connection settle first
+            override fun onLost(network: Network) { recheck(0) }
         }
         runCatching { cm.registerDefaultNetworkCallback(cb); networkCallback = cb }
 
@@ -101,17 +102,24 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch { snapshotFlow { api.userName }.distinctUntilChanged().collect { if (it != null) refreshReminders() } }
     }
 
+    private fun recheck(after: Long) {
+        lifecycleScope.launch { delay(after); if (api.userName != null) api.recheck() }
+    }
+
     override fun onResume() {
         super.onResume()
-        // coming back to the app: try to send anything that was scanned offline, then keep looking once a
-        // minute while it's open (Tailscale can connect without the phone's network changing)
+        // coming back to the app: look for the server and send anything waiting, then while it's open look
+        // again every 15 seconds when offline (Tailscale can connect without the phone's network changing)
         retryJob?.cancel()
         retryJob = lifecycleScope.launch {
-            api.sendPending()
+            if (api.userName != null && api.probe()) api.sendPending()
             refreshReminders()
+            var n = 0
             while (true) {
-                delay(60_000)
-                if (api.pending.isNotEmpty()) api.sendPending()
+                delay(15_000); n++
+                if (api.userName == null) continue
+                if (api.link != Link.Online) api.probe()
+                else if (api.pending.isNotEmpty() && n % 4 == 0) api.sendPending() // ones the server held back, once a minute
             }
         }
     }
@@ -141,8 +149,9 @@ fun BudgetTheme(content: @Composable () -> Unit) {
 
 @Composable
 fun Root(api: Api) {
-    var checked by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { api.checkSession(); checked = true; api.sendPending() }
+    // signed in before: open straight away with what's saved and check the session in the background
+    var checked by remember { mutableStateOf(api.restoreUser()) }
+    LaunchedEffect(Unit) { api.checkSession(); checked = true }
     when {
         !checked -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
         api.userName == null -> SignInScreen(api)

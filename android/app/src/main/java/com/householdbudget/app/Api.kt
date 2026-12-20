@@ -5,9 +5,17 @@ import android.content.SharedPreferences
 import android.util.Base64
 import android.webkit.CookieManager
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
@@ -21,6 +29,8 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.Cookie
 import okhttp3.CookieJar
 import okhttp3.HttpUrl
@@ -29,6 +39,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 import java.io.IOException
 import java.util.UUID
 import java.util.concurrent.TimeUnit
@@ -54,10 +65,10 @@ import java.util.concurrent.TimeUnit
     val has_receipt: Int? = null,
 )
 @Serializable data class UploadResult(val receipt: Receipt, val candidates: List<Candidate> = emptyList(), val autoLinked: Boolean = false)
+@Serializable data class AddressList(val addresses: List<String> = emptyList())
 @Serializable data class SessionInfo(val user: User? = null) { @Serializable data class User(val display_name: String) }
 
 sealed class ApiException(message: String) : Exception(message) {
-    class Queued : ApiException("Saved on this phone. It'll be sent when you're connected to home.")
     class Server(message: String) : ApiException(message)
     class NotSignedIn : ApiException("Please sign in again.")
     class BadUrl : ApiException("The server address doesn't look right. Example: http://nas:30080")
@@ -86,9 +97,28 @@ class Api private constructor(context: Context) {
     var fallbacks by mutableStateOf(prefs.getString("fallbacks", null)?.let { runCatching { json.decodeFromString(ListSerializer(String.serializer()), it) }.getOrNull() } ?: emptyList())
         private set
     var userName by mutableStateOf<String?>(null)
-    /** True when the last try couldn't reach the server (not home, no Tailscale, computer off). */
-    var offline by mutableStateOf(false)
+    /** Checking at start; Offline when the last try couldn't reach the server (not home, no Tailscale, computer off). */
+    var link by mutableStateOf(Link.Checking)
+        private set
+    val offline get() = link == Link.Offline
+    /** When the budget (or, before it was ever opened, the receipts list) was last saved on this phone; 0 if never. */
+    var savedAt by mutableLongStateOf(lastSaved())
+        private set
+    /** Goes up each time the server can be reached again, so screens reload. */
+    var onlineCount by mutableIntStateOf(0)
+        private set
+    /** Goes up when waiting receipts were sent, so the receipts list reloads. */
+    var sentCount by mutableIntStateOf(0)
+        private set
     var pending by mutableStateOf(store.pending())
+
+    /** Work that outlives a screen: probing, sending waiting receipts, refreshing the saved copy. */
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private val memory = ProbeMemory()
+    private var probing: Deferred<Boolean>? = null
+    private var sessionChecked = false
+
+    private fun lastSaved() = store.siteSaved.takeIf { it > 0 } ?: store.synced
 
     private var sessionToken: String?
         get() = prefs.getString("session", null)
@@ -117,7 +147,8 @@ class Api private constructor(context: Context) {
     // Retrying on a failed connection matters: the server closes idle connections after a few seconds, and
     // without it the first request after a pause fails on the closed one and looks like being offline.
     private val client = OkHttpClient.Builder().cookieJar(cookieJar).retryOnConnectionFailure(true).build()
-    private val quick = client.newBuilder().connectTimeout(4, TimeUnit.SECONDS).callTimeout(4, TimeUnit.SECONDS).build()
+    private val quick = client.newBuilder().connectTimeout(Probe.TIMEOUT_MS, TimeUnit.MILLISECONDS)
+        .readTimeout(Probe.TIMEOUT_MS, TimeUnit.MILLISECONDS).callTimeout(Probe.TIMEOUT_MS, TimeUnit.MILLISECONDS).build()
     private val slow = client.newBuilder().callTimeout(60, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS).build()
     private val reads = client.newBuilder().callTimeout(8, TimeUnit.SECONDS).build()
     val http: OkHttpClient get() = client.newBuilder().callTimeout(30, TimeUnit.SECONDS).build()
@@ -127,9 +158,22 @@ class Api private constructor(context: Context) {
 
     private val jsonType = "application/json".toMediaType()
 
+    /**
+     * Should a read go ahead? Connected: yes. Otherwise wait for a probe (a few seconds at most), unless one
+     * said "offline" moments ago: then no, at once, so the saved copy shows instead of a long wait.
+     */
+    private suspend fun mayRead(): Boolean = withContext(Dispatchers.Main.immediate) {
+        when {
+            link == Link.Online -> true
+            link == Link.Offline && probing?.isActive != true && memory.failFast(System.currentTimeMillis()) -> false
+            else -> probe()
+        }
+    }
+
     private suspend fun request(path: String, method: String = "GET", body: String? = null, at: String? = null): String = withContext(Dispatchers.IO) {
         val root = at ?: base ?: throw ApiException.BadUrl()
         val url = (root + path).toHttpUrlOrNull() ?: throw ApiException.BadUrl()
+        if (at == null && method == "GET" && !mayRead()) throw IOException("Can't reach your budget right now.")
         val req = Request.Builder().url(url).header("X-Requested-With", "hf")
             .method(method, if (method == "GET" || method == "HEAD") null else (body ?: "{}").toRequestBody(jsonType))
             .build()
@@ -138,11 +182,11 @@ class Api private constructor(context: Context) {
         val (code, text) = try {
             c.newCall(req).execute().use { it.code to (it.body?.string() ?: "") }
         } catch (e: IOException) {
-            withContext(Dispatchers.Main) { offline = true }
+            if (at == null) withContext(Dispatchers.Main) { setLink(false) }
             throw e
         }
         withContext(Dispatchers.Main) {
-            offline = false
+            if (at == null) setLink(true)
             if (code == 401 && path != "/api/login" && path != "/api/pair") { signedOut(); throw ApiException.NotSignedIn() }
         }
         if (code !in 200..299) {
@@ -160,31 +204,67 @@ class Api private constructor(context: Context) {
         prefs.edit().remove("userName").apply()
     }
 
-    /** A quick "are you there?" to one address. Any answer at all counts. */
-    private suspend fun answers(root: String): Boolean = withContext(Dispatchers.IO) {
-        val url = ("$root/api/session").toHttpUrlOrNull() ?: return@withContext false
+    /** A quick "are you there?" to one address. Any answer at all counts. Cancelling it drops the call at once. */
+    private suspend fun answers(root: String): Boolean {
+        val url = ("$root/api/session").toHttpUrlOrNull() ?: return false
         val req = Request.Builder().url(url).header("X-Requested-With", "hf").header("Cache-Control", "no-cache").build()
-        runCatching { quick.newCall(req).execute().use { true } }.getOrDefault(false)
+        return suspendCancellableCoroutine { cont ->
+            val call = quick.newCall(req)
+            cont.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : Callback {
+                override fun onResponse(call: Call, response: Response) { response.close(); cont.resumeWith(Result.success(true)) }
+                override fun onFailure(call: Call, e: IOException) { if (cont.isActive) cont.resumeWith(Result.success(false)) }
+            })
+        }
     }
 
     /**
-     * Is the server there? Away from home a request to the home address often gets no answer at all
-     * rather than an error, so without this a send would sit on "Sending…" until it timed out.
-     * If the main address doesn't answer, the other addresses are tried and the first that does becomes the main one.
+     * Is the server there? Asks the main address and every other saved one at once, each for a few seconds;
+     * the first to answer becomes the main one. Calls made while one is under way share its answer.
      */
-    suspend fun reachable(): Boolean {
+    suspend fun probe(): Boolean = withContext(Dispatchers.Main.immediate) {
+        val running = probing?.takeIf { it.isActive } ?: scope.async { findServer() }.also { probing = it }
+        running.await()
+    }
+
+    private suspend fun findServer(): Boolean {
         val main = base ?: return false
-        if (answers(main)) { offline = false; return true }
-        for (alt in fallbacks) {
-            if (alt != main && answers(alt)) {
-                val others = (listOf(main) + fallbacks).filter { it != alt }.distinct()
-                setServer(alt, others)
-                offline = false
-                return true
-            }
+        val all = (listOf(main) + fallbacks).distinct()
+        val winner = Probe.first(all) { answers(it) }
+        if (winner != null && winner != main) setServer(winner, all.filter { it != winner })
+        setLink(winner != null)
+        return winner != null
+    }
+
+    /** The Retry button: show "Connecting…" and probe now. */
+    fun retry() {
+        if (probing?.isActive != true) link = Link.Checking
+        scope.launch { probe() }
+    }
+
+    /** Probe in the background without showing "Connecting…" (the banner only changes if the answer does). */
+    fun recheck() { scope.launch { probe() } }
+
+    /** The Budget page couldn't load: treat the server as gone until a probe finds it again. */
+    fun lostConnection() = setLink(false)
+
+    private fun setLink(online: Boolean) {
+        memory.record(online, System.currentTimeMillis())
+        val was = link
+        link = if (online) Link.Online else Link.Offline
+        if (online && was != Link.Online) cameOnline()
+    }
+
+    /** Reachable again (or for the first time since opening): catch up on everything that waited. */
+    private fun cameOnline() {
+        onlineCount++
+        scope.launch {
+            if (!sessionChecked && !checkingSession) checkSession()
+            sendPending()
+            // keep the review's choices on the phone too, so they're there the first time it's used offline
+            runCatching { categories(); buckets() }
+            saveBudgetForOffline()
         }
-        offline = true
-        return false
     }
 
     private fun setServer(main: String, others: List<String>) {
@@ -193,22 +273,51 @@ class Api private constructor(context: Context) {
         prefs.edit().putString("serverURL", main).putString("fallbacks", json.encodeToString(ListSerializer(String.serializer()), others)).apply()
     }
 
+    /**
+     * Whoever was signed in last, straight from the phone, so the app opens without waiting for the network.
+     * False only when there is a session but no saved name, so it has to be asked for.
+     */
+    fun restoreUser(): Boolean {
+        if (base == null || sessionToken == null) return true
+        if (userName == null) userName = prefs.getString("userName", null)
+        return userName != null
+    }
+
     suspend fun checkSession() {
         if (base == null) return
         if (sessionToken == null) { userName = null; return }
+        if (userName == null) userName = prefs.getString("userName", null)
+        checkingSession = true
+        try { verifySession() } finally { checkingSession = false }
+    }
+
+    private var checkingSession = false
+
+    private suspend fun verifySession() {
+        // away from home: stay "signed in" with what was saved, so the saved numbers and scanning still work
+        if (link != Link.Online && !probe()) return
         try {
             val s = json.decodeFromString(SessionInfo.serializer(), request("/api/session"))
             userName = s.user?.display_name
-            if (userName == null) signedOut() else prefs.edit().putString("userName", userName).apply()
-        } catch (e: IOException) {
-            // maybe the main address moved: try the others before settling for the saved name
-            if (fallbacks.isNotEmpty() && reachable()) return checkSession()
-            // away from home: stay "signed in" with what was saved, so the saved numbers and scanning still work
-            userName = prefs.getString("userName", null)
+            sessionChecked = true
+            if (userName == null) signedOut() else { prefs.edit().putString("userName", userName).apply(); scope.launch { learnAddresses() } }
         } catch (e: ApiException.NotSignedIn) {
         } catch (e: Exception) {
             userName = prefs.getString("userName", null)
         }
+    }
+
+    /**
+     * Ask the server which addresses it has been reached at (e.g. home and Tailscale) and keep them as
+     * fallbacks, so the app can switch between them on its own. An older server without the list: nothing new.
+     * Run in the app's own scope: signing in closes the sign-in screen, which would cancel it.
+     */
+    private suspend fun learnAddresses() {
+        val main = base ?: return
+        val text = try { request("/api/addresses") } catch (e: Exception) { return }
+        val reported = runCatching { json.decodeFromString(AddressList.serializer(), text).addresses }.getOrNull() ?: return
+        val merged = Probe.merge(main, fallbacks, reported)
+        if (merged != fallbacks) setServer(main, merged)
     }
 
     suspend fun login(server: String, username: String, password: String) {
@@ -225,8 +334,11 @@ class Api private constructor(context: Context) {
      */
     suspend fun pair(p: PairingCode, device: String) {
         val body = buildJsonObject { put("code", p.code); put("device", device) }.toString()
-        for (addr in p.addresses) {
-            if (!answers(addr)) continue
+        // ask them all at once, then start with the one that answered first
+        val first = Probe.first(p.addresses) { answers(it) }
+        val order = if (first == null) emptyList() else listOf(first) + p.addresses.filter { it != first }
+        for (addr in order) {
+            if (addr != first && !answers(addr)) continue
             val text = try {
                 request("/api/pair", "POST", body, at = addr)
             } catch (e: IOException) { continue } // dropped right after answering: try the next address
@@ -234,10 +346,11 @@ class Api private constructor(context: Context) {
             setServer(addr, p.addresses.filter { it != addr })
             userName = name ?: "you"
             prefs.edit().putString("userName", userName).apply()
-            offline = false
+            sessionChecked = true
+            setLink(true)
+            scope.launch { learnAddresses() }
             return
         }
-        offline = true
         val where = if (p.name.isNotBlank()) p.name else "the budget computer"
         throw ApiException.Server("Couldn't reach $where. Make sure this phone is on the same Wi-Fi as it, or connected to Tailscale, and that the Budget app is open there.")
     }
@@ -260,6 +373,8 @@ class Api private constructor(context: Context) {
         runCatching { request("/api/logout", "POST", "{}") }
         signedOut()
         store.clearSite()
+        savedAt = 0
+        sessionChecked = false
         CookieManager.getInstance().removeAllCookies(null)
     }
 
@@ -277,7 +392,11 @@ class Api private constructor(context: Context) {
     /** GET that keeps a copy on the phone, and falls back to it when the server can't be reached. */
     private suspend fun cachedGet(path: String, file: String): String {
         return try {
-            request(path).also { store.save(it, file) }
+            request(path).also {
+                store.save(it, file)
+                store.synced = System.currentTimeMillis()
+                savedAt = lastSaved()
+            }
         } catch (e: IOException) {
             store.load(file) ?: throw e
         }
@@ -287,57 +406,68 @@ class Api private constructor(context: Context) {
     suspend fun categories(): List<SpendCategory> = json.decodeFromString(ListSerializer(SpendCategory.serializer()), cachedGet("/api/categories", "categories.json"))
     suspend fun buckets(): List<Bucket> = json.decodeFromString(ListSerializer(Bucket.serializer()), cachedGet("/api/buckets", "buckets.json"))
 
-    /** `allowDuplicate`: the person said this really is a second, different receipt with the same store, date and total. */
-    suspend fun upload(image: ByteArray?, parsed: ParsedReceipt, ocrText: String, allowDuplicate: Boolean = false): UploadResult {
-        val body = buildJsonObject {
-            put("store", parsed.store)
-            put("items", buildJsonArray {
-                for (i in parsed.items) add(buildJsonObject {
-                    put("name", i.name); put("amount", i.amount); put("chosen", i.chosen)
-                    i.code?.let { put("code", it) }
-                    i.bucket?.let { put("subcategory", it) }
-                    if (i.chosen) put("category_id", i.categoryId?.let { JsonPrimitive(it) } ?: JsonNull)
+    /** What was saved on the phone last time, without asking the server (empty if nothing yet). */
+    private fun <T> saved(file: String, s: kotlinx.serialization.KSerializer<T>): List<T> =
+        store.load(file)?.let { runCatching { json.decodeFromString(ListSerializer(s), it) }.getOrNull() } ?: emptyList()
+    fun savedReceipts() = saved("receipts.json", Receipt.serializer())
+    fun savedCategories() = saved("categories.json", SpendCategory.serializer())
+    fun savedBuckets() = saved("buckets.json", Bucket.serializer())
+
+    /**
+     * Save a checked receipt: kept on the phone first (so the review can close at once), then sent in the
+     * background. The server links it to its bank transaction when one matches; otherwise it can be matched
+     * from the receipts list later. A refusal (e.g. "already saved") stays on the waiting item.
+     */
+    suspend fun saveReceipt(image: ByteArray?, parsed: ParsedReceipt, ocrText: String) {
+        withContext(Dispatchers.IO) {
+            val body = buildJsonObject {
+                put("store", parsed.store)
+                put("items", buildJsonArray {
+                    for (i in parsed.items) add(buildJsonObject {
+                        put("name", i.name); put("amount", i.amount); put("chosen", i.chosen)
+                        i.code?.let { put("code", it) }
+                        i.bucket?.let { put("subcategory", it) }
+                        if (i.chosen) put("category_id", i.categoryId?.let { JsonPrimitive(it) } ?: JsonNull)
+                    })
                 })
-            })
-            put("ocr_text", ocrText)
-            put("client_id", UUID.randomUUID().toString()) // the same id on a retry, so a scan whose reply got lost isn't saved twice
-            if (allowDuplicate) put("allow_duplicate", true)
-            parsed.date?.let { put("date", it.toString()) }
-            parsed.total?.let { put("total", it) }
-            image?.let { put("image", Base64.encodeToString(it, Base64.NO_WRAP)) }
+                put("ocr_text", ocrText)
+                put("client_id", UUID.randomUUID().toString()) // the same id on a retry, so a scan whose reply got lost isn't saved twice
+                parsed.date?.let { put("date", it.toString()) }
+                parsed.total?.let { put("total", it) }
+                image?.let { put("image", Base64.encodeToString(it, Base64.NO_WRAP)) }
+            }
+            store.addPending(body.toString(), parsed.store, parsed.total, parsed.date?.toString())
         }
-        val data = body.toString()
-        fun keep(): Nothing {
-            // keep it on the phone and send it later
-            store.addPending(data, parsed.store, parsed.total, parsed.date?.toString())
-            pending = store.pending()
-            throw ApiException.Queued()
-        }
-        if (!reachable()) keep()
-        return try {
-            json.decodeFromString(UploadResult.serializer(), request("/api/receipts", "POST", data))
-        } catch (e: IOException) { keep() } // reachable a moment ago, but the connection dropped
+        pending = store.pending()
+        scope.launch { sendPending() }
     }
 
     private var sending = false
 
-    /** Send scans that were saved while offline. Safe to call often; stops at the first one that can't get through. */
+    /** Send receipts waiting on the phone. Safe to call often; stops at the first one that can't get through. */
     suspend fun sendPending() {
         if (sending || base == null || userName == null || store.pending().isEmpty()) return
         sending = true
+        var sent = 0
         try {
-            if (!reachable()) return
-            for (p in store.pending()) {
+            if (link != Link.Online && !probe()) return
+            // read the list again each time, so a receipt saved while these are sending goes too
+            val tried = HashSet<String>()
+            while (true) {
+                val p = store.pending().firstOrNull { it.id !in tried } ?: break
+                tried += p.id
                 val body = store.body(p)
                 if (body == null) { store.remove(p); continue }
-                try { request("/api/receipts", "POST", body); store.remove(p) }
+                try { request("/api/receipts", "POST", body); store.remove(p); sent++ }
                 catch (e: IOException) { return }
                 catch (e: ApiException.NotSignedIn) { return }
                 catch (e: Exception) { store.note(p, e.message ?: "The server refused it.") } // keep it and show why
+                pending = store.pending()
             }
         } finally {
             sending = false
             pending = store.pending()
+            if (sent > 0) sentCount++
         }
     }
 
@@ -347,16 +477,19 @@ class Api private constructor(context: Context) {
         val obj = json.parseToJsonElement(data).jsonObject
         val body = JsonObject(obj + ("allow_duplicate" to JsonPrimitive(true))).toString()
         request("/api/receipts", "POST", body)
-        store.remove(p); pending = store.pending()
+        store.remove(p); pending = store.pending(); sentCount++
     }
 
     fun removePending(p: PendingScan) { store.remove(p); pending = store.pending() }
 
     /** Refresh the copy of the budget kept for offline viewing. */
+    private var savingSite = false
+
     suspend fun saveBudgetForOffline() {
         val b = base ?: return
-        if (offline) return
-        OfflineSite.refresh(store, http, b)
+        if (link != Link.Online || savingSite) return
+        savingSite = true
+        try { if (OfflineSite.refresh(store, http, b)) savedAt = lastSaved() } finally { savingSite = false }
     }
 
     suspend fun candidates(receipt: Int): List<Candidate> =

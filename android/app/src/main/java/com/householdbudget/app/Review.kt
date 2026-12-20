@@ -103,20 +103,20 @@ fun ReviewScreen(api: Api, scan: Scan, onDone: () -> Unit, onClose: () -> Unit) 
             EditItem(it.id, it.name, "%.2f".format(java.util.Locale.US, it.amount), it.code, it.bucket, it.chosen, it.categoryId, it.categoryName)
         }.toTypedArray())
     }
-    var sending by remember { mutableStateOf(false) }
+    var saving by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    var lookAlike by remember { mutableStateOf<String?>(null) } // the server says one like this is already saved
-    var result by remember { mutableStateOf<UploadResult?>(null) }
-    var buckets by remember { mutableStateOf<List<Bucket>>(emptyList()) }
-    var categories by remember { mutableStateOf<List<SpendCategory>>(emptyList()) }
+    // the saved lists at once, so choosing works offline; then the server's, if it answers
+    var buckets by remember { mutableStateOf(api.savedBuckets()) }
+    var categories by remember { mutableStateOf(api.savedCategories()) }
 
     LaunchedEffect(Unit) {
-        categories = runCatching { api.categories() }.getOrDefault(emptyList())
-        buckets = runCatching { api.buckets() }.getOrDefault(emptyList())
+        runCatching { api.categories() }.getOrNull()?.let { categories = it }
+        runCatching { api.buckets() }.getOrNull()?.let { buckets = it }
     }
 
-    fun send(anyway: Boolean = false) {
-        sending = true; error = null
+    // kept on the phone and the review closes at once; it's sent in the background (Receipts shows it until then)
+    fun save() {
+        saving = true; error = null
         scope.launch {
             val p = ParsedReceipt(
                 store = store,
@@ -128,22 +128,19 @@ fun ReviewScreen(api: Api, scan: Scan, onDone: () -> Unit, onClose: () -> Unit) 
             )
             try {
                 val jpeg = withContext(Dispatchers.Default) { Images.uploadJPEG(scan.image) }
-                result = api.upload(jpeg, p, scan.lines.joinToString("\n"), allowDuplicate = anyway)
-            } catch (e: ApiException.Queued) {
-                onDone(); onClose() // kept on the phone; Receipts shows it under "Waiting to send"
-            } catch (e: ApiException.Server) {
-                if (e.message?.contains("already saved") == true) lookAlike = e.message else error = e.message
+                api.saveReceipt(jpeg, p, scan.lines.joinToString("\n"))
+                onDone(); onClose()
             } catch (e: Exception) {
-                error = e.message
+                error = "Couldn't save it on this phone: ${e.message}"
+                saving = false
             }
-            sending = false
         }
     }
 
     val itemsSum = items.sumOf { parseAmount(it.amountText) ?: 0.0 }
 
     FullSheet("Check receipt", onClose, action = {
-        TextButton(onClick = { send() }, enabled = !sending) { Text(if (sending) "Sending…" else "Send", fontWeight = FontWeight.Bold) }
+        TextButton(onClick = { save() }, enabled = !saving) { Text(if (saving) "Saving…" else "Save", fontWeight = FontWeight.Bold) }
     }) { mod ->
         LazyColumn(mod.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             item {
@@ -209,19 +206,6 @@ fun ReviewScreen(api: Api, scan: Scan, onDone: () -> Unit, onClose: () -> Unit) 
             }
             error?.let { item { Text(it, color = MaterialTheme.colorScheme.error) } }
         }
-    }
-
-    lookAlike?.let { msg ->
-        AlertDialog(
-            onDismissRequest = { lookAlike = null },
-            title = { Text("Already saved?") },
-            text = { Text(msg) },
-            confirmButton = { TextButton(onClick = { lookAlike = null; send(anyway = true) }) { Text("Save anyway") } },
-            dismissButton = { TextButton(onClick = { lookAlike = null }) { Text("Don't save") } },
-        )
-    }
-    result?.let { r ->
-        MatchScreen(api, r.receipt, initial = r.candidates, onDone = { result = null; onDone(); onClose() })
     }
 }
 
@@ -299,13 +283,13 @@ fun ExpenseForm(api: Api, receipt: Receipt?, onDone: () -> Unit, onClose: () -> 
     var categoryId by remember { mutableStateOf<Int?>(null) }
     var account by remember { mutableStateOf(api.lastAccount) }
     var note by remember { mutableStateOf("") }
-    var categories by remember { mutableStateOf<List<SpendCategory>>(emptyList()) }
+    var categories by remember { mutableStateOf(api.savedCategories()) }
     var saving by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var catOpen by remember { mutableStateOf(false) }
     val amount = parseAmount(amountText)
 
-    LaunchedEffect(Unit) { categories = runCatching { api.categories() }.getOrDefault(emptyList()) }
+    LaunchedEffect(Unit) { runCatching { api.categories() }.getOrNull()?.let { categories = it } }
 
     FullSheet(if (receipt == null) "Add an expense" else "Add as a transaction", onClose, action = {
         TextButton(onClick = {

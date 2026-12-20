@@ -38,3 +38,33 @@ final class ConnectionTests: XCTestCase {
         XCTAssertNil(ConnectionBanner.text(link: .offline, demo: true, savedAt: nil, waiting: 0, now: now))
     }
 }
+
+/// The saved copy of the website must include every script the page loads, or it shows blank.
+final class SavedSiteTests: XCTestCase {
+    func testScriptsThePageLoadsAreFound() {
+        XCTAssertEqual(OfflineSite.references("/app.js", "import { a } from './finance.js?v=22';\nimport('./instalments.js?v=2').then(x)\nconst s = 'from nowhere';"), ["/finance.js", "/instalments.js"])
+        XCTAssertEqual(OfflineSite.references("/", #"<link rel="stylesheet" href="/budget.css?v=45"><script type="module" src="/app.js?v=68"></script><a href="/">"#), ["/budget.css", "/app.js"])
+        XCTAssertEqual(OfflineSite.resolve("/vendor/x/a.js", "../b.js"), "/vendor/b.js")
+    }
+
+    /// Every script in the real website is found by following the page's references.
+    func testEveryScriptInTheWebsiteIsReachable() throws {
+        let pub = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("public")
+        guard FileManager.default.fileExists(atPath: pub.path) else { throw XCTSkip("website files not found") }
+        var seen = Set<String>(), todo = OfflineSite.paths
+        while let p = todo.popLast() {
+            if seen.contains(p) || p.hasPrefix("/api/") { continue }
+            seen.insert(p)
+            let f = pub.appendingPathComponent(p == "/" ? "index.html" : String(p.dropFirst()))
+            guard let t = try? String(contentsOf: f, encoding: .utf8) else { continue }
+            todo += OfflineSite.references(p, t)
+        }
+        let scripts = try FileManager.default.contentsOfDirectory(atPath: pub.path).filter { $0.hasSuffix(".js") && $0 != "sw.js" }
+        for s in scripts where s != "app.js" {
+            // a script nothing imports isn't needed; one that is imported must be found
+            let importers = scripts.filter { (try? String(contentsOf: pub.appendingPathComponent($0), encoding: .utf8))?.contains("./\(s)") == true }
+            if !importers.isEmpty { XCTAssertTrue(seen.contains("/" + s), "\(s) is loaded by the page but the saved copy would miss it") }
+        }
+        XCTAssertTrue(seen.contains("/instalments.js"))
+    }
+}

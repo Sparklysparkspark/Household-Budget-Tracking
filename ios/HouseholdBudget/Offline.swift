@@ -73,21 +73,55 @@ enum OfflineSite {
     static var available: Bool { FileManager.default.fileExists(atPath: file(for: "/api/data").path) && FileManager.default.fileExists(atPath: file(for: "/").path) }
 
     /// Download a fresh copy. Everything is fetched first and only then replaces the old copy, so a
-    /// dropped connection halfway never leaves a broken mix.
+    /// dropped connection halfway never leaves a broken mix. Besides the files above, whatever the page and
+    /// its scripts load is found by reading them, so a file the website adds later is saved too (one
+    /// missing script would leave the saved page blank).
     static func refresh(base: URL) async -> Bool {
+        let core: Set<String> = ["/", "/api/session", "/api/data"]
         var got: [String: Data] = [:]
-        for p in paths {
+        var todo = paths
+        while !todo.isEmpty, got.count < 80 {
+            let p = todo.removeFirst()
+            if got[p] != nil { continue }
             guard let url = URL(string: base.absoluteString + p) else { return false }
             var req = URLRequest(url: url, timeoutInterval: 30)
             req.setValue("hf", forHTTPHeaderField: "X-Requested-With")
-            guard let (data, resp) = try? await URLSession.shared.data(for: req), (resp as? HTTPURLResponse)?.statusCode == 200 else { return false }
+            guard let (data, resp) = try? await URLSession.shared.data(for: req) else { return false } // the connection dropped
+            guard (resp as? HTTPURLResponse)?.statusCode == 200 else {
+                if core.contains(p) { return false }
+                continue // a file the page mentions but the server doesn't have: skip it
+            }
             got[p] = data
+            for r in references(p, String(decoding: data, as: UTF8.self)) where got[r] == nil && !todo.contains(r) { todo.append(r) }
         }
         // signed out on the server: keep the old copy rather than saving a sign-in page
         if let s = got["/api/session"], let info = try? JSONDecoder().decode(SessionInfo.self, from: s), info.user == nil { return false }
         for (p, data) in got { try? data.write(to: file(for: p), options: .atomic) }
         OfflineStore.siteSaved = Date()
         return true
+    }
+
+    /// What a page or script loads: src/href="/x" in the page, and import/from './x.js' in scripts.
+    static func references(_ path: String, _ text: String) -> [String] {
+        func all(_ pattern: String) -> [String] {
+            guard let re = try? NSRegularExpression(pattern: pattern) else { return [] }
+            return re.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap { Range($0.range(at: 1), in: text).map { String(text[$0]) } }
+        }
+        if path == "/" || path.hasSuffix(".html") {
+            return all(##"(?:src|href)\s*=\s*"(/[^"#]*)""##).map { String($0.split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false)[0]) }.filter { $0.count > 1 }
+        }
+        if path.hasSuffix(".js") { return all(#"(?:\bfrom\s*|\bimport\s*\(?\s*)['"](\.{1,2}/[^'"]+)['"]"#).map { resolve(path, $0) } }
+        return []
+    }
+
+    /// "./finance.js?v=20" seen in "/app.js" -> "/finance.js".
+    static func resolve(_ from: String, _ ref: String) -> String {
+        var dir = from.split(separator: "/").dropLast().map(String.init)
+        let clean = ref.split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false)[0].split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false)[0]
+        for part in clean.split(separator: "/", omittingEmptySubsequences: false) {
+            switch part { case "", ".": break; case "..": if !dir.isEmpty { dir.removeLast() }; default: dir.append(String(part)) }
+        }
+        return "/" + dir.joined(separator: "/")
     }
 
     static func mime(_ path: String) -> String {

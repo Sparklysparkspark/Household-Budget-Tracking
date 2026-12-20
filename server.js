@@ -434,6 +434,18 @@ async function api(req, res, p, user) {
     if (!id) throw bad('Name is required');
     return send(res, 200, { ok: true, id });
   }
+  // the order categories are listed in: ids of one kind, first to last
+  if (p === '/api/categories/order' && m === 'POST') {
+    const b = await json(req);
+    if (!['expense', 'income'].includes(b.kind) || !Array.isArray(b.ids)) throw bad('Give the kind and the categories in order');
+    const all = db.prepare('SELECT id FROM categories WHERE kind = ? ORDER BY sort, name').all(b.kind).map((c) => c.id);
+    const ids = [...new Set(b.ids.map(Number))];
+    if (ids.some((id) => !all.includes(id))) throw bad('That list has a category of another kind');
+    const order = [...ids, ...all.filter((id) => !ids.includes(id))]; // any left out keep their place at the end
+    D.tx(db, () => order.forEach((id, i) => db.prepare('UPDATE categories SET sort = ? WHERE id = ?').run(i + 1, id)));
+    D.audit(db, user.id, 'category order', { kind: b.kind, ids: order });
+    return send(res, 200, { ok: true });
+  }
   mm = p.match(/^\/api\/categories\/(\d+)$/);
   if (mm && m === 'PATCH') {
     const b = await json(req);

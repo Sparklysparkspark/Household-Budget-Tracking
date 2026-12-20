@@ -1,4 +1,4 @@
-import { taxSummary, personalTax } from './finance.js?v=21';
+import { taxSummary, personalTax } from './finance.js?v=22';
 import { interestPaidIn } from './loans.js?v=2';
 
 // Estimated income tax for a self-employed person in Canada: federal + provincial tax and CPP on business income.

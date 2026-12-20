@@ -1,10 +1,10 @@
-import { gstReturn, gstReg, ITC_RULES, lifeOf, guessLife, shopName, localDay, addDay, formsFor, PROVINCES, businessReport, taxSummary, personalTax, TAX_ITEM_KINDS, taxKindLabel, T2125_LINES, CCA_CLASSES, lineLabel, classLabel, splitGroceryBudget, buildModel, recurring, enrich, money, MONTHS, flowPart } from './finance.js?v=21';
+import { gstReturn, gstReg, ITC_RULES, lifeOf, guessLife, shopName, localDay, addDay, formsFor, PROVINCES, businessReport, taxSummary, personalTax, TAX_ITEM_KINDS, taxKindLabel, T2125_LINES, CCA_CLASSES, lineLabel, classLabel, splitGroceryBudget, buildModel, recurring, enrich, money, MONTHS, flowPart } from './finance.js?v=22';
 import { priceObservations, priceBook, overpaid, storeSavings, unitShow, parseSize, prefKey, STAPLES, WEIGHED } from './prices.js?v=1';
-import { taxPlan } from './tax.js?v=5';
-import { upcomingInstalments } from './instalments.js?v=1';
+import { taxPlan } from './tax.js?v=6';
+import { upcomingInstalments } from './instalments.js?v=2';
 import { loansToday, loanPayments, payMore, bestTarget, interestPaidIn } from './loans.js?v=2';
 import { incomeByYear, yearOverYear, LADDERS, percentileOf, describePercentile } from './compare.js?v=1';
-import { wrapped } from './wrapped.js?v=7';
+import { wrapped } from './wrapped.js?v=8';
 import { showWrapped } from './wrapped-ui.js?v=6';
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -1957,8 +1957,8 @@ function groceryDefault() {
 function renderSettings() {
   const d = state.data, S = d.settings;
   const roleOpts = (c) => (c.kind === 'expense' ? [['spending', 'Spending'], ['giving', 'Giving (counts as tithe given)'], ['tax', 'Income tax payments (not spending)']] : [['earned', 'Earned (tithe applies)'], ['allowance', 'Allowance (tithe only on what\'s left over)'], ['reimbursement', 'Paid back to you (not income)'], ['other', 'Other money in (no tithe)']]).map(([v, l]) => `<option value="${v}" ${c.role === v ? 'selected' : ''}>${l}</option>`).join('');
-  const catTable = (kind) => `<div class="table-wrap"><table class="cats"><thead><tr><th class="left">Name</th><th class="left">Counts as</th>${kind === 'expense' ? '<th>Monthly budget</th>' : '<th title="Self-employed / contractor income, for the tax summary">Business income for</th>'}<th>Hidden</th></tr></thead><tbody>
-    ${d.categories.filter((c) => c.kind === kind).map((c) => `<tr data-catid="${c.id}"><td class="left"><input value="${esc(c.name)}" data-f="name" aria-label="Name"></td><td class="left"><select data-f="role" aria-label="Counts as">${roleOpts(c)}</select>${c.role === 'allowance' ? ` <select data-f="covers" aria-label="Pays for"><option value="">Pays for…</option>${d.categories.filter((x) => x.kind === 'expense' && !x.archived).map((x) => `<option value="${x.id}" ${c.covers === x.id ? 'selected' : ''}>pays for ${esc(x.name)}</option>`).join('')}</select>` : ''}</td>${kind === 'expense' ? `<td><input type="number" step="5" min="0" value="${c.budget ?? ''}" data-f="budget" placeholder="none" aria-label="Budget" class="amt"></td>` : `<td><select data-f="entity" aria-label="Business income for"><option value="">Not business income</option>${(d.entities || []).map((e) => `<option value="${e.id}" ${c.entity === e.id ? 'selected' : ''}>${esc(e.name)}</option>`).join('')}</select></td>`}<td><input type="checkbox" data-f="archived" ${c.archived ? 'checked' : ''} aria-label="Hidden"></td></tr>`).join('')}
+  const catTable = (kind) => `<div class="table-wrap"><table class="cats" data-order="${kind}"><thead><tr><th class="order" title="Drag a row, or use the arrows, to change the order">Order</th><th class="left">Name</th><th class="left">Counts as</th>${kind === 'expense' ? '<th>Monthly budget</th>' : '<th title="Self-employed / contractor income, for the tax summary">Business income for</th>'}<th>Hidden</th></tr></thead><tbody>
+    ${d.categories.filter((c) => c.kind === kind).map((c, i, list) => `<tr data-catid="${c.id}"><td class="order nowrap"><span class="drag" draggable="true" title="Drag to move" aria-hidden="true">⠿</span><button type="button" class="btn small ghost" data-move="-1" aria-label="Move ${esc(c.name)} up" ${i ? '' : 'disabled'}>▲</button><button type="button" class="btn small ghost" data-move="1" aria-label="Move ${esc(c.name)} down" ${i < list.length - 1 ? '' : 'disabled'}>▼</button></td><td class="left"><input value="${esc(c.name)}" data-f="name" aria-label="Name"></td><td class="left"><select data-f="role" aria-label="Counts as">${roleOpts(c)}</select>${c.role === 'allowance' ? ` <select data-f="covers" aria-label="Pays for"><option value="">Pays for…</option>${d.categories.filter((x) => x.kind === 'expense' && !x.archived).map((x) => `<option value="${x.id}" ${c.covers === x.id ? 'selected' : ''}>pays for ${esc(x.name)}</option>`).join('')}</select>` : ''}</td>${kind === 'expense' ? `<td><input type="number" step="5" min="0" value="${c.budget ?? ''}" data-f="budget" placeholder="none" aria-label="Budget" class="amt"></td>` : `<td><select data-f="entity" aria-label="Business income for"><option value="">Not business income</option>${(d.entities || []).map((e) => `<option value="${e.id}" ${c.entity === e.id ? 'selected' : ''}>${esc(e.name)}</option>`).join('')}</select></td>`}<td><input type="checkbox" data-f="archived" ${c.archived ? 'checked' : ''} aria-label="Hidden"></td></tr>`).join('')}
     </tbody></table></div>
     <p style="margin-top:8px"><input id="new-${kind}" placeholder="New ${kind} category" aria-label="New category"> <button class="btn small" data-newcat="${kind}">Add</button></p>`;
   $('#tab-settings').innerHTML = `
@@ -2029,6 +2029,37 @@ function renderSettings() {
       <h3 style="margin-top:12px">Recent changes</h3><div id="auditList" class="meta">Loading…</div></div>`;
   $('#carName').onchange = $('#carL100').onchange = () => { const l = $('#carL100').value; act(async () => { await post('/api/settings', { car: l === '' ? null : { name: $('#carName').value, l100: +l } }); await reload(); }, l === '' ? 'Saved (add the L/100 km to use it)' : 'Saved'); };
   $('#tithePct').onchange = (e) => act(async () => { await post('/api/settings', { tithePct: +e.target.value / 100 }); await reload(); }, 'Saved');
+  // category order: the arrows move one place; dragging the handle moves a row anywhere in its table
+  const saveOrder = (table, focus) => act(async () => {
+    await post('/api/categories/order', { kind: table.dataset.order, ids: $$('tr[data-catid]', table).map((r) => +r.dataset.catid) });
+    await reload();
+    // keep the keyboard on the row that moved (its other arrow once it reaches the top or bottom)
+    if (focus) ($(`tr[data-catid="${focus.id}"] [data-move="${focus.dir}"]:not([disabled])`) || $(`tr[data-catid="${focus.id}"] [data-move="${-focus.dir}"]`))?.focus();
+  }, 'Order saved');
+  $$('[data-move]').forEach((b) => (b.onclick = () => {
+    const tr = b.closest('tr'), dir = +b.dataset.move, other = dir < 0 ? tr.previousElementSibling : tr.nextElementSibling;
+    if (!other) return;
+    if (dir < 0) other.before(tr); else other.after(tr);
+    saveOrder(tr.closest('table'), { id: tr.dataset.catid, dir });
+  }));
+  let dragged = null, before = '';
+  $$('table[data-order] .drag').forEach((h) => {
+    h.ondragstart = (e) => { dragged = h.closest('tr'); before = $$('tr[data-catid]', dragged.closest('table')).map((r) => r.dataset.catid).join(); dragged.classList.add('dragging'); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', dragged.dataset.catid); e.dataTransfer.setDragImage(dragged, 20, 20); };
+    h.ondragend = () => {
+      if (!dragged) return;
+      const tr = dragged, table = tr.closest('table'); dragged = null; tr.classList.remove('dragging');
+      if ($$('tr[data-catid]', table).map((r) => r.dataset.catid).join() !== before) saveOrder(table);
+    };
+  });
+  $$('table[data-order] tr[data-catid]').forEach((tr) => {
+    tr.ondragover = (e) => {
+      if (!dragged || dragged === tr || dragged.parentNode !== tr.parentNode) return;
+      e.preventDefault();
+      const box = tr.getBoundingClientRect();
+      if (e.clientY < box.top + box.height / 2) tr.before(dragged); else tr.after(dragged);
+    };
+    tr.ondrop = (e) => e.preventDefault();
+  });
   $$('tr[data-catid] [data-f]').forEach((inp) => (inp.onchange = () => {
     const id = inp.closest('tr').dataset.catid, f = inp.dataset.f;
     const v = inp.type === 'checkbox' ? inp.checked : f === 'entity' || f === 'covers' ? (inp.value ? +inp.value : null) : f === 'budget' ? (inp.value === '' ? null : +inp.value) : inp.value;

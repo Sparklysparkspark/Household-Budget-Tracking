@@ -55,6 +55,10 @@ table.items input.amt, input.amt { width: 90px; text-align: right; }
 table.inner { width: 100%; }
 table.inner td { border: none; padding: 3px 6px; }
 table.cats input:not([type=checkbox]) { width: 100%; min-width: 120px; }
+table.cats td.order { width: 1%; padding-right: 4px; }
+table.cats td.order .btn { padding: 2px 6px; min-width: 0; }
+table.cats .drag { cursor: grab; color: var(--text-tertiary); padding: 0 6px 0 2px; user-select: none; font-size: 16px; vertical-align: middle; }
+table.cats tr.dragging { opacity: 0.5; }
 .toast:empty { visibility: hidden; }
 .toast { position: fixed; left: 50%; bottom: calc(20px + env(safe-area-inset-bottom)); transform: translateX(-50%); background: var(--text-primary); color: var(--bg); padding: 10px 16px; border-radius: 8px; z-index: 100; max-width: 90vw; }
 .error { color: var(--critical-text); }

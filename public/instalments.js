@@ -1,4 +1,4 @@
-import { taxPlan } from './tax.js?v=5';
+import { taxPlan } from './tax.js?v=6';
 
 // Tax instalments for a self-employed person outside Quebec: when the CRA expects them, and how much keeps interest away.
 // They're due Mar 15, Jun 15, Sep 15 and Dec 15 when "net tax owing" (income tax plus CPP on self-employment, less tax

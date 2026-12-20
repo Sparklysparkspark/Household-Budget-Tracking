@@ -698,3 +698,15 @@ test('removing an import takes away the transactions it added, and only those', 
   assert.equal((await req(`/api/imports/${imp.id}`, { method: 'DELETE' })).status, 404);
   await req(`/api/transactions/${keep.body.id}`, { method: 'DELETE' });
 });
+
+test('categories keep the order you set, per kind', async () => {
+  const ids = [];
+  for (const name of ['Order A', 'Order B', 'Order C']) ids.push((await req('/api/categories', { method: 'POST', body: { kind: 'income', name } })).body.id);
+  const exp = (await req('/api/categories', { method: 'POST', body: { kind: 'expense', name: 'Order X' } })).body.id;
+  assert.equal((await req('/api/categories/order', { method: 'POST', body: { kind: 'income', ids: [ids[2], ids[0], ids[1]] } })).status, 200);
+  const order = (await req('/api/data')).body.categories.filter((c) => c.kind === 'income').map((c) => c.id);
+  assert.deepEqual(order.slice(0, 3), [ids[2], ids[0], ids[1]]); // the ones given come first, the rest keep their order after
+  assert.equal(order.length, new Set(order).size);
+  assert.equal((await req('/api/categories/order', { method: 'POST', body: { kind: 'income', ids: [exp] } })).status, 400);
+  assert.equal((await req('/api/categories/order', { method: 'POST', body: { kind: 'nope', ids: [] } })).status, 400);
+});

@@ -198,7 +198,7 @@ export function buildModel(data, opts = {}) {
       count: tx.length,
     };
   }).filter((c) => !c.archived || c.ytd);
-  categories.sort((a, b) => b.avg - a.avg);
+  // in the order you set in Settings (data.categories comes sorted that way)
 
   // ----- reimbursements: who owes you -----
   const people = new Map();

@@ -10,6 +10,9 @@
 .clickable { cursor: pointer; }
 .t-sep { border-top: 1px solid var(--border); margin: 4px 0; }
 .kpi.tithe .value { color: var(--tithe-text); }
+/* every page: the same space between its boxes */
+section[data-page]:not([hidden]) { display: flex; flex-direction: column; gap: 16px; }
+section[data-page] > * { min-width: 0; margin-block: 0; }
 .kpis.compact { grid-template-columns: repeat(3, 1fr); margin: 10px 0 0; }
 .kpis.compact .value { font-size: 20px; }
 .kpis.five { grid-template-columns: repeat(5, minmax(0, 1fr)); }

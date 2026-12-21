@@ -32,8 +32,8 @@ struct RootView: View {
         }
         .task {
             // someone signed in before: open straight away on what's saved, and check with the server behind it
-            let saved = UserDefaults.standard.string(forKey: "userName").flatMap { $0.isEmpty ? nil : $0 }
-            if api.demo || saved != nil { api.userName = api.demo ? "Alex (demo)" : saved; checked = true }
+            if api.demo { api.userName = "Alex (demo)" }
+            if api.userName != nil { checked = true }
             await api.checkSession(); checked = true
             api.watch(phase == .active)
             await api.sendPending(); await api.refreshReminders()
@@ -45,7 +45,7 @@ struct RootView: View {
             api.watch(p == .active)
         }
         // signing in (or someone else signing in) brings that person's reminders; signing out takes them away
-        .onChange(of: api.userName) { _, _ in Task { await api.refreshReminders() } }
+        .onChange(of: api.userName) { _, _ in Task { await api.refreshReminders() }; api.watch(phase == .active) }
     }
 }
 
@@ -56,6 +56,8 @@ struct LoginView: View {
     @State private var error: String?
     @State private var busy = false
     @State private var pairing = false
+    // typed here and only used when Sign in is tapped, so background checks can't change it while typing
+    @State private var address = UserDefaults.standard.string(forKey: "serverURL") ?? ""
     var body: some View {
         NavigationStack {
             Form {
@@ -63,7 +65,7 @@ struct LoginView: View {
                     Button { pairing = true } label: { Label("Scan pairing code", systemImage: "qrcode.viewfinder").font(.headline) }
                 } footer: { Text("On the computer with the budget: Settings, Phones, Pair a phone. Nothing to type.") }
                 Section {
-                    TextField("Address, e.g. 192.168.1.20:30080", text: $api.serverURL, axis: .vertical)
+                    TextField("Address, e.g. 192.168.1.20:30080", text: $address, axis: .vertical)
                         .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
                         .accessibilityLabel("Server address")
                 } header: { Text("Or sign in with a password") } footer: { Text("The address you open Household Budget at in a browser. At home that's your NAS's IP with :30080; with Tailscale it's nas:30080, which also works away from home.") }
@@ -76,10 +78,10 @@ struct LoginView: View {
                     Button(busy ? "Signing in…" : "Sign in") {
                         busy = true; error = nil
                         Task {
-                            do { try await api.login(username: username, password: password) } catch { self.error = error.localizedDescription }
+                            do { try await api.login(address: address, username: username, password: password) } catch { self.error = error.localizedDescription }
                             busy = false
                         }
-                    }.disabled(busy || username.isEmpty || password.isEmpty || api.serverURL.isEmpty)
+                    }.disabled(busy || username.isEmpty || password.isEmpty || address.isEmpty)
                 }
                 Section {
                     Button { api.startDemo() } label: { Label("Try the demo", systemImage: "sparkles") }

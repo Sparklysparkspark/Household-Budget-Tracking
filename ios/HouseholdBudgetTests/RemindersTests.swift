@@ -30,7 +30,7 @@ final class RemindersServerTests: XCTestCase {
         let api = Api()
         api.demo = false
         api.serverURL = server
-        try await api.login(username: user, password: pw)
+        try await api.login(address: server, username: user, password: pw)
         await api.refreshReminders(ask: false)
         let pending = await center.pendingNotificationRequests().filter { $0.identifier.hasPrefix(Reminders.prefix) }
         XCTAssertFalse(pending.isEmpty)

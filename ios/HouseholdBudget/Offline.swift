@@ -25,6 +25,8 @@ enum OfflineStore {
         get { UserDefaults.standard.object(forKey: "siteSaved") as? Date }
         set { UserDefaults.standard.set(newValue, forKey: "siteSaved") }
     }
+    /// Goes up at each sign-out, so a download that started before it isn't saved after it.
+    nonisolated(unsafe) static var signOuts = 0
     /// Forget the saved budget (on sign out).
     static func clearSite() {
         try? FileManager.default.removeItem(at: root.appendingPathComponent("site"))
@@ -78,6 +80,7 @@ enum OfflineSite {
     /// missing script would leave the saved page blank).
     static func refresh(base: URL) async -> Bool {
         let core: Set<String> = ["/", "/api/session", "/api/data"]
+        let signOuts = OfflineStore.signOuts
         var got: [String: Data] = [:]
         var todo = paths
         while !todo.isEmpty, got.count < 80 {
@@ -94,8 +97,10 @@ enum OfflineSite {
             got[p] = data
             for r in references(p, String(decoding: data, as: UTF8.self)) where got[r] == nil && !todo.contains(r) { todo.append(r) }
         }
-        // signed out on the server: keep the old copy rather than saving a sign-in page
-        if let s = got["/api/session"], let info = try? JSONDecoder().decode(SessionInfo.self, from: s), info.user == nil { return false }
+        // only the budget, signed in, and the same person still: otherwise keep the old copy (rather than a Wi-Fi
+        // login page, a sign-in page, or the last person's numbers after they signed out)
+        guard let s = got["/api/session"], Api.isBudgetSession(s), (try? JSONDecoder().decode(SessionInfo.self, from: s))?.user != nil,
+              OfflineStore.signOuts == signOuts else { return false }
         for (p, data) in got { try? data.write(to: file(for: p), options: .atomic) }
         OfflineStore.siteSaved = Date()
         return true

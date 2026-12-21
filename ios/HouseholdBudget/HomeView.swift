@@ -41,13 +41,16 @@ struct HomeView: View {
                                 if let t = p.total { Text(t, format: .currency(code: "CAD")).blur(radius: hideAmounts ? 6 : 0) }
                             }
                             .swipeActions {
-                                Button(role: .destructive) { p.remove(); api.pending = PendingScan.all() } label: { Label("Delete", systemImage: "trash") }
+                                // not while it's being sent: the budget would save it anyway
+                                if api.sendingID != p.id {
+                                    Button(role: .destructive) { p.remove(); api.pending = PendingScan.all() } label: { Label("Delete", systemImage: "trash") }
+                                }
                                 if p.lastError?.contains("already saved") == true {
-                                    Button { Task { try? await api.sendAnyway(p) } } label: { Label("Save anyway", systemImage: "square.and.arrow.up") }.tint(.blue)
+                                    Button { Task { do { try await api.sendAnyway(p) } catch { self.error = error.localizedDescription } } } label: { Label("Save anyway", systemImage: "square.and.arrow.up") }.tint(.blue)
                                 }
                             }
                         }
-                        Button { Task { await load() } } label: { Label("Send now", systemImage: "arrow.up.circle") }
+                        Button { Task { await api.probe(force: true); await api.sendPending(retryRefused: true); await load() } } label: { Label("Send now", systemImage: "arrow.up.circle") }
                     } header: { Text("Waiting to send (\(api.pending.count))") } footer: { Text("Saved on this phone. They go to your budget in the background, and are matched to their purchase there.") }
                 }
                 Section {
@@ -144,14 +147,22 @@ struct HomeView: View {
 struct AccountMenu: View {
     @EnvironmentObject var api: Api
     @State private var addresses = false
+    @State private var confirmSignOut = false
     var body: some View {
         Menu {
             Text(api.demo ? "Trying the demo" : "Signed in as \(api.userName ?? "")")
             if !api.demo { Button { addresses = true } label: { Label("Server addresses", systemImage: "network") } }
-            Button(api.demo ? "Leave the demo" : "Sign out", role: .destructive) { Task { await api.logout() } }
+            Button(api.demo ? "Leave the demo" : "Sign out", role: .destructive) {
+                if api.pending.isEmpty { Task { await api.logout() } } else { confirmSignOut = true }
+            }
         } label: { Image(systemName: "person.crop.circle") }
         .accessibilityLabel("Account")
         .sheet(isPresented: $addresses) { AddressesView() }
+        // waiting receipts are this person's, so signing out deletes them: say so first
+        .confirmationDialog("Sign out?", isPresented: $confirmSignOut, titleVisibility: .visible) {
+            Button("Sign out and delete them", role: .destructive) { Task { await api.logout() } }
+            Button("Cancel", role: .cancel) {}
+        } message: { Text("\(api.pending.count) receipt\(api.pending.count == 1 ? " hasn't" : "s haven't") been sent to your budget yet. Signing out deletes \(api.pending.count == 1 ? "it" : "them") from this phone.") }
     }
 }
 
@@ -177,7 +188,7 @@ struct AddressesView: View {
                 } header: { Text("In use") }
                 Section {
                     ForEach(api.otherAddresses, id: \.self) { a in Text(a).textSelection(.enabled) }
-                        .onDelete { idx in for i in idx { api.removeAddress(api.otherAddresses[i]) } }
+                        .onDelete { idx in let list = api.otherAddresses; idx.map { list[$0] }.forEach(api.removeAddress) }
                     if api.otherAddresses.isEmpty { Text("None yet").foregroundStyle(.secondary) }
                     HStack {
                         TextField("e.g. nas.your-tailnet.ts.net:30080", text: $newAddress)

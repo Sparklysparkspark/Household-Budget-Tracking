@@ -57,7 +57,9 @@ enum ApiError: LocalizedError {
 @MainActor
 final class Api: ObservableObject {
     @Published var serverURL: String = UserDefaults.standard.string(forKey: "serverURL") ?? ""
-    @Published var userName: String? = nil
+    /// Someone signed in before counts as signed in from the start, also when iOS wakes the app in the
+    /// background only to refresh reminders (no screen is shown then to restore it).
+    @Published var userName: String? = UserDefaults.standard.string(forKey: "userName").flatMap { $0.isEmpty ? nil : $0 }
     /// Whether the budget server can be reached: still finding out, yes, or no (not home, no Tailscale, NAS off).
     enum Link: Equatable { case checking, online, offline }
     @Published var link: Link = .checking
@@ -67,6 +69,8 @@ final class Api: ObservableObject {
     @Published var backOnline = 0
     private var lastProbe: Date?
     @Published var pending: [PendingScan] = PendingScan.all()
+    /// The waiting receipt being sent right now (it can't be deleted halfway: the server would still save it).
+    @Published var sendingID: String?
     /// Trying the made-up demo budget instead of a real one.
     @Published var demo = UserDefaults.standard.bool(forKey: "demo")
 
@@ -98,7 +102,7 @@ final class Api: ObservableObject {
     /// connect without the phone's network changing); when it can, send any waiting receipts now and then.
     func watch(_ on: Bool) {
         watchTask?.cancel(); watchTask = nil
-        guard on, !demo else { return }
+        guard on, !demo, userName != nil else { return } // signed out: nothing to send, and the address being typed is left alone
         watchTask = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(15))
@@ -125,16 +129,17 @@ final class Api: ObservableObject {
         if demo { link = .online; return true }
         if !force, link != .checking, let t = lastProbe, Date().timeIntervalSince(t) < 15 { return link == .online }
         guard base != nil else { link = .offline; return false }
-        let found = await Self.firstAnswering([serverURL] + fallbacks.filter { $0 != serverURL })
-        if let found, found != serverURL {
-            fallbacks = [serverURL] + fallbacks.filter { $0 != found && $0 != serverURL }
+        let current = Self.norm(serverURL)
+        let found = await Self.firstAnswering([current] + fallbacks.filter { $0 != current })
+        if let found, found != current {
+            fallbacks = [current] + fallbacks.filter { $0 != found && $0 != current }
             serverURL = found; UserDefaults.standard.set(found, forKey: "serverURL")
+            carrySession()
         }
         lastProbe = Date()
         link = found == nil ? .offline : .online
         return found != nil
     }
-    func reachable() async -> Bool { await probe() }
 
     /// Ask the server for every address it's been reached at (home network, Tailscale…), so the phone can switch
     /// to another when the one in use stops answering, also when it was signed in with a password rather than paired.
@@ -145,7 +150,6 @@ final class Api: ObservableObject {
     }
     /// The other addresses to keep: what was saved, then what the server gave, without the one in use or repeats.
     nonisolated static func merge(current: String, saved: [String], learned: [String]) -> [String] {
-        let norm = { (a: String) -> String in var s = a.contains("://") ? a : "http://" + a; while s.hasSuffix("/") { s.removeLast() }; return s }
         let cur = norm(current)
         var out: [String] = []
         for a in saved + learned { let n = norm(a); if n != cur && !out.contains(n) { out.append(n) } }
@@ -158,6 +162,29 @@ final class Api: ObservableObject {
         get { (UserDefaults.standard.stringArray(forKey: "fallbackURLs") ?? []).filter { $0.count < 200 }.compactMap(Self.cleanAddress) }
         set { objectWillChange.send(); UserDefaults.standard.set(Array(newValue.prefix(8)), forKey: "fallbackURLs") }
     }
+    /// "nas:30080/" -> "http://nas:30080": how addresses are compared and kept.
+    nonisolated static func norm(_ a: String) -> String {
+        var s = a.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !s.isEmpty && !s.contains("://") { s = "http://" + s }
+        while s.hasSuffix("/") { s.removeLast() }
+        return s
+    }
+
+    /// The sign-in cookie is kept by iOS for one address only. When the phone moves to another address of the
+    /// same budget (home network <-> Tailscale), give it the same cookie there, or the budget would answer
+    /// "please sign in" at the new address and the app would sign out.
+    private func carrySession() {
+        guard let base, let host = base.host else { return }
+        let store = HTTPCookieStorage.shared
+        if store.cookies(for: base)?.contains(where: { $0.name == Self.cookie }) == true { return }
+        // sign-out removes this cookie everywhere, so any left belongs to the person signed in now
+        guard let c = (store.cookies ?? []).filter({ $0.name == Self.cookie && !$0.value.isEmpty })
+                .max(by: { ($0.expiresDate ?? .distantPast) < ($1.expiresDate ?? .distantPast) }) else { return }
+        var p: [HTTPCookiePropertyKey: Any] = [.name: c.name, .value: c.value, .domain: host, .path: "/"]
+        if let e = c.expiresDate { p[.expires] = e }
+        if let k = HTTPCookie(properties: p) { store.setCookie(k) }
+    }
+    nonisolated static let cookie = "hf_session"
     /// The other addresses tried when the one in use doesn't answer (Settings: Server addresses).
     var otherAddresses: [String] { fallbacks.filter { $0 != serverURL } }
     /// Add an address by hand, like the Tailscale one (nas.tailnet.ts.net:30080 or 100.x.x.x:30080).
@@ -171,10 +198,17 @@ final class Api: ObservableObject {
 
     /// The first of these addresses to answer, all tried at the same time; nil when none does within the timeout.
     nonisolated static func firstAnswering(_ addresses: [String], answers: @escaping @Sendable (String) async -> Bool = Api.answers) async -> String? {
-        let list = addresses.map { a -> String in var s = a.contains("://") ? a : "http://" + a; while s.hasSuffix("/") { s.removeLast() }; return s }
+        let list = addresses.map(norm)
         guard !list.isEmpty else { return nil }
         return await withTaskGroup(of: String?.self) { group in
-            for a in list { group.addTask { await answers(a) ? a : nil } }
+            for (i, a) in list.enumerated() {
+                group.addTask {
+                    // the first (the address in use) gets a short head start, so it isn't swapped for another
+                    // that also answers (at home with Tailscale on, both do) just because that one was faster
+                    if i > 0 { try? await Task.sleep(for: .milliseconds(400)) }
+                    return await answers(a) ? a : nil
+                }
+            }
             for await found in group { if let found { group.cancelAll(); return found } }
             return nil
         }
@@ -192,9 +226,9 @@ final class Api: ObservableObject {
     nonisolated static func isBudgetSession(_ data: Data) -> Bool {
         ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any])?["needsSetup"] is Bool
     }
-    /// "Please sign in" from the budget itself (a JSON error), not a 401 from some other page at that address.
+    /// "Please sign in" from the budget itself (its exact JSON error), not a 401 from some other app at that address.
     nonisolated static func isBudgetSignIn(_ data: Data) -> Bool {
-        ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any])?["error"] is String
+        ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any])?["error"] as? String == "Please sign in"
     }
     /// A typed or pasted address as the app keeps it ("http://host:port"), or nil when it isn't one (a link
     /// to a page, words…). Without a port the budget's usual :30080 is added.
@@ -204,9 +238,12 @@ final class Api: ObservableObject {
         if !hadScheme { s = "http://" + s }
         while s.hasSuffix("/") { s.removeLast() }
         guard let u = URLComponents(string: s), let scheme = u.scheme?.lowercased(), scheme == "http" || scheme == "https",
-              let host = u.host, !host.isEmpty, u.path.isEmpty, u.query == nil, u.fragment == nil, u.user == nil,
-              host.range(of: #"^(\[[0-9a-fA-F:]+\]|[A-Za-z0-9.-]+)$"#, options: .regularExpression) != nil || host.contains(":") else { return nil }
-        if u.port == nil && !hadScheme { return "\(scheme)://\(host.contains(":") ? "[\(host)]" : host):30080" }
+              let h = u.host, u.path.isEmpty, u.query == nil, u.fragment == nil, u.user == nil else { return nil }
+        // IPv6 hosts come with or without their [ ] depending on the iOS version
+        let bare = h.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+        let v6 = bare.contains(":")
+        guard !bare.isEmpty, bare.range(of: v6 ? #"^[0-9a-fA-F:.]+$"# : #"^[A-Za-z0-9.-]+$"#, options: .regularExpression) != nil else { return nil }
+        if u.port == nil && !hadScheme { return "\(scheme)://\(v6 ? "[\(bare)]" : bare):30080" }
         return s
     }
 
@@ -218,7 +255,7 @@ final class Api: ObservableObject {
         }
         serverURL = found
         UserDefaults.standard.set(found, forKey: "serverURL")
-        fallbacks = p.addresses.map { $0.contains("://") ? $0 : "http://" + $0 }.filter { $0 != found }
+        fallbacks = p.addresses.compactMap(Self.cleanAddress).filter { $0 != found }
         let r = try JSONDecoder().decode(PairResult.self, from: try await request("/api/pair", method: "POST", json: ["code": p.code, "device": UIDevice.current.model]))
         userName = r.user.display_name
         UserDefaults.standard.set(userName, forKey: "userName")
@@ -226,15 +263,13 @@ final class Api: ObservableObject {
     nonisolated static let quick: URLSession = {
         let c = URLSessionConfiguration.default
         c.timeoutIntervalForRequest = 3; c.timeoutIntervalForResource = 4; c.waitsForConnectivity = false
+        // the "are you there?" check goes to addresses that may not be the budget (the home IP on someone
+        // else's Wi-Fi): it never sends the sign-in cookie
+        c.httpCookieStorage = nil; c.httpShouldSetCookies = false; c.httpCookieAcceptPolicy = .never
         return URLSession(configuration: c)
     }()
 
-    private var base: URL? {
-        var s = serverURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !s.isEmpty && !s.contains("://") { s = "http://" + s }
-        while s.hasSuffix("/") { s.removeLast() }
-        return URL(string: s)
-    }
+    private var base: URL? { let s = Self.norm(serverURL); return s.isEmpty ? nil : URL(string: s) }
 
     /// Can't reach the server at all (as opposed to the server saying no).
     static func isUnreachable(_ error: Error) -> Bool {
@@ -248,6 +283,7 @@ final class Api: ObservableObject {
         // the server was just found to be out of reach: don't wait on it again, so saved copies show at once
         if method == "GET", link == .offline, let t = lastProbe, Date().timeIntervalSince(t) < 15 { throw URLError(.cannotConnectToHost) }
         // reads give up quickly when away from home; sending a photo gets longer
+        carrySession()
         var req = URLRequest(url: url, timeoutInterval: method == "GET" ? 6 : 60)
         req.httpMethod = method
         req.setValue("hf", forHTTPHeaderField: "X-Requested-With")
@@ -275,7 +311,6 @@ final class Api: ObservableObject {
     func checkSession() async {
         if demo { userName = "Alex (demo)"; link = .online; return }
         guard base != nil else { link = .offline; return }
-        if userName == nil { userName = UserDefaults.standard.string(forKey: "userName").flatMap { $0.isEmpty ? nil : $0 } }
         guard await probe(force: true) else { return }
         do {
             let s = try JSONDecoder().decode(SessionInfo.self, from: try await request("/api/session"))
@@ -288,8 +323,10 @@ final class Api: ObservableObject {
         } catch {}
     }
 
-    func login(username: String, password: String) async throws {
-        UserDefaults.standard.set(serverURL, forKey: "serverURL")
+    func login(address: String, username: String, password: String) async throws {
+        guard let a = Self.cleanAddress(address) else { throw ApiError.badURL }
+        serverURL = a
+        UserDefaults.standard.set(a, forKey: "serverURL")
         _ = try await request("/api/login", method: "POST", json: ["username": username, "password": password])
         await checkSession()
     }
@@ -308,42 +345,56 @@ final class Api: ObservableObject {
     /// seconds: when it can't be reached, signing out mustn't hang (the sign-in is gone from the phone anyway).
     func logout() async {
         if demo { demo = false; UserDefaults.standard.set(false, forKey: "demo"); userName = nil; return }
-        let cookies = base.flatMap { HTTPCookieStorage.shared.cookies(for: $0) } ?? []
+        // the sign-in cookie of every address this phone used (home, Tailscale…), so none is left for the next person
+        let cookies = (HTTPCookieStorage.shared.cookies ?? []).filter { $0.name == Self.cookie }
         for c in cookies { HTTPCookieStorage.shared.deleteCookie(c) }
+        OfflineStore.signOuts += 1
         await WKWebsiteDataStore.default().removeData(ofTypes: [WKWebsiteDataTypeCookies], modifiedSince: .distantPast)
         userName = nil
         UserDefaults.standard.removeObject(forKey: "userName")
         OfflineStore.clearSite()
-        OfflineStore.siteSaved = nil
-        if let base, let url = URL(string: base.absoluteString + "/api/logout"), !cookies.isEmpty {
-            var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 3)
-            req.httpMethod = "POST"; req.httpShouldHandleCookies = false
-            req.setValue("hf", forHTTPHeaderField: "X-Requested-With")
-            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            req.httpBody = Data("{}".utf8)
-            for (k, v) in HTTPCookie.requestHeaderFields(with: cookies) { req.setValue(v, forHTTPHeaderField: k) }
-            Task.detached { _ = try? await Api.quick.data(for: req) }
+        // receipts still waiting were this person's: they mustn't be sent as the next one (the screen asked first)
+        try? FileManager.default.removeItem(at: OfflineStore.outbox); pending = []
+        if let base, let url = URL(string: base.absoluteString + "/api/logout") {
+            // each sign-in the phone held ends on the server too
+            for value in Set(cookies.map(\.value)) where !value.isEmpty {
+                var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 3)
+                req.httpMethod = "POST"; req.httpShouldHandleCookies = false
+                req.setValue("hf", forHTTPHeaderField: "X-Requested-With")
+                req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                req.setValue("\(Self.cookie)=\(value)", forHTTPHeaderField: "Cookie")
+                req.httpBody = Data("{}".utf8)
+                Task.detached { _ = try? await Api.quick.data(for: req) }
+            }
         }
         await Reminders.clear()
     }
 
     /// GET that keeps a copy on the phone, and falls back to it when the server can't be reached. While it's
     /// still unknown whether the server is there, the saved copy is used at once and refreshed behind it.
-    private func cachedGet(_ path: String, file: String) async throws -> Data {
-        if link != .online, !demo, let saved = OfflineStore.load(file) {
-            Task { if await self.probe(), let d = try? await self.request(path) { OfflineStore.save(d, file) } }
+    /// Only a reply that reads as what was asked for is saved, so a Wi-Fi login page can't replace the good copy.
+    private func cachedGet<T: Decodable>(_ path: String, file: String, as: T.Type) async throws -> T {
+        let saved = OfflineStore.load(file).flatMap { try? JSONDecoder().decode(T.self, from: $0) }
+        let fetch = { [self] () async throws -> T in
+            let signOuts = OfflineStore.signOuts
+            let d = try await request(path)
+            let v = try JSONDecoder().decode(T.self, from: d)
+            if OfflineStore.signOuts == signOuts { OfflineStore.save(d, file) } // not if they signed out meanwhile
+            return v
+        }
+        if link != .online, !demo, let saved {
+            Task { if await self.probe() { _ = try? await fetch() } }
             return saved
         }
-        do { let d = try await request(path); OfflineStore.save(d, file); return d }
-        catch { if Self.isUnreachable(error), let d = OfflineStore.load(file) { return d }; throw error }
+        do { return try await fetch() }
+        catch { if Self.isUnreachable(error), let saved { return saved }; throw error }
     }
 
     func receipts() async throws -> [Receipt] {
-        try JSONDecoder().decode([Receipt].self, from: try await cachedGet("/api/receipts", file: "receipts.json"))
+        try await cachedGet("/api/receipts", file: "receipts.json", as: [Receipt].self)
     }
 
-    /// `allowDuplicate`: the person said this really is a second, different receipt with the same store, date and total.
-    func upload(image: Data?, parsed: ParsedReceipt, ocrText: String, allowDuplicate: Bool = false) async throws -> UploadResult {
+    func upload(image: Data?, parsed: ParsedReceipt, ocrText: String) async throws -> UploadResult {
         var body: [String: Any] = [
             "store": parsed.store,
             "items": parsed.items.map { i -> [String: Any] in
@@ -356,7 +407,6 @@ final class Api: ObservableObject {
             "ocr_text": ocrText,
             "client_id": UUID().uuidString, // the same id on a retry, so a scan whose reply got lost isn't saved twice
         ]
-        if allowDuplicate { body["allow_duplicate"] = true }
         if let d = parsed.date { body["date"] = Self.day.string(from: d) }
         if let t = parsed.total { body["total"] = t }
         if let image { body["image"] = image.base64EncodedString() }
@@ -371,12 +421,14 @@ final class Api: ObservableObject {
 
     private var sending = false
     /// Send scans that were saved while offline. Safe to call often; stops at the first one that can't get through.
-    func sendPending() async {
+    /// One the server refused (already saved…) is only tried again when asked (Send now), not every 15 seconds.
+    func sendPending(retryRefused: Bool = false) async {
         guard !demo, !sending, base != nil, userName != nil, !PendingScan.all().isEmpty else { return }
-        sending = true; defer { sending = false; pending = PendingScan.all() }
+        sending = true; defer { sending = false; sendingID = nil; pending = PendingScan.all() }
         guard await probe() else { return }
-        for p in PendingScan.all() {
+        for p in PendingScan.all() where retryRefused || p.lastError == nil {
             guard let body = p.body else { p.remove(); continue }
+            sendingID = p.id
             do { _ = try await request("/api/receipts", method: "POST", body: body); p.remove(); pending = PendingScan.all() }
             catch where Self.isUnreachable(error) { return }
             catch { p.noting(error.localizedDescription) } // the server refused it: keep it and show why
@@ -399,11 +451,11 @@ final class Api: ObservableObject {
 
     /// Your spending categories (Clothing, Household Supplies…), for items that aren't groceries.
     func categories() async throws -> [SpendCategory] {
-        try JSONDecoder().decode([SpendCategory].self, from: try await cachedGet("/api/categories", file: "categories.json"))
+        try await cachedGet("/api/categories", file: "categories.json", as: [SpendCategory].self)
     }
 
     func buckets() async throws -> [Bucket] {
-        try JSONDecoder().decode([Bucket].self, from: try await cachedGet("/api/buckets", file: "buckets.json"))
+        try await cachedGet("/api/buckets", file: "buckets.json", as: [Bucket].self)
     }
 
     /// The server's address, for the Budget tab.

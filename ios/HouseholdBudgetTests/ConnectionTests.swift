@@ -13,6 +13,15 @@ final class ConnectionTests: XCTestCase {
         XCTAssertLessThan(Date().timeIntervalSince(start), 2, "doesn't wait for the address that never answers")
     }
 
+    /// The address in use is kept when it answers, even if another (Tailscale at home) answers a little faster.
+    func testTheAddressInUseIsKeptWhenItAnswers() async {
+        let found = await Api.firstAnswering(["192.168.1.20:30080", "nas.example.ts.net:30080"]) { a in
+            if a.contains("192.168") { try? await Task.sleep(for: .milliseconds(150)) }
+            return true
+        }
+        XCTAssertEqual(found, "http://192.168.1.20:30080")
+    }
+
     func testNoAddressAnswering() async {
         let found = await Api.firstAnswering(["a:1", "b:2"]) { _ in false }
         XCTAssertNil(found)
@@ -32,6 +41,7 @@ final class ConnectionTests: XCTestCase {
         XCTAssertFalse(Api.isBudgetSession(Data(#"{"user":null}"#.utf8)))
         XCTAssertTrue(Api.isBudgetSignIn(Data(#"{"error":"Please sign in"}"#.utf8)))
         XCTAssertFalse(Api.isBudgetSignIn(Data("<html>401 Authorization Required</html>".utf8)))
+        XCTAssertFalse(Api.isBudgetSignIn(Data(#"{"error":"Unauthorized"}"#.utf8))) // another app at that address
     }
 
     func testAddressesAreCheckedAndGetThePort() {
@@ -41,6 +51,8 @@ final class ConnectionTests: XCTestCase {
         XCTAssertEqual(Api.cleanAddress("https://budget.example.com"), "https://budget.example.com")
         XCTAssertNil(Api.cleanAddress("https://chat.example.com/oauth2/authorize?client_id=1&state=x"))
         XCTAssertNil(Api.cleanAddress("my nas"))
+        XCTAssertEqual(Api.cleanAddress("[fd7a:115c::1]"), "http://[fd7a:115c::1]:30080")
+        XCTAssertEqual(Api.cleanAddress("http://[fd7a::1]:30080"), "http://[fd7a::1]:30080")
         XCTAssertNil(Api.cleanAddress(""))
     }
 

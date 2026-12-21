@@ -11,7 +11,6 @@ struct ReviewView: View {
     @State private var totalText: String
     @State private var sending = false
     @State private var error: String?
-    @State private var lookAlike: String? // the server says one like this is already saved
     @State private var result: UploadResult?
     @State private var buckets: [Bucket] = []
     @State private var categories: [SpendCategory] = []
@@ -75,7 +74,7 @@ struct ReviewView: View {
                     Button("Add item") { r.items.append(ParsedItem(name: "", amount: 0)) }
                 } header: { Text("Items (\(r.items.count))") } footer: {
                     if sorting { Text("Sorting items into buckets on this phone…") }
-                    if let t = Double(totalText) {
+                    if let t = Self.amount(totalText) {
                         Text("Items add up to \(itemsSum, format: .currency(code: "CAD")). The rest of the \(t, format: .currency(code: "CAD")) total is usually tax.")
                     }
                 }
@@ -83,10 +82,6 @@ struct ReviewView: View {
             }
             .task { await sortItems() }
             .navigationTitle("Check receipt")
-            .alert("Already saved?", isPresented: Binding(get: { lookAlike != nil }, set: { if !$0 { lookAlike = nil } })) {
-                Button("Save anyway") { Task { await send(anyway: true) } }
-                Button("Don't save", role: .cancel) {}
-            } message: { Text(lookAlike ?? "") }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
@@ -115,15 +110,20 @@ struct ReviewView: View {
         }
     }
 
-    func send(anyway: Bool = false) async {
+    /// "1,299.99": the comma groups thousands. "12,99": the comma is the decimal point.
+    static func amount(_ text: String) -> Double? {
+        let t = text.replacingOccurrences(of: "$", with: "").trimmingCharacters(in: .whitespaces)
+        return Double(t.contains(".") ? t.replacingOccurrences(of: ",", with: "") : t.replacingOccurrences(of: ",", with: "."))
+    }
+
+    func send() async {
         sending = true; defer { sending = false }
         var p = r
-        p.total = Double(totalText.replacingOccurrences(of: ",", with: "."))
+        p.total = Self.amount(totalText)
         if !hasDate { p.date = nil }
         p.items = p.items.filter { !$0.name.trimmingCharacters(in: .whitespaces).isEmpty }
-        do { result = try await api.upload(image: scan.image.uploadJPEG(), parsed: p, ocrText: scan.lines.joined(separator: "\n"), allowDuplicate: anyway) }
-        catch ApiError.queued { await onDone(); dismiss() } // kept on the phone; Receipts shows it under "Waiting to send"
-        catch ApiError.server(let msg) where msg.contains("already saved") { lookAlike = msg }
+        do { result = try await api.upload(image: scan.image.uploadJPEG(), parsed: p, ocrText: scan.lines.joined(separator: "\n")) }
+        catch ApiError.queued { dismiss(); Task { await onDone() } } // kept on the phone; Receipts shows it under "Waiting to send"
         catch { self.error = error.localizedDescription }
     }
 }

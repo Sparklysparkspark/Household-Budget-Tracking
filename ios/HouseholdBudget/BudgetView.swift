@@ -14,7 +14,7 @@ struct BudgetView: View {
                 } else if let url = api.baseURL {
                     // live when the server answers; until then (or when it can't be reached) the copy saved on this phone
                     if api.link == .online {
-                        WebPage(url: url, reloadToken: reloadToken, onLoaded: { Task { await api.saveBudgetForOffline() } }, onFailed: { Task { await api.probe(force: true) } }).id("live")
+                        WebPage(url: url, reloadToken: reloadToken, onLoaded: { Task { await api.saveBudgetForOffline() } }, onFailed: { Task { await api.probe(force: true) } }).id(url) // another address (home <-> Tailscale): a new page
                     } else if OfflineSite.available {
                         WebPage(url: URL(string: "\(OfflineSite.scheme)://app/")!, reloadToken: reloadToken, savedAt: OfflineStore.siteSaved ?? Date()).id("saved")
                     } else if api.link == .checking {

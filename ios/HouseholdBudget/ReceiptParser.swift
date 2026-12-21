@@ -44,7 +44,7 @@ enum ReceiptParser {
                            "thank you", "items sold", "number of items", "you saved", "total savings", "refund", "trans", "ref #",
                            "aid:", "tvr", "pin verified", "customer copy", "merchant", "amount", "pump", "litre", "price/l"]
 
-    static let priceAtEnd = try! NSRegularExpression(pattern: #"(-?)\$?\s?(\d{1,5}[.,]\d{2})\s*(-)?\s*(?:[A-Z*]{1,3})?\s*$"#)
+    static let priceAtEnd = try! NSRegularExpression(pattern: #"(-?)\$?\s?(\d{1,3}(?:,\d{3})+\.\d{2}|\d{1,5}[.,]\d{2})\s*(-)?\s*(?:[A-Z*]{1,3})?\s*$"#)
     static let weighLine = try! NSRegularExpression(pattern: #"(@|/\s?kg|/\s?lb|\bkg\b|\blb\b|^\s*\d+\s*[xX]\s)"#)
 
     static func parse(lines raw: [String]) -> ParsedReceipt {
@@ -93,7 +93,9 @@ enum ReceiptParser {
     static func price(in line: String) -> (Double, String)? {
         let ns = line as NSString
         guard let m = priceAtEnd.firstMatch(in: line, range: NSRange(location: 0, length: ns.length)) else { return nil }
-        let num = ns.substring(with: m.range(at: 2)).replacingOccurrences(of: ",", with: ".")
+        var num = ns.substring(with: m.range(at: 2))
+        // "1,299.99": the comma groups thousands; "12,99": the comma is the decimal point
+        num = num.contains(".") ? num.replacingOccurrences(of: ",", with: "") : num.replacingOccurrences(of: ",", with: ".")
         guard var v = Double(num) else { return nil }
         let negBefore = m.range(at: 1).length > 0, negAfter = m.range(at: 3).location != NSNotFound && m.range(at: 3).length > 0
         if negBefore || negAfter { v = -v }

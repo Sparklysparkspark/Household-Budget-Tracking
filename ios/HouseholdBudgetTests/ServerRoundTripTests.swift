@@ -10,7 +10,7 @@ final class ServerRoundTripTests: XCTestCase {
         let api = Api()
         api.demo = false // a UI test may have left the demo on
         api.serverURL = server
-        try await api.login(username: user, password: pw)
+        try await api.login(address: server, username: user, password: pw)
         XCTAssertNotNil(api.userName)
         let url = Bundle(for: Self.self).url(forResource: "sample-receipt", withExtension: "png")!
         let img = UIImage(contentsOfFile: url.path)!
@@ -22,14 +22,19 @@ final class ServerRoundTripTests: XCTestCase {
         let picks = await Categorizer.suggest(parsed.items.map(\.name), buckets: buckets)
         print("Model available: \(Categorizer.isAvailable)")
         for (i, p) in picks.enumerated() { parsed.items[i].bucket = p; print("  \(parsed.items[i].name) -> \(p ?? "nil")") }
-        let res = try await api.upload(image: img.uploadJPEG(), parsed: parsed, ocrText: lines.joined(separator: "\n"))
-        XCTAssertTrue(res.autoLinked, "should match the $74.18 Costco expense")
-        XCTAssertEqual(res.receipt.items.count, 6)
-        XCTAssertEqual(res.receipt.items.first { $0.name.contains("BANANAS") }?.subcategory, "Produce")
-        XCTAssertEqual(res.receipt.items.first { $0.name.contains("PAPER TOWEL") }?.subcategory, "Household supplies")
-        XCTAssertEqual(res.receipt.items.first?.code, "1234567")
+        // saved on the phone at once, then sent: it leaves the outbox and is matched on the server
+        for p in PendingScan.all() { p.remove() }
+        do { _ = try await api.upload(image: img.uploadJPEG(), parsed: parsed, ocrText: lines.joined(separator: "\n")); XCTFail("should be queued") }
+        catch ApiError.queued {}
+        await api.sendPending()
+        XCTAssertTrue(PendingScan.all().isEmpty, "sent and taken off the phone")
         let list = try await api.receipts()
-        XCTAssertTrue(list.contains { $0.id == res.receipt.id && $0.tx_id != nil })
+        let res = try XCTUnwrap(list.first { $0.items.contains { $0.name.contains("BANANAS") } })
+        XCTAssertNotNil(res.tx_id, "should match the $74.18 Costco expense")
+        XCTAssertEqual(res.items.count, 6)
+        XCTAssertEqual(res.items.first { $0.name.contains("BANANAS") }?.subcategory, "Produce")
+        XCTAssertEqual(res.items.first { $0.name.contains("PAPER TOWEL") }?.subcategory, "Household supplies")
+        XCTAssertEqual(res.items.first?.code, "1234567")
     }
 
     /// With a server given (TEST_RUNNER_HF_SERVER=…), the quick check finds it.
@@ -38,7 +43,7 @@ final class ServerRoundTripTests: XCTestCase {
         let api = Api()
         api.demo = false // a UI test may have left the demo on
         api.serverURL = server
-        let ok = await api.reachable()
+        let ok = await api.probe()
         XCTAssertTrue(ok)
         XCTAssertFalse(api.offline)
     }

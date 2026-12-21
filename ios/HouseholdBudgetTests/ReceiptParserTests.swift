@@ -5,6 +5,13 @@ import XCTest
 final class ReceiptParserTests: XCTestCase {
     func day(_ d: Date?) -> String? { d.map { Api.day.string(from: $0) } }
 
+    /// A thousands comma: "1,299.99" is $1,299.99, not $299.99. "12,99" (comma as the decimal point) still reads.
+    func testThousandsComma() {
+        XCTAssertEqual(ReceiptParser.price(in: "TOTAL 1,299.99")?.0, 1299.99)
+        XCTAssertEqual(ReceiptParser.price(in: "LAPTOP $2,049.00")?.0, 2049.00)
+        XCTAssertEqual(ReceiptParser.price(in: "MILK 12,99")?.0, 12.99)
+    }
+
     func testCostcoStyleLines() {
         let r = ReceiptParser.parse(lines: [
             "COSTCO WHOLESALE", "Springfield #158", "11/02/2026 14:32",

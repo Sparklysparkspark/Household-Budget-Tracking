@@ -1,5 +1,6 @@
 // Year-over-year income, and where an income sits in Canada and the world.
 // Pure functions: no DOM, so they can be tested in Node.
+import { r2 } from './finance.js?v=23';
 
 // ---------- income by year ----------
 // One income category's money, month by month, for every year there's data. A year with real transactions in the
@@ -72,5 +73,3 @@ export function describePercentile(r) {
   return `${ordinal(r.pct)} percentile (top ${100 - r.pct}%)`;
 }
 const ordinal = (n) => `${n}${n % 100 >= 11 && n % 100 <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] || 'th'}`;
-
-const r2 = (n) => Math.round(n * 100) / 100;

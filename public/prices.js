@@ -5,9 +5,11 @@
 // price_items), or else by a short list of common staples. Its size comes from your choice, or
 // from the line itself ("BUTTER 454G", "5 DOZ EGGS"), or it stays unknown and the app asks.
 
+// median: shared with finance.js (every list given to it here has at least one price)
+import { median } from './finance.js?v=23';
+
 const DAY = 864e5;
 const days = (a, b) => Math.abs(new Date(`${a}T12:00:00Z`) - new Date(`${b}T12:00:00Z`)) / DAY;
-const median = (xs) => { if (!xs.length) return null; const s = [...xs].sort((a, b) => a - b); const h = s.length >> 1; return s.length % 2 ? s[h] : (s[h - 1] + s[h]) / 2; };
 
 export const normStore = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 export const normItem = (name) => String(name || '').toUpperCase().replace(/\(\s*\d+\s*@\s*\$?\s*[\d.]+\s*\)/g, ' ').replace(/\s+/g, ' ').trim();

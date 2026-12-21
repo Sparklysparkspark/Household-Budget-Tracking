@@ -1,19 +1,29 @@
-import { gstReturn, gstReg, ITC_RULES, lifeOf, guessLife, shopName, localDay, addDay, formsFor, PROVINCES, businessReport, taxSummary, personalTax, TAX_ITEM_KINDS, taxKindLabel, T2125_LINES, CCA_CLASSES, lineLabel, classLabel, splitGroceryBudget, buildModel, recurring, enrich, money, MONTHS, flowPart } from './finance.js?v=22';
-import { priceObservations, priceBook, overpaid, storeSavings, unitShow, parseSize, prefKey, STAPLES, WEIGHED } from './prices.js?v=1';
-import { taxPlan } from './tax.js?v=6';
-import { upcomingInstalments } from './instalments.js?v=2';
-import { loansToday, loanPayments, payMore, bestTarget, interestPaidIn } from './loans.js?v=2';
-import { incomeByYear, yearOverYear, LADDERS, percentileOf, describePercentile } from './compare.js?v=1';
-import { wrapped } from './wrapped.js?v=8';
-import { showWrapped } from './wrapped-ui.js?v=6';
+import { gstReturn, gstReg, ITC_RULES, lifeOf, guessLife, shopName, localDay, addDay, addMonths, esc, yearFraction, formsFor, PROVINCES, businessReport, taxSummary, personalTax, TAX_ITEM_KINDS, taxKindLabel, T2125_LINES, CCA_CLASSES, lineLabel, classLabel, splitGroceryBudget, buildModel, recurring, enrich, money, MONTHS, flowPart } from './finance.js?v=23';
+import { priceObservations, priceBook, overpaid, storeSavings, unitShow, parseSize, prefKey, STAPLES, WEIGHED } from './prices.js?v=2';
+import { taxPlan, ratesFor } from './tax.js?v=7';
+import { upcomingInstalments } from './instalments.js?v=3';
+import { loansToday, loanPayments, payMore, bestTarget, interestPaidIn } from './loans.js?v=3';
+import { incomeByYear, yearOverYear, LADDERS, percentileOf, describePercentile } from './compare.js?v=2';
+import { wrapped } from './wrapped.js?v=9';
+import { showWrapped } from './wrapped-ui.js?v=7';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
-const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const css = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 const m0 = (n) => money(n), m2 = (n) => money(n, 2);
+// "1 transaction", "3 transactions"
+const plural = (n, word, many = `${word}s`) => `${n.toLocaleString()} ${n === 1 ? word : many}`;
+// Type dropdowns: the saved values stay lowercase, the labels are capitalised
+const KINDS = [['expense', 'Expense'], ['income', 'Income'], ['transfer', 'Transfer']];
 const pct = (n, d = 0) => (n == null || !isFinite(n) ? '—' : `${(n * 100).toFixed(d)}%`);
 const fmtDate = (d, o = { month: 'short', day: 'numeric', year: 'numeric' }) => (d ? new Date(`${d}T12:00:00Z`).toLocaleDateString('en-CA', { ...o, timeZone: 'UTC' }) : '');
+// The server stamps changes in UTC, so an evening change would show as tomorrow: turn a stamp into the local day.
+// Takes an ISO stamp ("...Z") or SQLite's "YYYY-MM-DD HH:MM:SS" (also UTC, just without the Z).
+const stampDay = (x) => {
+  if (!x || x.length <= 10) return x || '';
+  const d = new Date(/[zZ]$|[+-]\d\d:?\d\d$/.test(x) ? x : `${x.replace(' ', 'T')}Z`);
+  return isNaN(d) ? x.slice(0, 10) : localDay(d);
+};
 
 const state = {
   data: null, model: null, tab: 'overview', charts: [],
@@ -70,7 +80,31 @@ new MutationObserver((muts) => {
     if (n.nodeType === 1 && !n.classList.contains('amt')) markMoney(n);
     else if (n.nodeType === 3 && n.parentElement && !n.parentElement.classList.contains('amt')) markMoney(n.parentElement);
   }
+  queueFades();
 }).observe(document.documentElement, { childList: true, subtree: true });
+
+// ---------- sideways scrolling and sticky rows ----------
+// Tables and the tab row that scroll sideways get a fade on the edge that has more, so it's clear they scroll.
+function updateFades(el) {
+  const more = el.scrollWidth - el.clientWidth > 2;
+  el.classList.toggle('fade-l', more && el.scrollLeft > 2);
+  el.classList.toggle('fade-r', more && el.scrollLeft < el.scrollWidth - el.clientWidth - 2);
+}
+let fadeFrame = 0;
+function queueFades() {
+  if (fadeFrame) return;
+  fadeFrame = requestAnimationFrame(() => {
+    fadeFrame = 0;
+    $$('.table-wrap, .tabs').forEach(updateFades);
+    // where the sticky rows end: the top bar (when it sticks) and the tab row under it
+    const bar = $('.topbar'), tabs = $('#tabs');
+    const barH = bar && getComputedStyle(bar).position === 'sticky' ? bar.offsetHeight : 0;
+    document.documentElement.style.setProperty('--topbar-h', `${barH}px`);
+    document.documentElement.style.setProperty('--sticky-h', `${barH + (tabs?.offsetHeight || 0)}px`);
+  });
+}
+document.addEventListener('scroll', (e) => { if (e.target.classList?.contains('table-wrap') || e.target.id === 'tabs') updateFades(e.target); }, true);
+window.addEventListener('resize', queueFades);
 
 // the toast stays in the page (it's hidden while empty) so screen readers announce each message
 function toast(msg, ms = 2600) {
@@ -92,12 +126,18 @@ async function act(fn, okMsg) {
 
 // ---------- auth ----------
 async function boot() {
-  const s = await api('/api/session');
-  if (!s.user) { showAuth(s.needsSetup); if (s.setupCode) { $('[name=setupCode]').value = s.setupCode; $('#setupCodeField').hidden = true; $('#authHelp').textContent = 'Your budget is kept on this computer. Pick a username and password for yourself; you can add a second person in Settings afterwards.'; } return; }
-  state.me = s.user;
-  $('#auth').hidden = true; $('#app').hidden = false;
-  await reload();
-  startDesktopReminders();
+  try {
+    const s = await api('/api/session');
+    if (!s.user) { showAuth(s.needsSetup); if (s.setupCode) { $('[name=setupCode]').value = s.setupCode; $('#setupCodeField').hidden = true; $('#authHelp').textContent = 'Your budget is kept on this computer. Pick a username and password for yourself; you can add a second person in Settings afterwards.'; } return; }
+    state.me = s.user;
+    $('#auth').hidden = true; $('#app').hidden = false;
+    await reload();
+    startDesktopReminders();
+  } catch (e) {
+    // a server that can't be reached (or a load that failed) would otherwise leave a blank page
+    showAuth();
+    const err = $('#authError'); err.textContent = `Couldn't load your budget: ${e.message}`; err.hidden = false;
+  }
 }
 // desktop app: tax instalment reminders as notifications, a week before each due date (the phone apps schedule their own)
 let reminderTimer = null;
@@ -163,8 +203,9 @@ function render() {
   $('#yearSelect').innerHTML = (M.years.length ? M.years : [M.year]).map((y) => `<option ${y === M.year ? 'selected' : ''}>${y}</option>`).join('');
   const last = state.data.transactions[0];
   $('#meta').textContent = `${state.me.display_name} · ${state.data.transactions.length.toLocaleString()} transactions${last ? ` · latest ${fmtDate(last.date)}` : ''}`;
-  const tab = (location.hash || '#overview').slice(1).split('?')[0];
+  const tab = (location.hash || '#overview').slice(1).split('?')[0], was = state.tab;
   state.tab = $(`[data-page="${tab}"]`) ? tab : 'overview';
+  if (was !== state.tab) window.scrollTo(0, 0);   // a new tab starts at its top
   $$('#tabs a').forEach((a) => {
     if (a.dataset.tab !== state.tab) return a.removeAttribute('aria-current');
     a.setAttribute('aria-current', 'page');
@@ -377,8 +418,7 @@ function bindIncomeYears(el) {
 // other earned income (e.g. a paycheque) as take-home, a year still going scaled up to twelve months.
 function comparePeople(year) {
   const d = state.data, last = d.transactions.reduce((m, t) => (t.date > m ? t.date : m), '');
-  const dayOf = (s) => (Date.UTC(+s.slice(0, 4), +s.slice(5, 7) - 1, +s.slice(8, 10)) - Date.UTC(+s.slice(0, 4), 0, 1)) / 864e5 + 1;
-  const f = +last.slice(0, 4) === year ? Math.min(1, dayOf(last) / 365) : 1;
+  const f = yearFraction(last, year);   // the same scaling the tax plan uses
   const out = taxPlans(year).map((p) => ({ name: state.users.get(p.person) || 'You', before: p.projNet, after: p.projNet - p.estimate.total, how: 'business profit' }));
   for (const c of d.categories.filter((x) => x.kind === 'income' && x.role === 'earned' && !x.business && !x.archived)) {
     const got = d.transactions.filter((t) => t.kind === 'income' && t.category_id === c.id && t.date.startsWith(String(year))).reduce((a, t) => a + t.amount, 0);
@@ -393,7 +433,7 @@ function compareCard(year) {
   const row = (name, amount, canada, world) => `<tr><td class="left">${name}</td><td>${amount}</td><td class="left">${canada}</td><td class="left">${world}</td></tr>`;
   return `<div class="card"><h2>How you compare · ${year}</h2>
     <p>Where this year's income sits among people in Canada and around the world.${projected ? ' The year isn\'t over, so it\'s scaled up to twelve months.' : ''}</p>
-    <div class="table-wrap"><table><thead><tr><th class="left">Who</th><th>Income used</th><th class="left">In Canada</th><th class="left">In the world</th></tr></thead><tbody>
+    <div class="table-wrap"><table class="compare"><thead><tr><th class="left">Who</th><th>Income used</th><th class="left">In Canada</th><th class="left">In the world</th></tr></thead><tbody>
       ${people.map((p) => row(`${esc(p.name)} <span class="muted">(${p.how})</span>`, `${m0(p.before)}${p.after !== p.before ? ` <span class="muted">· ${m0(p.after)} after tax</span>` : ''}`,
         describePercentile(percentileOf(p.before, LADDERS.canadaPerson)), describePercentile(percentileOf(p.after, LADDERS.worldPerson)))).join('')}
       ${people.length > 1 ? row('<b>Household</b>', `${m0(before)} <span class="muted">· ${m0(each)} each after tax</span>`,
@@ -451,7 +491,7 @@ function renderOverview() {
 
     <div class="card">
       <div class="section-title"><div><h2>Spending by category</h2><p>Your own spending only. "Typical" is the middle month, so one big purchase doesn't skew it. Click a row to see its transactions.</p></div></div>
-      <div class="table-wrap"><table>
+      <div class="table-wrap"><table class="spend">
         <thead><tr><th>Category</th><th>Budget</th><th>This month</th><th>Avg / month</th><th>Typical</th><th class="barcell">vs budget</th><th>${M.year} total</th><th title="Paid back by someone else, not counted">Paid back</th></tr></thead>
         <tbody>${catRows}</tbody>
         <tfoot><tr class="total"><td>Total</td><td>${m0(M.categories.reduce((s, c) => s + (c.budget || 0), 0))}</td><td>${m0(M.categories.reduce((s, c) => s + c.thisMonth, 0))}</td><td><b>${m0(A.spending)}</b></td><td></td><td></td><td>${m0(M.ytd.spending)}</td><td class="muted">${m0(M.flowYTD)}</td></tr></tfoot>
@@ -539,7 +579,7 @@ function bindInsightButtons(el) {
     state.tx = { ...state.tx, week: '', q: '', month: '', view: 'all', cat: s.cat ? String(s.cat) : '', since: s.since || '', ids: s.ids || null, from: s.ids || s.since ? b.closest('.insight')?.querySelector('h3')?.textContent || '' : '', limit: 200 };
     location.hash = 'transactions';
   }));
-  $$('[data-receipts]', el).forEach((b) => (b.onclick = () => { state.receiptCat = +b.dataset.receipts; state.bk = { ...(state.bk || {}), year: 'all' }; state.subPick = null; location.hash = 'receipts'; }));
+  $$('[data-receipts]', el).forEach((b) => (b.onclick = () => { state.receiptCat = +b.dataset.receipts; state.bk = { ...(state.bk || {}), year: 'all', header: String(state.model.year) }; state.subPick = null; location.hash = 'receipts'; }));
   $$('[data-apply]', el).forEach((b) => (b.onclick = () => act(async () => { await patch(`/api/categories/${b.dataset.apply}`, { budget: +b.dataset.budget }); await reload(); }, 'Budget updated')));
   $$('[data-bigtx]', el).forEach((b) => (b.onclick = () => act(async () => {
     const t = state.data.transactions.find((x) => x.id === +b.dataset.bigtx);
@@ -552,7 +592,9 @@ function bindInsightButtons(el) {
 // ---------- year in review ----------
 function renderWrapped() {
   const M = state.model;
-  const w = wrapped(state.data, { year: M.year, today: M.today });
+  // up to the latest thing entered (not today: days with nothing entered yet would count as spending nothing)
+  const latest = state.data.transactions.reduce((m, t) => (t.date > m ? t.date : m), '');
+  const w = wrapped(state.data, { year: M.year, today: latest && latest < M.today ? latest : M.today });
   showWrapped($('#tab-wrapped'), w, { money: m0, view: state.wrView || 'story', onView: (v) => { state.wrView = v; renderWrapped(); } });
 }
 
@@ -665,7 +707,6 @@ function txMonthSpan() {
   const days = (new Date(`${to}T12:00:00Z`) - new Date(`${from}T12:00:00Z`)) / 864e5 + 1;
   return days > 0 ? Math.max(days / (365.25 / 12), 0.25) : null;
 }
-const addMonths = (key, n) => { const [y, m] = key.split('-').map(Number); return new Date(Date.UTC(y, m - 1 + n, 1)).toISOString().slice(0, 7); };
 
 // income tax sent to the government isn't spending, so the spending charts leave it out
 const isTaxPayment = (t) => t.kind === 'expense' && state.cats.get(t.category_id)?.role === 'tax';
@@ -710,7 +751,7 @@ function renderTransactions() {
       </div>
       ${f.ids || f.since ? `<p class="banner" style="margin-top:10px">${f.ids ? (f.from && /^(imported|at )/.test(f.from) ? 'The transactions' : 'The charges behind the suggestion') : `Since ${fmtDate(f.since)}, the months the suggestion looked at`}${f.from ? `: ${esc(f.from)}` : ''}. <a href="#" id="txClearFrom">Show everything</a>${f.from && f.from.startsWith('imported') && rows.length ? `<br><button class="btn small primary" id="txStep" style="margin-top:8px">Step through them one by one</button> <span class="meta">Check each category, split mixed orders and attach receipts as you go. You can also drop a receipt file onto any row.</span>` : ''}</p>` : ''}
       ${f.week ? `<p class="banner" style="margin-top:10px">${fmtDate(f.week)} to ${fmtDate(addDay(mondayOf(f.week), 6))}. <a href="#" id="txClearWeek">Show the whole ${f.month ? 'month' : 'year'}</a></p>` : ''}
-      <p class="meta" style="margin:8px 0">${rows.length.toLocaleString()} transactions · out ${m0(totalOut)} (your share)${taxOut ? ` · income tax ${m0(taxOut)}` : ''} · in ${m0(totalIn)}</p>
+      <p class="meta" style="margin:8px 0">${plural(rows.length, 'transaction')} · out ${m0(totalOut)} (your share)${taxOut ? ` · income tax ${m0(taxOut)}` : ''} · in ${m0(totalIn)}</p>
       ${CD && CD.series.length ? `<div class="section-title" style="margin-top:6px"><div><h3 style="margin:0">${CD.income ? 'Money in' : 'Your spending'}, ${f.chart === 'pie' ? `share by ${f.group === 'shop' ? 'shop' : 'category'}` : f.chart === 'ranked' ? `by ${f.group === 'shop' ? 'shop' : 'category'}, biggest first` : CD.weekly ? 'week by week' : 'month by month'}${SH?.span ? ', a month on average' : ''}</h3><p>Follows the filters above. ${SH?.span ? `Averaged over ${SH.span.toFixed(1)} months${SH.income ? '' : '; big purchases and what was paid back are left out'}. ` : ''}${f.chart === 'time' ? `Click a bar to list just that ${CD.weekly ? 'week' : 'month'}.` : `Click a ${f.chart === 'pie' ? 'slice' : 'bar'} to list just those transactions.`}</p></div>
         <div class="chart-controls"><select id="txChartKind" aria-label="Chart">${[['time', 'Over time'], ['pie', 'Pie'], ['ranked', 'Ranked']].map(([v, l]) => `<option value="${v}" ${f.chart === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
         ${f.chart === 'time' ? (f.month || f.week ? '' : `<select id="txBy" aria-label="Group by"><option value="month" ${CD.weekly ? '' : 'selected'}>By month</option><option value="week" ${CD.weekly ? 'selected' : ''}>By week</option></select>`)
@@ -781,17 +822,30 @@ function renderTransactions() {
   }));
   $('#txView').onchange = (e) => { f.view = e.target.value; rerender(); };
   if ($('#more')) $('#more').onclick = () => { f.limit += 300; renderTransactions(); };
-  $$('select[data-catfor]', el).forEach((s) => (s.onchange = () => saveTx(+s.dataset.catfor, { category_id: s.value ? +s.value : null })));
+  // if the save fails, put the dropdown back to the saved category (act has already shown the error)
+  $$('select[data-catfor]', el).forEach((s) => (s.onchange = () => saveTx(+s.dataset.catfor, { category_id: s.value ? +s.value : null }).catch(() => {
+    const t = state.data.transactions.find((x) => x.id === +s.dataset.catfor);
+    s.value = t?.category_id ?? ''; s.classList.toggle('needs', !state.cats.get(t?.category_id));
+  })));
   $$('tr[data-tx] td.open', el).forEach((td) => (td.onclick = () => openTx(+td.parentElement.dataset.tx)));
   const sel = () => $$('input[data-sel]:checked', el).map((c) => +c.dataset.sel);
   const upd = () => { const n = sel().length; $('#bulk').hidden = !n; $('#bulkCount').textContent = `${n} selected`; };
   $$('input[data-sel]', el).forEach((c) => (c.onchange = upd));
   $('#selAll').onchange = (e) => { $$('input[data-sel]', el).forEach((c) => (c.checked = e.target.checked)); upd(); };
-  $('#bulkCat').onchange = (e) => e.target.value && act(async () => { await post('/api/transactions/bulk', { ids: sel(), patch: { category_id: +e.target.value } }); await reload(); }, 'Updated');
+  $('#bulkCat').onchange = (e) => {
+    const v = e.target.value; if (!v) return;
+    const name = state.cats.get(+v)?.name || 'that category';
+    if (!confirm(`Set ${plural(sel().length, 'transaction')} to ${name}?`)) { e.target.value = ''; return; }
+    act(async () => { await post('/api/transactions/bulk', { ids: sel(), patch: { category_id: +v } }); await reload(); }, 'Updated');
+  };
   $('#bulkBiz').onchange = (e) => { const v = e.target.value; if (!v) return;
     const p = v === 'none' ? { biz: null, biz_entity: null } : { biz: 'expense', biz_entity: v === 'yes' ? null : +v };
     act(async () => { await post('/api/transactions/bulk', { ids: sel(), patch: p }); await reload(); }, v === 'none' ? 'Unmarked' : 'Marked as business'); };
-  $('#bulkTransfer').onclick = () => act(async () => { await post('/api/transactions/bulk', { ids: sel(), patch: { kind: 'transfer', category_id: null } }); await reload(); }, 'Marked as transfers');
+  $('#bulkTransfer').onclick = () => {
+    const n = sel().length;
+    if (!confirm(n === 1 ? 'Mark 1 transaction as a transfer? Its category is cleared.' : `Mark ${n.toLocaleString()} transactions as transfers? Their categories are cleared.`)) return;
+    act(async () => { await post('/api/transactions/bulk', { ids: sel(), patch: { kind: 'transfer', category_id: null } }); await reload(); }, 'Marked as transfers');
+  };
 }
 const splitParts = (id) => state.data.transactions.filter((x) => x.split_of === id);
 function txRow(t) {
@@ -882,14 +936,14 @@ function openTx(id) {
   const t = id ? state.data.transactions.find((x) => x.id === id) : { date: localDay(), description: '', amount: '', kind: 'expense', category_id: null, note: '', account: '' };
   const people = [...new Set(state.data.transactions.map((x) => x.reimb_from).filter(Boolean))].sort();
   const rc = id ? state.receiptByTx.get(id) || [] : [];
-  const by = id ? `Added by ${esc(state.users.get(t.created_by) || 'import')}${t.updated_by && t.updated_at ? ` · last changed by ${esc(state.users.get(t.updated_by) || '?')} ${fmtDate(t.updated_at.slice(0, 10))}` : ''}` : '';
+  const by = id ? `Added by ${esc(state.users.get(t.created_by) || 'import')}${t.updated_by && t.updated_at ? ` · last changed by ${esc(state.users.get(t.updated_by) || '?')} ${fmtDate(stampDay(t.updated_at))}` : ''}` : '';
   const rv = id && state.review?.ids.includes(id) ? { ids: state.review.ids, i: state.review.ids.indexOf(id) } : null;
   const f = $('#txForm');
   f.innerHTML = `
     <h2>${id ? 'Edit transaction' : 'Add transaction'}${rv ? ` <span class="tag">${rv.i + 1} of ${rv.ids.length}</span>` : ''}</h2>
     <div class="form-grid">
       <label class="field">Date<input type="date" name="date" value="${t.date}" required></label>
-      <label class="field">Type<select name="kind">${['expense', 'income', 'transfer'].map((k) => `<option ${t.kind === k ? 'selected' : ''}>${k}</option>`).join('')}</select></label>
+      <label class="field">Type<select name="kind">${KINDS.map(([k, l]) => `<option value="${k}" ${t.kind === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <label class="field wide">Description<input type="text" name="description" value="${esc(t.description)}" required></label>
       ${id && t.shop_key ? (() => { const n = state.data.transactions.filter((x) => x.shop_key === t.shop_key).length;
         return `<label class="field wide">Shop name<input type="text" name="shop_name" maxlength="80" value="${esc(state.shopNames.get(t.shop_key) || '')}" placeholder="${esc(shopName({ description: t.description }) || 'A name you will recognise')}"><small>Shown instead of the bank's text on ${n > 1 ? `all ${n} charges` : 'this charge and future ones'} from this shop. The bank's text is kept.</small></label>`; })() : ''}
@@ -945,7 +999,12 @@ function openTx(id) {
   const picked = () => $('[name=biz_pick]:checked', f)?.value || '';
   const showBiz = () => { $$('.biz-only', f).forEach((el) => (el.hidden = !picked())); $('[name=biz_class]', f).innerHTML = bizClassOptions(bizSel.value, $('[name=biz_class]', f).value); };
   bizSel.onchange = showBiz; $$('[name=biz_pick]', f).forEach((r) => (r.onchange = showBiz)); showBiz();
-  $('#txCancel').onclick = () => { if (rv) state.review = null; $('#txDialog').close(); };
+  // Cancel, Escape or a click outside: ask before throwing away anything typed
+  const snap = () => JSON.stringify([...new FormData(f)].map(([k, v]) => [k, typeof v === 'string' ? v : v.name]));
+  const start = snap(), dlg = $('#txDialog');
+  dlg.canClose = () => snap() === start || confirm('Discard your changes?');
+  dlg.oncancel = (e) => { if (!dlg.canClose()) e.preventDefault(); };
+  $('#txCancel').onclick = () => { if (!dlg.canClose()) return; if (rv) state.review = null; dlg.close(); };
   // reviewing an import: move along the list (skipping any that were deleted on the way)
   const go = (j, step = 1) => {
     $('#txDialog').close();
@@ -999,7 +1058,7 @@ function renderReimb() {
   el.innerHTML = `
     <div class="card explain">
       <h2>Purchases you were paid back for</h2>
-      <p>When you buy something for someone else (or for work) and they pay you back, it isn't really your spending. Mark it here and:</p>
+      <p>When you buy something for someone else (or for work) and they pay you back, it isn't really your spending. Mark it as paid back and:</p>
       <ul><li>the purchase (or just the part they pay) is <b>left out of your spending and averages</b>,</li><li>the money they send back is <b>left out of your income</b>,</li><li>and you can see who still owes you.</li></ul>
       <p>To mark one, open the transaction and fill in "Paid back by". If they only pay part, enter how much.</p>
     </div>
@@ -1009,7 +1068,7 @@ function renderReimb() {
         <td class="nowrap"><button class="btn small primary" data-yes="${t.id}">Paid back</button> <button class="btn small ghost" data-no="${t.id}">No</button></td></tr>`).join('')}
       </tbody></table></div></div>` : ''}
     <div class="card"><h2>Who owes what</h2><p>Positive = still owed to you. Negative = they sent more than the purchases marked for them. Find those purchases and mark them (usually under Electronics, Travel or Gifts), or open the person and settle up.</p>
-      <div class="table-wrap"><table><thead><tr><th class="left">Person</th><th>Purchases</th><th>Paid for them</th><th>Paid back</th><th>Balance</th><th>Last</th></tr></thead><tbody>
+      <div class="table-wrap"><table class="owed"><thead><tr><th class="left">Person</th><th>Purchases</th><th>Paid for them</th><th>Paid back</th><th>Balance</th><th>Last</th></tr></thead><tbody>
       ${people.map((p) => `<tr class="clickable" data-person="${esc(p.name)}"><td class="left"><b>${esc(p.name)}</b></td><td>${p.items.length}</td><td>${m2(p.owedAll)}</td><td>${m2(p.paidAll)}</td><td class="${p.balance > 0.005 ? 'neg' : p.balance < -0.005 ? 'warn-text' : 'pos'}"><b>${Math.abs(p.balance) < 0.005 ? 'Settled' : m2(p.balance)}</b>${p.settledThrough ? `<br><small class="muted">settled up to ${fmtDate(p.settledThrough)}</small>` : ''}</td><td>${fmtDate(p.last)}</td></tr>
         <tr class="detail" data-detail="${esc(p.name)}" hidden><td colspan="6" class="left">${personDetail(p)}</td></tr>`).join('') || '<tr><td colspan="6">Nothing marked yet.</td></tr>'}
       </tbody></table></div>
@@ -1083,12 +1142,15 @@ function renderReceipts() {
   // breakdown: receipts linked to expenses in a category this year
   // grocery buckets for one month, from every receipt (whatever bank category it was under)
   // the bank's date wins when the receipt is matched (the phone sometimes misreads a year as 2030 or 2012)
-  const rcMonthDate = (r) => txById.get(r.tx_id)?.date || r.date || (r.created_at || '').slice(0, 10);
+  const rcMonthDate = (r) => txById.get(r.tx_id)?.date || r.date || stampDay(r.created_at);
   const rcMonth = (r) => rcMonthDate(r).slice(0, 7);
   const months = [...new Set(d.receipts.map(rcMonth).filter(Boolean))].sort().reverse();
   const years = [...new Set(months.map((m) => m.slice(0, 4)))];
   // period: a year ("2026") with an optional month ("2026-10"), a year range, or all time
-  const bk = state.bk || (state.bk = { year: years[0], month: months[0] || '', from: years.at(-1), to: years[0] });
+  // starts on the year picked at the top (when it has receipts), and follows it when that changes
+  const hy = String(state.model.year);
+  const bk = state.bk || (state.bk = { year: years.includes(hy) ? hy : years[0], month: '', from: years.at(-1), to: years[0], header: hy });
+  if (bk.header !== hy) { bk.header = hy; if (years.includes(hy)) { bk.year = hy; bk.month = ''; } }
   if (bk.year !== 'range' && bk.year !== 'all' && !years.includes(bk.year)) bk.year = years[0];
   if (bk.month && !months.includes(bk.month)) bk.month = '';
   if (!years.includes(bk.from)) bk.from = years.at(-1);
@@ -1160,7 +1222,7 @@ function renderReceipts() {
     ${rcIssues.length ? `<div class="card"><h2>Check these receipts</h2><p>These look wrong. Open one to fix its date, total or items, match it to the right charge, or delete it if it's a copy.</p>
       <ul class="issue-list">${rcIssues.map((x) => `<li><button class="btn small" data-rc="${x.r.id}">🧾 ${esc(x.r.store || 'Receipt')} ${x.r.total != null ? m2(x.r.total) : ''}</button> <span>${x.why}</span></li>`).join('')}</ul></div>` : ''}
     <div class="card"><div class="section-title"><div><h2>${state.rcAll ? 'All receipts' : `Receipts, ${esc(monthName(month))}`}</h2><p>${shownRc.length} receipt${shownRc.length === 1 ? '' : 's'}${state.rcAll ? '' : ` (by the date of the charge they're linked to)`}${shownRc.length > 400 ? ', newest 400 shown' : ''}. <a href="#" id="rcAll">${state.rcAll ? 'Only show the period picked above' : `Show all ${linkedAll.length}`}</a></p></div>
-      <label class="btn primary file-btn">Add a photo<input type="file" accept="image/*" capture="environment" id="rcFile" hidden></label></div>
+      <label class="btn primary file-btn">Add a photo<input type="file" accept="image/*" capture="environment" id="rcFile" class="sr-only"></label></div>
       <div class="receipt-grid">${shownRc.slice(0, 400).map(receiptCard).join('') || '<p class="muted">None in this period.</p>'}</div>
     </div>`;
   $('#rcAll').onclick = (e) => { e.preventDefault(); state.rcAll = !state.rcAll; renderReceipts(); };
@@ -1174,8 +1236,9 @@ function renderReceipts() {
   bindPriceCard(el);
   $('#rcFile').onchange = async (e) => {
     const file = e.target.files[0]; if (!file) return;
-    const image = await shrinkImage(file);
-    const r = await act(() => post('/api/receipts', { image }), 'Photo added');
+    // a photo the browser can't read (HEIC on some browsers) throws in shrinkImage: act shows the error
+    const r = await act(async () => post('/api/receipts', { image: await shrinkImage(file) }), 'Photo added').catch(() => null);
+    if (!r) return;
     await reload(); openReceipt(r.receipt.id);
   };
   if (subs.length) {
@@ -1289,7 +1352,7 @@ const itemWhere = (v) => (v.startsWith('cat:') ? { subcategory: null, category_i
 const itemRow = (i, subs) => `<tr data-code="${esc(i.code || '')}"><td class="left"><input name="iname" value="${esc(i.name)}" aria-label="Item" title="${i.code ? 'Store item number ' + esc(i.code) : ''}"></td><td><input name="iamount" type="number" step="0.01" value="${i.amount}" aria-label="Amount" class="amt"></td>
   <td class="left"><select name="isub" aria-label="Bucket or category"><optgroup label="Grocery buckets">${[...new Set([...subs, i.subcategory])].map((s) => `<option ${i.category_id == null && s === i.subcategory ? 'selected' : ''}>${esc(s)}</option>`).join('')}</optgroup>
     <optgroup label="Spending categories">${state.data.categories.filter((c) => c.kind === 'expense' && c.role === 'spending' && !c.archived).map((c) => `<option value="cat:${c.id}" ${i.category_id === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</optgroup></select></td>
-  <td class="left"><select name="ibiz" aria-label="Business" class="ibiz">${ITEM_BIZ.map(([v, l]) => `<option value="${v}" ${(i.biz || '') === v ? 'selected' : ''}>${l}</option>`).join('')}</select></td><td><button type="button" class="btn small ghost" data-rm aria-label="Remove">×</button></td></tr>`;
+  <td class="left"><select name="ibiz" aria-label="Business" class="ibiz">${bizChoices(i.biz).map(([v, l]) => `<option value="${esc(v)}" ${(i.biz || '') === v ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></td><td><button type="button" class="btn small ghost" data-rm aria-label="Remove">×</button></td></tr>`;
 
 // ---------- import ----------
 function renderImport() {
@@ -1300,22 +1363,22 @@ function renderImport() {
       <p>Download transactions from your bank as CSV (Comma Separated Values) and pick the file. The app works out the columns, suggests categories from what you chose before, and skips anything already imported.</p>
       <div class="form-grid" style="margin-top:10px">
         <label class="field">Account name<input id="csvAccount" placeholder="e.g. Chequing, Visa" value="${esc(state.csv?.account || '')}"><small>Shown next to each transaction.</small></label>
-        <label class="field">CSV file<input type="file" id="csvFile" accept=".csv,text/csv"></label>
+        <div class="field">CSV file<label class="btn file-btn">Choose a CSV file<input type="file" id="csvFile" accept=".csv,text/csv" class="sr-only"></label><small id="csvName">${state.csv?.filename ? esc(state.csv.filename) : 'No file chosen'}</small></div>
       </div>
       <div id="csvPreview"></div>
     </div>
     <div class="card"><h2>Budget spreadsheet</h2>
       <p>Import the "Household Budget" workbook (.xlsx) once to bring in its history, categories and budgets. Importing it again only adds rows that aren't already here.</p>
-      <p style="margin-top:10px"><input type="file" id="xlsxFile" accept=".xlsx" aria-label="Budget spreadsheet (.xlsx)"></p>
+      <p style="margin-top:10px"><label class="btn file-btn">Choose the spreadsheet (.xlsx)<input type="file" id="xlsxFile" accept=".xlsx" class="sr-only"></label></p>
     </div>
     <div class="card"><h2>Import history</h2><div class="table-wrap"><table><thead><tr><th class="left">When</th><th class="left">File</th><th class="left">Account</th><th>Added</th><th>Skipped</th><th class="left">By</th><th></th></tr></thead>
-      <tbody>${d.imports.map((i) => `<tr><td class="left">${fmtDate(i.at.slice(0, 10))}</td><td class="left">${esc(i.filename)}</td><td class="left">${esc(i.account)}</td><td>${i.added}</td><td>${i.skipped}</td><td class="left">${esc(i.by_name || '')}</td><td class="nowrap">${(() => { const tx = d.transactions.filter((t) => t.import_id === i.id), un = tx.filter((t) => t.kind !== 'transfer' && !t.category_id).length;
+      <tbody>${d.imports.map((i) => `<tr><td class="left">${fmtDate(stampDay(i.at))}</td><td class="left">${esc(i.filename)}</td><td class="left">${esc(i.account)}</td><td>${i.added}</td><td>${i.skipped}</td><td class="left">${esc(i.by_name || '')}</td><td class="nowrap">${(() => { const tx = d.transactions.filter((t) => t.import_id === i.id), un = tx.filter((t) => t.kind !== 'transfer' && !t.category_id).length;
         return `${tx.length ? `<button class="btn small" data-review="${i.id}">Review</button>${un ? ` <span class="tag warn">${un} need a category</span>` : ''} ` : ''}<button class="btn small ghost" data-unimport="${i.id}">Remove</button>`; })()}</td></tr>`).join('') || '<tr><td colspan="7">Nothing imported yet.</td></tr>'}</tbody></table></div></div>`;
   // review one import: its transactions on the Transactions page, where categories can be fixed in place
   $$('[data-review]', el).forEach((b) => (b.onclick = () => {
     const imp = d.imports.find((i) => i.id === +b.dataset.review);
     const ids = d.transactions.filter((t) => t.import_id === imp.id).map((t) => t.id);
-    state.tx = { ...state.tx, week: '', q: '', month: '', cat: '', view: 'all', since: '', ids, from: `imported ${fmtDate(imp.at.slice(0, 10))} from ${imp.filename}`, limit: 500 };
+    state.tx = { ...state.tx, week: '', q: '', month: '', cat: '', view: 'all', since: '', ids, from: `imported ${fmtDate(stampDay(imp.at))} from ${imp.filename}`, limit: 500 };
     location.hash = 'transactions';
   }));
   // undo an import: every transaction it added goes (after saying how many, and how many were changed since)
@@ -1324,7 +1387,7 @@ function renderImport() {
     const tx = d.transactions.filter((t) => t.import_id === imp.id);
     const changed = tx.filter((t) => t.version > 1).length;
     const msg = tx.length
-      ? `Remove the ${tx.length} transaction${tx.length === 1 ? '' : 's'} added by ${imp.filename} on ${fmtDate(imp.at.slice(0, 10))}?${changed ? `\n\n${changed} of them ${changed === 1 ? 'has' : 'have'} been changed since (a category, note, split or business detail); those changes go too.` : ''}\n\nReceipts and documents linked to them are kept. Importing the file again brings them back.`
+      ? `Remove the ${tx.length} transaction${tx.length === 1 ? '' : 's'} added by ${imp.filename} on ${fmtDate(stampDay(imp.at))}?${changed ? `\n\n${changed} of them ${changed === 1 ? 'has' : 'have'} been changed since (a category, note, split or business detail); those changes go too.` : ''}\n\nReceipts and documents linked to them are kept. Importing the file again brings them back.`
       : `Remove ${imp.filename} from the history? It has no transactions left.`;
     if (!confirm(msg)) return;
     act(async () => { const r = await api(`/api/imports/${imp.id}`, { method: 'DELETE' }); await reload(); return r; }, 'Import removed');
@@ -1338,6 +1401,7 @@ function renderImport() {
   $('#csvFile').onchange = async (e) => {
     const f = e.target.files[0]; if (!f) return;
     state.csv = { filename: f.name, text: await f.text(), account: $('#csvAccount').value };
+    $('#csvName').textContent = f.name;
     await csvPreview();
   };
   if (state.csv?.preview) drawCsvPreview();
@@ -1346,7 +1410,14 @@ async function csvPreview(mapping) {
   state.csv.preview = await act(() => post('/api/import/csv/preview', { filename: state.csv.filename, text: state.csv.text, account: state.csv.account, mapping }));
   drawCsvPreview();
 }
+// redrawing replaces the table, so put the scroll back where it was (the table's own and the page's)
 function drawCsvPreview() {
+  const box = $('#csvPreview .scroll-y'), top = box ? box.scrollTop : 0, y = window.scrollY;
+  drawCsvPreviewNow();
+  const nb = $('#csvPreview .scroll-y'); if (nb) nb.scrollTop = top;
+  window.scrollTo(0, y);
+}
+function drawCsvPreviewNow() {
   const P = state.csv.preview, m = P.mapping;
   const col = (name, val, allowNone) => `<select data-map="${name}">${allowNone ? `<option value="-1" ${val < 0 ? 'selected' : ''}>(none)</option>` : ''}${P.headers.map((h, i) => `<option value="${i}" ${val === i ? 'selected' : ''}>${esc(h)}</option>`).join('')}</select>`;
   const inc = P.rows.filter((r) => r.include).length;
@@ -1368,7 +1439,7 @@ function drawCsvPreview() {
       <label class="field">In the amount column<select data-map="negativeIsOut"><option value="1" ${m.negativeIsOut ? 'selected' : ''}>negative = money out</option><option value="0" ${!m.negativeIsOut ? 'selected' : ''}>positive = money out (credit cards)</option></select></label>
     </div>
     ${P.errors.length ? `<p class="error">${P.errors.length} line(s) couldn't be read, e.g. line ${P.errors[0].line}: ${esc(P.errors[0].reason)}.</p>` : ''}
-    <h3 style="margin-top:14px">${P.rows.length} transactions · ${inc} to import</h3>
+    <h3 style="margin-top:14px" id="csvCount">${plural(P.rows.length, 'transaction')} · ${inc} to import</h3>
     <p class="meta">Already-imported rows are unticked. "Possible duplicate" means the same amount within 3 days is already here (e.g. from the spreadsheet).</p>
     <div class="form-grid" style="margin:8px 0">
       <label class="field">Order<select id="csvSort">${[['file', 'As in the file'], ['big', 'Biggest amount first'], ['small', 'Smallest amount first'], ['new', 'Newest first'], ['old', 'Oldest first']].map(([v, l]) => `<option value="${v}" ${(state.csv.sort || 'file') === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
@@ -1377,13 +1448,13 @@ function drawCsvPreview() {
       <label class="check"><input type="checkbox" id="csvNeeds" ${state.csv.needsOnly ? 'checked' : ''}> Only rows that need a category</label>
     </div>
     ${shown.length < P.rows.length ? `<p class="meta">Showing ${shown.length} of ${P.rows.length}. Rows you can't see are still imported if they're ticked.</p>` : ''}
-    <div class="table-wrap scroll-y"><table><thead><tr><th class="check">Import</th><th>Date</th><th class="left">Description</th><th>Amount</th><th class="left">Type</th><th class="left">Category</th><th class="left"></th></tr></thead><tbody>
+    <div class="table-wrap scroll-y"><table class="csv-rows"><thead><tr><th class="check">Import</th><th>Date</th><th class="left">Description</th><th>Amount</th><th class="left">Type</th><th class="left">Category</th><th class="left"></th></tr></thead><tbody>
       ${shown.map(({ r, i }) => `<tr class="${r.include ? '' : 'future'}"><td class="check"><input type="checkbox" data-inc="${i}" ${r.include ? 'checked' : ''} aria-label="Import"></td><td class="nowrap">${r.date}</td><td class="left wrap">${esc(r.description)}</td><td class="${r.kind === 'income' ? 'pos' : ''}">${m2(r.amount)}</td>
-        <td class="left"><select data-kind="${i}">${['expense', 'income', 'transfer'].map((k) => `<option ${r.kind === k ? 'selected' : ''}>${k}</option>`).join('')}</select></td>
+        <td class="left"><select data-kind="${i}">${KINDS.map(([k, l]) => `<option value="${k}" ${r.kind === k ? 'selected' : ''}>${l}</option>`).join('')}</select></td>
         <td class="left">${r.kind === 'transfer' ? '' : `<select data-rcat="${i}" class="${r.category_id ? '' : 'needs'}">${catOptions(r.kind, r.category_id)}</select>`}</td>
         <td class="left meta">${r.exact ? 'already imported' : r.possibleDuplicate ? `possible duplicate of ${esc(r.possibleDuplicate.slice(0, 40))}` : ''}</td></tr>`).join('')}
     </tbody></table></div>
-    <p style="margin-top:12px"><button class="btn primary" id="csvGo">Import ${inc} transactions</button> <button class="btn" id="csvCancel">Cancel</button></p>`;
+    <p style="margin-top:12px"><button class="btn primary" id="csvGo">Import ${plural(inc, 'transaction')}</button> <button class="btn" id="csvCancel">Cancel</button></p>`;
   $$('[data-map]').forEach((s) => (s.onchange = () => {
     const next = { ...m };
     for (const x of $$('[data-map]')) next[x.dataset.map] = x.dataset.map === 'dateFormat' ? x.value : x.dataset.map === 'negativeIsOut' ? x.value === '1' : +x.value;
@@ -1391,7 +1462,14 @@ function drawCsvPreview() {
     if ((s.dataset.map === 'debit' || s.dataset.map === 'credit') && +s.value >= 0) next.amount = -1;
     csvPreview(next);
   }));
-  $$('[data-inc]').forEach((c) => (c.onchange = () => { P.rows[+c.dataset.inc].include = c.checked; drawCsvPreview(); }));
+  // ticking a row only changes that row and the counts: nothing is redrawn, so nothing moves
+  $$('[data-inc]').forEach((c) => (c.onchange = () => {
+    P.rows[+c.dataset.inc].include = c.checked;
+    c.closest('tr').classList.toggle('future', !c.checked);
+    const n = P.rows.filter((r) => r.include).length;
+    $('#csvCount').textContent = `${plural(P.rows.length, 'transaction')} · ${n} to import`;
+    $('#csvGo').textContent = `Import ${plural(n, 'transaction')}`;
+  }));
   $$('[data-kind]').forEach((s) => (s.onchange = () => { const r = P.rows[+s.dataset.kind]; r.kind = s.value; r.category_id = null; drawCsvPreview(); }));
   // picking a category fills in the other rows from the same shop (ones you haven't picked yourself),
   // and Enter, Tab or choosing from the list moves on to the next row that still needs one
@@ -1485,7 +1563,7 @@ function renderDocuments() {
           <td>${x.amount != null ? m2(x.amount) : ''}</td>
           <td class="left">${t ? `<button class="btn small ghost" data-tx="${t.id}">${fmtDate(t.date, { month: 'short', day: 'numeric' })} · ${esc(t.description.slice(0, 24))}</button>` : x.kind === 'contract' ? '' : '<span class="muted">not linked</span>'}</td>
           <td class="nowrap">${x.has_file ? `<a class="btn small ghost" href="/api/documents/${x.id}/file?download=1" aria-label="Download">⬇</a>` : ''} <button class="btn small ghost" data-doc="${x.id}">Edit</button></td></tr>`; }).join('')}
-        </tbody></table></div>` : `<p class="muted">${all.length ? 'Nothing matches.' : 'No documents yet. Drag PDFs or photos onto this box, or use "+ Add documents".'}</p>`}
+        </tbody></table></div>` : `<p class="muted">${all.length ? 'Nothing matches.' : `No documents yet. ${matchMedia('(pointer: coarse)').matches ? 'Use "+ Add documents" to choose files.' : 'Drag PDFs or photos onto this box, or use "+ Add documents".'}`}</p>`}
     </div>`;
   const rerender = (k, v) => { F[k] = v; renderDocuments(); };
   $('#dfKind').onchange = (e) => rerender('kind', e.target.value);
@@ -1720,8 +1798,10 @@ function bindPersonal(filer, year) {
   if ($('#tiCancel')) $('#tiCancel').onclick = () => { state.taxEdit = null; state.taxKind = null; renderBusiness(); };
   $('#tiSave').onclick = () => {
     const v = (id) => ($(id) ? $(id).value : '');
-    const date = v('#tiDate');
-    const body = { person: filer.id, kind: $('#tiKind').value, date: date || null, year: date ? +date.slice(0, 4) : year, amount: v('#tiAmt') || null,
+    const date = v('#tiDate'), kind = $('#tiKind').value;
+    // the tax year is the one being viewed (an RRSP or FHSA payment in Jan to Mar can count for the year before);
+    // only a move belongs to the year of its date
+    const body = { person: filer.id, kind, date: date || null, year: kind === 'residence' && date ? +date.slice(0, 4) : year, amount: v('#tiAmt') || null,
       km: v('#tiKm') || null, rate: v('#tiRate') || null, province: v('#tiProv') || null, tx_id: v('#tiTx') ? +v('#tiTx') : null, doc_id: v('#tiDoc') ? +v('#tiDoc') : null, note: v('#tiNote') };
     const id = state.taxEdit;
     act(async () => { if (id) await patch(`/api/tax-items/${id}`, body); else await post('/api/tax-items', body); state.taxEdit = null; state.taxKind = null; await reload(); }, id ? 'Saved' : 'Added');
@@ -1766,7 +1846,8 @@ function taxCard(filer, year) {
       </div><div>
         <h3>Set aside</h3>
         <p><b>${pct(p.rate, 1)}</b> of every business payment. So far this year that's <b>${m2(p.setAsideSoFar)}</b> of ${m2(p.gross)} received.</p>
-        <p class="meta">Each extra dollar of business income costs about ${pct(E.marginal)} in tax and CPP; each extra dollar of FHSA or RRSP saves about ${pct(Math.max(0, E.marginal - (E.net < 85000 ? 0.119 : 0)))}.</p>
+        ${p.rateFrom ? `<p class="meta">That's ${p.rateFrom}'s rate: this early in the year, a few payments can't say much about the whole year. It switches to this year's own estimate in April.</p>` : ''}
+        <p class="meta">Each extra dollar of business income costs about ${pct(E.marginal)} in tax and CPP; each extra dollar of FHSA or RRSP saves about ${pct(E.rrspSaves)}.</p>
         ${instalmentNote(filer, year)}
         ${p.missingTuition ? '<p class="notice">Got unused tuition? Add "Unused tuition carried in" above, from your last notice of assessment. It can cut your federal tax a lot.</p>' : ''}
         ${p.tuitionStale ? `<p class="notice">The unused tuition on file is from ${p.personal.tuition.year}. Add this year's amount from your latest notice of assessment; until then it isn't counted.</p>` : ''}
@@ -1776,9 +1857,12 @@ function taxCard(filer, year) {
 }
 // the return, section by section in the order tax software asks, with the number for each box
 function checklistCard(filer, year) {
-  const d = state.data, ents = (d.entities || []).filter((e) => e.owner === filer.id || e.owner == null);
+  // only this person's own businesses, the same ones their tax estimate counts
+  const d = state.data, ents = (d.entities || []).filter((e) => e.owner === filer.id);
   const base = { transactions: d.transactions, receipts: d.receipts, categories: d.categories, documents: d.documents || [], year, entities: d.entities || [], shares: d.shares || [], assets: d.assets || [], gst: d.settings?.gst || {} };
-  const biz = ents.map((e) => ({ e, S: taxSummary({ ...base, entity: e.id }) })).filter(({ S }) => S.income || S.rows.length || S.cca.length);
+  const active = (list) => list.map((e) => ({ e, S: taxSummary({ ...base, entity: e.id }) })).filter(({ S }) => S.income || S.rows.length || S.cca.length);
+  const biz = active(ents);
+  const orphans = active((d.entities || []).filter((e) => e.owner == null)).map(({ e }) => e.name);
   const P = personalTax({ items: d.taxItems || [], transactions: d.transactions, year, person: filer.id, incomeRows: biz.flatMap(({ S }) => S.incomeRows) });
   const row = (label, value, hint = '') => `<tr><td class="left">${label}${hint ? `<div class="muted">${hint}</div>` : ''}</td><td class="nowrap">${value}</td></tr>`;
   const sec = (n, title, body) => `<h3 style="margin-top:16px">${n}. ${title}</h3>${body}`;
@@ -1826,6 +1910,7 @@ function checklistCard(filer, year) {
   parts.push(sec(++n, 'Separately: GST/HST return', `<p class="meta">GST is filed on its own return, not on the income tax return.${biz.some(({ S }) => S.tax) ? ` GST paid on business purchases this year: <b>${m2(biz.reduce((a, { S }) => a + S.tax, 0))}</b> (input tax credits once registered).` : ''}</p>`));
   return `<div class="card no-print-controls" id="bzChecklist">
       <div class="section-title"><div><h2>Filing checklist · ${esc(filer.display_name)} · ${year}</h2><p>Your return in the order tax software (Wealthsimple Tax and others) asks for it, with the number for each box. It organises your numbers; it isn't tax advice.</p></div></div>
+      ${orphans.length ? `<p class="notice">${esc(orphans.join(', '))} ${orphans.length === 1 ? 'has' : 'have'} no owner, so ${orphans.length === 1 ? "it's" : "they're"} in nobody's tax estimate. Set ${orphans.length === 1 ? 'its' : 'their'} owner in Settings.</p>` : ''}
       ${parts.join('')}
     </div>`;
 }
@@ -1833,14 +1918,24 @@ const entName = (id) => (state.data.entities || []).find((e) => e.id === id)?.na
 const userOpts = (cur, none = 'Nobody in particular') => `<option value="">${none}</option>${state.data.users.map((u) => `<option value="${u.id}" ${u.id === cur ? 'selected' : ''}>${esc(u.display_name)}</option>`).join('')}`;
 const ITEM_BIZ = [['', '—'], ['expense:8811', 'Business: supplies'], ['expense:8810', 'Business: office'], ['expense:9270', 'Business: other'],
   ['capital:50', 'Capital: computer gear'], ['capital:8', 'Capital: furniture/equipment'], ['capital:12', 'Capital: small tools/software']];
+// The list, plus the item's own value when it isn't in it (the phone saves a bare "expense", or another T2125 line),
+// so the dropdown shows it and saving the receipt keeps it.
+const bizChoices = (cur) => {
+  if (!cur || ITEM_BIZ.some(([v]) => v === cur)) return ITEM_BIZ;
+  const [type, code] = cur.split(':');
+  const label = type === 'expense' ? (code ? `Business: ${lineLabel(code)}` : 'Business expense')
+    : type === 'capital' ? `Capital: ${classLabel(code)}` : cur;
+  return [...ITEM_BIZ, [cur, label]];
+};
 const bizClassOptions = (type, cur) => (type === 'capital' ? CCA_CLASSES.map(([c, l]) => [c, `Class ${c}: ${l}`]) : T2125_LINES.map(([l, label]) => [l, `${l}: ${label}`]))
-  .map(([v, l]) => `<option value="${v}" ${v === cur ? 'selected' : ''}>${esc(l)}</option>`).join('')
-  + (type === 'capital' && !cur ? '' : '');
+  .map(([v, l]) => `<option value="${v}" ${v === cur ? 'selected' : ''}>${esc(l)}</option>`).join('');
 function renderBusiness() {
   const d = state.data, el = $('#tab-business');
   const years = [...new Set([...d.transactions, ...(d.assets || [])].map((t) => +t.date.slice(0, 4)).concat((d.taxItems || []).map((i) => i.year)))].sort((a, b) => b - a);
   const thisYear = new Date().getFullYear();
-  const B = state.biz || (state.biz = { year: years.includes(state.model.year) ? state.model.year : thisYear, from: '', to: '', project: '', photos: true, entity: null, person: null });
+  const B = state.biz || (state.biz = { year: years.includes(state.model.year) ? state.model.year : thisYear, from: '', to: '', project: '', photos: true, entity: null, person: null, header: state.model.year });
+  // the tax year follows the year picked at the top when that changes
+  if (B.header !== state.model.year) { B.header = state.model.year; B.year = state.model.year; B.from = ''; B.to = ''; }
   const from = B.from || `${B.year}-01-01`, to = B.to || `${B.year}-12-31`;
   const ents = d.entities || [];
   const scope = { entity: B.entity, person: B.person, entities: ents, shares: d.shares || [], categories: d.categories, assets: d.assets || [], gst: d.settings?.gst || {} };
@@ -1974,8 +2069,8 @@ function groceryDefault() {
 function renderSettings() {
   const d = state.data, S = d.settings;
   const roleOpts = (c) => (c.kind === 'expense' ? [['spending', 'Spending'], ['giving', 'Giving (counts as tithe given)'], ['tax', 'Income tax payments (not spending)']] : [['earned', 'Earned (tithe applies)'], ['allowance', 'Allowance (tithe only on what\'s left over)'], ['reimbursement', 'Paid back to you (not income)'], ['other', 'Other money in (no tithe)']]).map(([v, l]) => `<option value="${v}" ${c.role === v ? 'selected' : ''}>${l}</option>`).join('');
-  const catTable = (kind) => `<div class="table-wrap"><table class="cats" data-order="${kind}"><thead><tr><th class="order" title="Drag a row, or use the arrows, to change the order">Order</th><th class="left">Name</th><th class="left">Counts as</th>${kind === 'expense' ? '<th>Monthly budget</th>' : '<th title="Self-employed / contractor income, for the tax summary">Business income for</th>'}<th>Hidden</th></tr></thead><tbody>
-    ${d.categories.filter((c) => c.kind === kind).map((c, i, list) => `<tr data-catid="${c.id}"><td class="order nowrap"><span class="drag" draggable="true" title="Drag to move" aria-hidden="true">⠿</span><button type="button" class="btn small ghost" data-move="-1" aria-label="Move ${esc(c.name)} up" ${i ? '' : 'disabled'}>▲</button><button type="button" class="btn small ghost" data-move="1" aria-label="Move ${esc(c.name)} down" ${i < list.length - 1 ? '' : 'disabled'}>▼</button></td><td class="left"><input value="${esc(c.name)}" data-f="name" aria-label="Name"></td><td class="left"><select data-f="role" aria-label="Counts as">${roleOpts(c)}</select>${c.role === 'allowance' ? ` <select data-f="covers" aria-label="Pays for"><option value="">Pays for…</option>${d.categories.filter((x) => x.kind === 'expense' && !x.archived).map((x) => `<option value="${x.id}" ${c.covers === x.id ? 'selected' : ''}>pays for ${esc(x.name)}</option>`).join('')}</select>` : ''}</td>${kind === 'expense' ? `<td><input type="number" step="5" min="0" value="${c.budget ?? ''}" data-f="budget" placeholder="none" aria-label="Budget" class="amt"></td>` : `<td><select data-f="entity" aria-label="Business income for"><option value="">Not business income</option>${(d.entities || []).map((e) => `<option value="${e.id}" ${c.entity === e.id ? 'selected' : ''}>${esc(e.name)}</option>`).join('')}</select></td>`}<td><input type="checkbox" data-f="archived" ${c.archived ? 'checked' : ''} aria-label="Hidden"></td></tr>`).join('')}
+  const catTable = (kind) => `<div class="table-wrap"><table class="cats" data-order="${kind}"><thead><tr><th class="order" title="Drag a row, or use the arrows, to change the order">Order</th><th class="left">Name</th>${kind === 'expense' ? '<th>Monthly budget</th>' : '<th title="Self-employed / contractor income, for the tax summary">Business income for</th>'}<th class="left">Counts as</th><th>Hidden</th></tr></thead><tbody>
+    ${d.categories.filter((c) => c.kind === kind).map((c, i, list) => `<tr data-catid="${c.id}"><td class="order nowrap"><span class="drag" draggable="true" title="Drag to move" aria-hidden="true">⠿</span><button type="button" class="btn small ghost" data-move="-1" aria-label="Move ${esc(c.name)} up" ${i ? '' : 'disabled'}>▲</button><button type="button" class="btn small ghost" data-move="1" aria-label="Move ${esc(c.name)} down" ${i < list.length - 1 ? '' : 'disabled'}>▼</button></td><td class="left"><input value="${esc(c.name)}" data-f="name" aria-label="Name"></td>${kind === 'expense' ? `<td><input type="number" step="5" min="0" value="${c.budget ?? ''}" data-f="budget" placeholder="none" aria-label="Budget" class="amt"></td>` : `<td><select data-f="entity" aria-label="Business income for"><option value="">Not business income</option>${(d.entities || []).map((e) => `<option value="${e.id}" ${c.entity === e.id ? 'selected' : ''}>${esc(e.name)}</option>`).join('')}</select></td>`}<td class="left"><select data-f="role" aria-label="Counts as">${roleOpts(c)}</select>${c.role === 'allowance' ? ` <select data-f="covers" aria-label="Pays for"><option value="">Pays for…</option>${d.categories.filter((x) => x.kind === 'expense' && !x.archived).map((x) => `<option value="${x.id}" ${c.covers === x.id ? 'selected' : ''}>pays for ${esc(x.name)}</option>`).join('')}</select>` : ''}</td><td><input type="checkbox" data-f="archived" ${c.archived ? 'checked' : ''} aria-label="Hidden"></td></tr>`).join('')}
     </tbody></table></div>
     <p style="margin-top:8px"><input id="new-${kind}" placeholder="New ${kind} category" aria-label="New category"> <button class="btn small" data-newcat="${kind}">Add</button></p>`;
   $('#tab-settings').innerHTML = `
@@ -1983,7 +2078,7 @@ function renderSettings() {
       <div class="card"><h2>Tithe</h2><p>Worked out on income in categories marked "Earned". Giving = expenses in categories marked "Giving".</p>
         <div class="form-grid" style="margin-top:10px"><label class="field">Tithe %<input type="number" step="0.5" min="0" max="100" id="tithePct" value="${(S.tithePct * 100).toFixed(1).replace(/\.0$/, '')}"></label></div></div>
       <div class="card"><h2>Your car</h2><p>For Wrapped: how far the year's gas would take you. The fuel use is the combined L/100 km on the car's rating.</p>
-        <div class="form-grid" style="margin-top:10px"><label class="field">Car<input id="carName" maxlength="60" placeholder="e.g. 2015 Honda Civic" value="${esc(S.car?.name || '')}"></label><label class="field">L/100 km<input type="number" step="0.1" min="1" max="40" id="carL100" placeholder="9" value="${S.car?.l100 ?? ''}"></label></div></div>
+        <div class="form-grid" style="margin-top:10px"><label class="field">Car<input id="carName" maxlength="60" placeholder="e.g. 2015 Honda Civic" value="${esc(S.car?.name || '')}"></label><label class="field">L/100 km<input type="number" step="0.1" min="1" max="40" id="carL100" placeholder="e.g. 9" value="${S.car?.l100 ?? ''}"></label></div></div>
       <div class="card"><h2>People</h2>
         <div class="table-wrap"><table><tbody>${d.users.map((u) => `<tr><td class="left">${esc(u.display_name)}</td><td class="left muted">${esc(u.username)}</td></tr>`).join('')}</tbody></table></div>
         <details style="margin-top:10px"><summary>Add a person</summary><form id="addUser" class="form-grid">
@@ -2122,9 +2217,10 @@ function renderSettings() {
   $('#addBucket').onclick = () => { const name = $('#newBucket').value.trim(); if (name) act(async () => { await post('/api/buckets', { name }); await reload(); }, 'Added'); };
   $('#addUser').onsubmit = (e) => { e.preventDefault(); act(async () => { await post('/api/users', Object.fromEntries(new FormData(e.target))); await reload(); }, 'Person added'); };
   $('#chPw').onsubmit = (e) => { e.preventDefault(); act(async () => { await post('/api/password', Object.fromEntries(new FormData(e.target))); e.target.reset(); }, 'Password changed'); };
-  loadPhones();
+  loadPhones().catch((e) => { const el = $('#phoneList'); if (el) el.textContent = `Couldn't load the phones: ${e.message}`; });
   $('#pairBtn').onclick = () => startPairing();
-  api('/api/audit').then((rows) => { $('#auditList').innerHTML = rows.slice(0, 40).map((a) => `${fmtDate(a.at.slice(0, 10))} · ${esc(a.who || 'system')} · ${esc(a.action)}`).join('<br>') || 'Nothing yet.'; });
+  api('/api/audit').then((rows) => { $('#auditList').innerHTML = rows.slice(0, 40).map((a) => `${fmtDate(stampDay(a.at))} · ${esc(a.who || 'system')} · ${esc(a.action)}`).join('<br>') || 'Nothing yet.'; })
+    .catch((e) => { const el = $('#auditList'); if (el) el.textContent = `Couldn't load the history: ${e.message}`; });
 }
 
 // ---------- loans ----------
@@ -2142,7 +2238,7 @@ function loanForm(l = {}) {
     <label class="field">Bank payments say<input name="match" maxlength="120" placeholder="e.g. NSLSC" value="${esc(l.match || '')}"></label>
     <label class="field">Whose loan<select name="owner">${userOpts(l.id ? l.owner : state.me?.id, 'Nobody in particular')}</select></label>
     <label class="check"><input type="checkbox" name="floating" ${l.floating ? 'checked' : ''}> Floating rate</label>
-    <label class="check" style="grid-column:1 / -1"><input type="checkbox" name="student" ${(l.id ? l.student : true) ? 'checked' : ''}> Government student loan (its interest is a tax credit)</label>
+    <label class="check" style="grid-column:1 / -1"><input type="checkbox" name="student" ${l.id && l.student ? 'checked' : ''}> Government student loan (its interest is a tax credit)</label>
     <p class="meta wide">"Bank payments say": words from the payment's description in your bank imports (separate several with commas). The app takes each one found after the "as of" date off the balance.</p>
     <p class="wide"><button class="btn small primary">${l.id ? 'Save' : 'Add loan'}</button> ${l.id ? `<button type="button" class="btn small ghost" data-loancancel>Cancel</button> <button type="button" class="btn small ghost danger" data-loandel="${l.id}">Delete loan</button>` : ''}</p>
   </form>`;
@@ -2178,7 +2274,7 @@ function renderLoans() {
         <label class="field-inline loan-extra">Extra each month $<input type="number" id="loanExtra" min="0" step="10" value="${custom}" style="width:100px"></label></div>
       ${advice}
       ${chosen ? `<p class="loan-headline">Paying <b>${m0(chosen.extra)} more</b> a month (${m0(monthly + chosen.extra)} in all), you'd be debt-free in <b>${monthName(chosen.plan.debtFree, { month: 'long', year: 'numeric' })}</b>, ${yearsMonths(chosen.monthsSooner)} sooner, and save <b>${m0(chosen.interestSaved)}</b> in interest.</p>` : ''}
-      <div class="table-wrap"><table><thead><tr><th class="left">Pay each month</th><th>Debt-free</th><th>Sooner by</th><th>Interest</th><th>You save</th></tr></thead><tbody>
+      <div class="table-wrap"><table class="paymore"><thead><tr><th class="left">Pay each month</th><th>Debt-free</th><th>Sooner by</th><th>Interest</th><th>You save</th></tr></thead><tbody>
         <tr><td class="left">${m0(monthly)} <span class="meta">now</span></td><td>${monthName(base.debtFree)}</td><td></td><td>${m0(base.interest)}</td><td></td></tr>
         ${PM.options.map((o) => `<tr class="${o === chosen ? 'sel' : ''}"><td class="left">${m0(monthly + o.extra)} <span class="meta">+${m0(o.extra)}${pcts.some((p) => Math.round(monthly * p) === o.extra) ? ` (${Math.round(o.extra / monthly * 100)}% more)` : ''}</span></td><td>${monthName(o.plan.debtFree)}</td><td>${yearsMonths(o.monthsSooner)}</td><td>${m0(o.plan.interest)}</td><td class="good-text">${m0(o.interestSaved)}</td></tr>`).join('')}
       </tbody></table></div>
@@ -2203,8 +2299,9 @@ function renderLoans() {
           if (!l.student || !l.rate) return '';
           const y = +today.slice(0, 4), I = interestPaidIn(l, d.transactions, y, today);
           if (!I.payments) return '';
-          const fed = 0.14, prov = { AB: 0.08, BC: 0.056 }[(d.users || []).find((u) => u.id === l.owner)?.province] ?? 0.08;
-          return `<p class="loan-tax">Interest paid in ${y}: about <b>${m2(I.paid)}</b>${I.expected > I.paid + 0.5 ? ` so far, <b>${m2(I.expected)}</b> by Dec 31` : ''}. Claim it on your tax return (line 31900, interest paid on student loans); it's worth about <b>${m0(I.expected * (fed + prov))}</b> off your tax. Use the exact figure from the lender's yearly interest statement.</p>`;
+          // the credit rates from tax.js: federal plus the owner's province (BC when it isn't set, as in tax.js)
+          const R = ratesFor(y), P = R.provinces[(d.users || []).find((u) => u.id === l.owner)?.province] || R.provinces.BC;
+          return `<p class="loan-tax">Interest paid in ${y}: about <b>${m2(I.paid)}</b>${I.expected > I.paid + 0.5 ? ` so far, <b>${m2(I.expected)}</b> by Dec 31` : ''}. Claim it on your tax return (line 31900, interest paid on student loans); it's worth about <b>${m0(I.expected * (R.federal.credit + P.credit))}</b> off your tax. Use the exact figure from the lender's yearly interest statement.</p>`;
         })()}
         <p class="meta" style="margin-top:10px">${l.match ? `${loanPayments(l, d.transactions).length} payments found in your bank imports ("${esc(l.match)}").` : 'Add the words its bank payments say (Edit) to take them off the balance automatically.'} Update the amount owing now and then from the lender's site to keep it exact.</p>
         <div class="loan-edit" hidden>${loanForm(all.find((x) => x.id === l.id))}</div>
@@ -2241,7 +2338,7 @@ function bindLoans(el) {
 
 // ---------- phones ----------
 let pairTimer = null;
-const ago = (t) => { if (!t) return 'never'; const m = Math.round((Date.now() - new Date(t)) / 60e3); return m < 2 ? 'just now' : m < 60 ? `${m} min ago` : m < 2880 ? `${Math.round(m / 60)} h ago` : fmtDate(t.slice(0, 10)); };
+const ago = (t) => { if (!t) return 'never'; const m = Math.round((Date.now() - new Date(t)) / 60e3); return m < 2 ? 'just now' : m < 60 ? `${m} min ago` : m < 2880 ? `${Math.round(m / 60)} h ago` : fmtDate(stampDay(t)); };
 async function loadPhones() {
   const el = $('#phoneList'); if (!el) return null;
   const r = await api('/api/devices');
@@ -2282,5 +2379,5 @@ for (const dlg of document.querySelectorAll('dialog.sheet')) {
   const outside = (e) => { const r = dlg.getBoundingClientRect(); return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom; };
   let downOutside = false;
   dlg.addEventListener('mousedown', (e) => { downOutside = e.target === dlg && outside(e); });
-  dlg.addEventListener('click', (e) => { if (downOutside && e.target === dlg && outside(e)) dlg.close(); downOutside = false; });
+  dlg.addEventListener('click', (e) => { if (downOutside && e.target === dlg && outside(e) && (!dlg.canClose || dlg.canClose())) dlg.close(); downOutside = false; });
 }

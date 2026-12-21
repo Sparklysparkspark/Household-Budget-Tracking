@@ -10,18 +10,36 @@
 // - An allowance (role "allowance", e.g. a meal per diem) pays for one expense category;
 //   only what's left over after that spending is tithed, counted over the year.
 
-import { priceObservations, storeSavings, unitShow } from './prices.js?v=1';
+import { priceObservations, storeSavings, unitShow } from './prices.js?v=2';
 
 export const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const sum = (xs, f = (x) => x) => xs.reduce((s, x) => s + (f(x) || 0), 0);
-const r2 = (n) => Math.round(n * 100) / 100;
 export const monthKey = (d) => d.slice(0, 7);
-function addMonths(key, n) { const [y, m] = key.split('-').map(Number); const d = new Date(Date.UTC(y, m - 1 + n, 1)); return d.toISOString().slice(0, 7); }
-const median = (xs) => { if (!xs.length) return 0; const s = [...xs].sort((a, b) => a - b); const h = s.length >> 1; return s.length % 2 ? s[h] : (s[h - 1] + s[h]) / 2; };
+
+// ---------- small shared helpers ----------
+// One copy of each, used by every other module. Function declarations, so they work even while modules that
+// import each other (this file and prices.js) are still loading.
+export function r2(n) { return Math.round(n * 100) / 100; }
+/** "2026-03" plus n months. */
+export function addMonths(key, n) { const [y, m] = key.split('-').map(Number); const d = new Date(Date.UTC(y, m - 1 + n, 1)); return d.toISOString().slice(0, 7); }
+/** The middle value (0 for an empty list). */
+export function median(xs) { if (!xs.length) return 0; const s = [...xs].sort((a, b) => a - b); const h = s.length >> 1; return s.length % 2 ? s[h] : (s[h - 1] + s[h]) / 2; }
+/** Text made safe to put inside HTML. */
+export function esc(s) { return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
 
 // Today's date where the person is (not UTC: after 4pm in BC, UTC is already tomorrow).
 export const localDay = (d = new Date()) => new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+/** A YYYY-MM-DD date plus n days. */
 export function addDay(d, n) { const t = new Date(`${d}T12:00:00Z`); t.setUTCDate(t.getUTCDate() + n); return t.toISOString().slice(0, 10); }
+
+/** How much of `year` has passed by `asOf` (YYYY-MM-DD), 0 to 1. A year that's over (or no date) counts as 1.
+ * Used to scale a year still going up to twelve months. */
+export function yearFraction(asOf, year) {
+  if (!asOf || +asOf.slice(0, 4) !== year) return 1;
+  const day = (Date.UTC(year, +asOf.slice(5, 7) - 1, +asOf.slice(8, 10)) - Date.UTC(year, 0, 1)) / 864e5 + 1;
+  const days = (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0 ? 366 : 365;
+  return Math.min(1, day / days);
+}
 
 // The part of an expense that is someone else's (paid back to you).
 export const flowPart = (t) => (t.kind === 'expense' && t.reimb_from ? (t.reimb_amount ?? t.amount) : 0);

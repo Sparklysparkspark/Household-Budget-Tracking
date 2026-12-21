@@ -2,12 +2,11 @@
 // Interest is simple daily interest on the balance, the way Canadian student loans (and most lenders)
 // charge it: the "daily interest charge" on the loan site is balance x rate / 365.
 
+import { r2, addMonths } from './finance.js?v=23';
+
 const DAY = 864e5;
 const utc = (s) => Date.UTC(+s.slice(0, 4), +s.slice(5, 7) - 1, +s.slice(8, 10));
 const days = (a, b) => Math.max(0, Math.round((utc(b) - utc(a)) / DAY));
-const iso = (t) => new Date(t).toISOString().slice(0, 10);
-const r2 = (n) => Math.round(n * 100) / 100;
-export const addMonths = (ym, n) => { const [y, m] = ym.split('-').map(Number); const d = new Date(Date.UTC(y, m - 1 + n, 1)); return d.toISOString().slice(0, 7); };
 
 /** The bank transactions that are payments on this loan: expenses whose description contains any of the
  * comma-separated words in loan.match (e.g. "NSLSC" or "ABDL STUDENT LN"), oldest first. */
@@ -36,10 +35,12 @@ export function balanceToday(loan, txns, today) {
  * Pays every loan month by month from `start` (yyyy-mm) until all are gone.
  * Each loan gets its own regular payment. `extra` (per month) goes to the loan with the highest rate first
  * (the one costing the most), then the next once that's paid off; at 0%, extra only makes it end sooner.
+ * A loan with paidThisMonth (its payment for `start` is already made, and in its balance) gets no regular payment
+ * or interest in the first month: its next payment is next month.
  * Returns the debt-free month, total interest, each loan's payoff, and the total owed at the end of each month.
  */
 export function payoffPlan(loans, { start, extra = 0 } = {}) {
-  const L = loans.filter((l) => l.balance > 0.005).map((l) => ({ id: l.id, name: l.name, bal: l.balance, rate: (l.rate || 0) / 100, pay: l.payment || 0, interest: 0, months: 0, done: null }));
+  const L = loans.filter((l) => l.balance > 0.005).map((l) => ({ id: l.id, name: l.name, bal: l.balance, rate: (l.rate || 0) / 100, pay: l.payment || 0, paid: !!l.paidThisMonth, interest: 0, months: 0, done: null }));
   const order = [...L].sort((a, b) => b.rate - a.rate || a.bal - b.bal);
   const schedule = [];
   let month = start, n = 0;
@@ -50,6 +51,7 @@ export function payoffPlan(loans, { start, extra = 0 } = {}) {
     let spare = extra;
     for (const l of L) {
       if (l.bal <= 0.005) continue;
+      if (n === 1 && l.paid) { l.months = n; continue; }
       const i = l.bal * l.rate / 12;
       l.interest += i; l.bal += i;
       const paid = Math.min(l.pay, l.bal);
@@ -138,10 +140,12 @@ export function bestTarget(loans) {
   return owing.length && (owing[0].rate || 0) > 0 ? owing[0] : null;
 }
 
-/** Loans as they stand today (balances moved forward with interest and payments), ready for the plan. */
+/** Loans as they stand today (balances moved forward with interest and payments), ready for the plan.
+ * paidThisMonth: a payment from the bank imports is already in this month, so the plan doesn't take another. */
 export function loansToday(loans, txns, today) {
-  return loans.map((l) => ({ ...l, ...balanceToday(l, txns, today), balanceEntered: l.balance }));
+  const month = today.slice(0, 7);
+  return loans.map((l) => ({
+    ...l, ...balanceToday(l, txns, today), balanceEntered: l.balance,
+    paidThisMonth: loanPayments(l, txns).some((p) => p.date.startsWith(month) && p.date <= today),
+  }));
 }
-
-export const _days = days;
-export const _iso = iso;

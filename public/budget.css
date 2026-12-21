@@ -445,3 +445,66 @@ tr.sel td { background:var(--surface-2); }
   .section-title > .field-inline { flex: 1 1 100%; }
   .controls .field-inline { gap: 8px; }
 }
+
+/* ---------- sticky header rows ---------- */
+/* the tab row stays at the top under the top bar (app.js keeps --topbar-h and --sticky-h up to date) */
+.tabs { position: sticky; top: var(--topbar-h, 0px); z-index: 4; }
+/* the bulk-action bar stays visible while scrolling a long list */
+.bulk { position: sticky; top: calc(var(--sticky-h, 0px) + 6px); z-index: 3; flex-wrap: wrap; box-shadow: 0 2px 8px rgb(0 0 0 / .08); }
+@media (max-width: 700px) {
+  /* the top bar is tall on a phone: let it scroll away and keep just the tabs */
+  .topbar { position: static; }
+  .tabs { top: 0; }
+}
+
+/* ---------- a fade on the edge of anything that scrolls sideways ---------- */
+/* app.js adds fade-r when there's more to the right, fade-l when there's more to the left */
+.table-wrap.fade-r, .tabs.fade-r { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent); }
+.table-wrap.fade-l, .tabs.fade-l { -webkit-mask-image: linear-gradient(to left, #000 calc(100% - 24px), transparent); mask-image: linear-gradient(to left, #000 calc(100% - 24px), transparent); }
+.table-wrap.fade-l.fade-r, .tabs.fade-l.fade-r { -webkit-mask-image: linear-gradient(to right, transparent, #000 24px, #000 calc(100% - 36px), transparent); mask-image: linear-gradient(to right, transparent, #000 24px, #000 calc(100% - 36px), transparent); }
+
+/* the tab row's fade is wider: a cut-off tab name has to read as "more this way" */
+.tabs.fade-r { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 64px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 64px), transparent); }
+.tabs.fade-l { -webkit-mask-image: linear-gradient(to left, #000 calc(100% - 40px), transparent); mask-image: linear-gradient(to left, #000 calc(100% - 40px), transparent); }
+.tabs.fade-l.fade-r { -webkit-mask-image: linear-gradient(to right, transparent, #000 40px, #000 calc(100% - 64px), transparent); mask-image: linear-gradient(to right, transparent, #000 40px, #000 calc(100% - 64px), transparent); }
+
+/* ---------- phones: the columns that matter stay on screen ---------- */
+@media (max-width: 700px) {
+  /* spending by category: Category, Budget, Typical, vs budget, total */
+  table.spend tr > :nth-child(3), table.spend tr > :nth-child(4), table.spend tr > :nth-child(8) { display: none; }
+  /* who owes what: Person, Paid for them, Paid back, Balance */
+  table.owed tr > :nth-child(2), table.owed tr > :nth-child(6) { display: none; }
+  /* pay more each month: the interest column goes (You save says the same) */
+  table.paymore tr > :nth-child(4) { display: none; }
+  table.paymore th, table.paymore td { padding-inline: 6px; }
+  table.paymore td { white-space: normal; }
+  /* spending: a shorter bar so the year's total fits */
+  table.spend td.barcell, table.spend th.barcell { width: 44px; min-width: 44px; max-width: 44px; white-space: normal; line-height: 1.2; }
+  table.spend th, table.spend td { padding-inline: 4px; font-size: 12.5px; }
+  table.spend .bar { width: 100%; min-width: 0; }
+  table.spend th.barcell { font-size: 11px; }
+  /* categories: narrower name and budget boxes so the budget sits on screen beside the name */
+  table.cats input[data-f="name"] { min-width: 0; width: 8.5em; }
+  table.cats input[data-f="budget"] { min-width: 0; width: 5.5em; }
+  table.cats td.order .btn { padding: 2px 4px; }
+  /* how you compare: the words wrap instead of running off the side */
+  table.compare th, table.compare td { white-space: normal; padding-inline: 4px; font-size: 12px; }
+  /* import preview: Date, Type and the duplicate note make way for Amount and Category */
+  table.csv-rows tr > :nth-child(2), table.csv-rows tr > :nth-child(5), table.csv-rows tr > :nth-child(7) { display: none; }
+  table.csv-rows th, table.csv-rows td { padding-inline: 4px; }
+  table.csv-rows td.wrap { min-width: 0; }
+  table.csv-rows select { max-width: 130px; }
+  /* suggestion buttons sit closer so Dismiss stays on the row */
+  .insight .actions { gap: 4px; }
+  .insight .actions .btn { padding-inline: 10px; }
+}
+
+/* ---------- small fixes ---------- */
+/* a link styled as a button is the same height as the buttons beside it */
+.insight .actions .btn { display: inline-flex; align-items: center; line-height: 1.3; }
+/* a loan's Edit button stays beside its title, the same for every loan */
+.card.loan .section-title { flex-wrap: nowrap; align-items: flex-start; }
+.card.loan .section-title > div { min-width: 0; flex: 1; }
+/* file pickers: the real input is hidden from sight (still reachable with Tab) inside a styled button */
+.file-btn { position: relative; align-self: flex-start; }
+.file-btn:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }

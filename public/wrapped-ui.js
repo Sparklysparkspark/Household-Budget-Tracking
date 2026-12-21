@@ -2,10 +2,10 @@
 // the left side (or ←) to go back, hold to pause. "See them all" lists every card on one page.
 
 import { scene } from './wrapped-fx.js?v=1';
+import { esc } from './finance.js?v=23';
 
 const STEP_MS = 9000;
 const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
-const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 function fmt(v, f, money) {
   if (v == null) return '';
@@ -61,7 +61,7 @@ export function showWrapped(el, w, { money, view = 'story', onView }) {
   }
   const n = w.slides.length;
   const head = `<div class="wr-head"><h2>Your ${w.year} Wrapped</h2><div class="seg" role="group" aria-label="View">
-      <button type="button" class="btn small ${view === 'story' ? 'primary' : ''}" data-view="story" aria-pressed="${view === 'story'}">Play</button>
+      <button type="button" class="btn small ${view === 'story' ? 'primary' : ''}" data-view="story" aria-pressed="${view === 'story'}">Story</button>
       <button type="button" class="btn small ${view === 'all' ? 'primary' : ''}" data-view="all" aria-pressed="${view === 'all'}">See them all</button></div></div>`;
   if (view === 'all') {
     el.innerHTML = `${head}<div class="wr-grid">${w.slides.map((s, i) => slideHtml(s, money, i, n)).join('')}</div>`;

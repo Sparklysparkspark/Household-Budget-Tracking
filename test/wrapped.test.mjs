@@ -189,3 +189,10 @@ test('nothing to compare: no year-over-year or all-time cards', () => {
   const ids = wrapped(sample(), { year: 2030, today: '2030-12-31' }).slides.map((x) => x.id);
   assert.ok(!ids.some((id) => /^(yoy|all)/.test(id)));
 });
+
+test('orange cheddar is cheese; oranges and orange juice are not', () => {
+  assert.equal(foodOf('ORANGE CHEDDAR 700G'), 'cheese');
+  assert.equal(foodOf('KS MED ORANGE CHED'), 'cheese');
+  assert.equal(foodOf('NAVEL ORANGES 3LB'), null);
+  assert.equal(foodOf('ORANGE JUICE 1.75L'), null);
+});

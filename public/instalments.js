@@ -1,4 +1,5 @@
-import { taxPlan } from './tax.js?v=6';
+import { taxPlan } from './tax.js?v=7';
+import { r2, addDay } from './finance.js?v=23';
 
 // Tax instalments for a self-employed person outside Quebec: when the CRA expects them, and how much keeps interest away.
 // They're due Mar 15, Jun 15, Sep 15 and Dec 15 when "net tax owing" (income tax plus CPP on self-employment, less tax
@@ -10,8 +11,7 @@ import { taxPlan } from './tax.js?v=6';
 
 export const THRESHOLD = 3000;
 const DUE = ['03-15', '06-15', '09-15', '12-15'];
-const r2 = (n) => Math.round(n * 100) / 100;
-export function addDays(d, n) { const t = new Date(`${d}T12:00:00Z`); t.setUTCDate(t.getUTCDate() + n); return t.toISOString().slice(0, 10); }
+export { addDay as addDays };   // the shared one, under the name the tests use
 
 /**
  * One year's instalments.
@@ -44,7 +44,7 @@ export function yearPlan({ year, owing = {}, estimate, paid = [], today }) {
     if (due < today) return;
     const minimum = Math.max(0, cumulative - paidBy(due) - planned);
     planned += minimum;
-    dates.push({ due, remindOn: addDays(due, -7), minimum: r2(minimum), share: r2(share) });
+    dates.push({ due, remindOn: addDay(due, -7), minimum: r2(minimum), share: r2(share) });
   });
   return { year, required: true, method: best.method, total: r2(total(best)), estimate: r2(estimate), paid: r2(paidNow), dates };
 }

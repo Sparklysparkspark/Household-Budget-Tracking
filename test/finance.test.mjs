@@ -526,3 +526,29 @@ test('income tax payments are not spending', async () => {
   assert.equal(M.ytd.taxPaid, 20000);
   assert.equal(M.categories.find((c) => c.name === 'Taxes'), undefined); // not a spending category, so no budget suggestions
 });
+
+test('loans: a payment already made this month is not taken again by the plan', async () => {
+  const { payoffPlan, loansToday } = await import('../public/loans.js');
+  const loan = { id: 1, name: 'Loan', balance: 1000, as_of: '2030-01-01', rate: 0, payment: 250, match: 'LOANPAY' };
+  const pay = (date) => ({ id: date, date, description: 'LOANPAY', amount: 250, kind: 'expense' });
+  // paid Jan 5: $750 left, three more payments in Feb, Mar and Apr
+  const [paid] = loansToday([loan], [pay('2030-01-05')], '2030-01-20');
+  assert.equal(paid.paidThisMonth, true);
+  assert.equal(paid.balance, 750);
+  assert.equal(payoffPlan([paid], { start: '2030-01' }).debtFree, '2030-04');
+  // not paid yet this month: January's payment is still to come
+  const [due] = loansToday([loan], [], '2030-01-20');
+  assert.equal(due.paidThisMonth, false);
+  assert.equal(payoffPlan([due], { start: '2030-01' }).debtFree, '2030-04');
+});
+
+test('shared helpers: one median for both price and spending math', async () => {
+  const { median, r2, yearFraction } = await import('../public/finance.js');
+  assert.equal(median([]), 0);
+  assert.equal(median([3, 1, 2]), 2);
+  assert.equal(median([1, 2, 3, 4]), 2.5);
+  assert.equal(r2(1.005 * 1000) , 1005);
+  assert.equal(yearFraction('2026-12-31', 2026), 1);
+  assert.equal(yearFraction('2027-01-01', 2026), 1);
+  assert.ok(Math.abs(yearFraction('2026-01-03', 2026) - 3 / 365) < 1e-9);
+});

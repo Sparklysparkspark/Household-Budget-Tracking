@@ -8,11 +8,11 @@
 // and, when it's well short of all of it, also give an estimate for the whole year at the same rate.
 // Every guess (a cucumber's length, the price of gas) is a named constant and is shown on the slide.
 
-import { enrich, shopName, money } from './finance.js?v=22';
-import { normItem, parseSize, prefKey, qtyOf, itemKey } from './prices.js?v=1';
+import { enrich, shopName, money } from './finance.js?v=23';
+import { normItem, parseSize, prefKey, qtyOf, itemKey } from './prices.js?v=2';
 import { FROM as GAS_FROM, CENTS as GAS_CENTS } from './gas-data.js?v=1';
-import { taxPlan } from './tax.js?v=6';
-import { incomeByYear, yearOverYear } from './compare.js?v=1';
+import { taxPlan } from './tax.js?v=7';
+import { incomeByYear, yearOverYear } from './compare.js?v=2';
 
 // ---------- guesses, shown on the slides that use them ----------
 export const GUESS = {
@@ -58,7 +58,8 @@ const FOODS = {
   clementine: [/CLEMENTINE|MANDARIN/, /JUICE/],
   pepper: [/SWEET PEPPER|PEP MIX|COLOU?RD PEPPERS|PEPPERS RED|BELL PEP/, /BLACK|PEPPERCORN|JALAP|JALEP|HOT/],
   cans: [/\bBEANS?\b|CHCK PEAS|CHICK PEAS|KIDNY|PEAS BLACKEYE|WHL TOMATO|PLUM TOMATO|TOM PASTE/, /GREEN BEAN|COFFEE|JELLY|VANILLA/],
-  cheese: [/CHEESE|CHEDDAR|\bCHD\b|BRIE|GOUDA|FETA|MOZZ|\bCHS\b|CHSE|PARMESAN|HAVARTI|JACK\b|ORANGE/, /MAC|CAKE|STRING|ORANGE/],
+  // orange cheddar is cheese ("ORANGE CHED"); oranges on their own aren't
+  cheese: [/CHEESE|CHEDDAR|\bCHED\b|\bCHD\b|BRIE|GOUDA|FETA|MOZZ|\bCHS\b|CHSE|PARMESAN|HAVARTI|JACK\b/, /MAC|CAKE|STRING/],
   garlic: [/GARLIC/, /POWDER|SALT|BREAD|NAAN|SAUCE/],
   cilantro: [/CILANTRO|CORIANDER/, /SEED|GROUND/],
   rotisserie: [/ROTI(SSERIE)? CHICKEN|ROTI CHKN/, /ROTI\b(?! CHICKEN)/],
@@ -69,7 +70,6 @@ export function foodOf(name) {
   return null;
 }
 const isCostco = (store) => /costco/i.test(store || '');
-const isBulk = (store) => /costco/i.test(store || '');
 
 // How much of a food one receipt line is, in the food's own unit, and whether it came from a guess.
 // prefs: the price book's saved sizes ({ store, item, size, unit }).
@@ -101,7 +101,7 @@ export function lineAmount(food, line, store, pref) {
       if (isCostco(store)) return { n: (GUESS.costcoBananaLb / GUESS.bananaLb) * qty, guessed: true };
       return { n: amt / GUESS.bananaPerLb / GUESS.bananaLb, guessed: true };
     }
-    case 'clementine': return { n: (isBulk(store) ? GUESS.clementinesPerBox : parsed?.unit === 'each' ? parsed.size : 12) * qty, guessed: true };
+    case 'clementine': return { n: (isCostco(store) ? GUESS.clementinesPerBox : parsed?.unit === 'each' ? parsed.size : 12) * qty, guessed: true };
     case 'pepper': return { n: (parsed?.unit === 'each' ? parsed.size : isCostco(store) ? GUESS.pepperPack : 3) * qty, guessed: !parsed };
     default: return { n: qty, guessed: false }; // a line is one thing (a can, a bunch, a chicken)
   }

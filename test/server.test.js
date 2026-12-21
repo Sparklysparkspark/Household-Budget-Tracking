@@ -723,6 +723,11 @@ test('the server remembers the addresses it was reached at and lists them for th
   assert.equal(r.status, 200);
   assert.equal(r.body.addresses[0], 'budget-nas.example.ts.net:30080'); // the one asked at comes first
   assert.ok(r.body.addresses.includes('192.168.50.7:30080'), 'and the one reached before is remembered');
+  // going back to an address already known only reorders the list in memory: nothing new to save
+  const stored = () => require('../lib/db').getSettings(db).reachedAt;
+  const before = stored();
+  assert.equal((await get('192.168.50.7:30080')).body.addresses[0], '192.168.50.7:30080');
+  assert.deepEqual(stored(), before);
   // junk in the Host header isn't kept
   const j = await get('evil.example/<script>');
   assert.ok(!j.body.addresses.some((a) => a.includes('<')));
@@ -730,4 +735,75 @@ test('the server remembers the addresses it was reached at and lists them for th
   const saved = cookie; cookie = '';
   assert.equal((await get('192.168.50.7:30080')).status, 401);
   cookie = saved;
+});
+
+test('a password change signs phones out and takes them off the Phones list', async () => {
+  const { _pairCode, _clearThrottle } = require('../server');
+  _clearThrottle();
+  await req('/api/pair-codes', { method: 'POST', body: {} });
+  const desk = cookie; cookie = '';
+  assert.equal((await req('/api/pair', { method: 'POST', body: { code: _pairCode(), device: 'Old Phone' } })).status, 200);
+  const phoneCookie = cookie; cookie = desk;
+  assert.equal((await req('/api/devices')).body.devices.length, 1);
+  assert.equal((await req('/api/password', { method: 'POST', body: { current: 'long-enough-pw', next: 'another-long-pw' } })).status, 200);
+  const after = cookie;
+  cookie = phoneCookie;
+  assert.equal((await req('/api/data')).status, 401);
+  cookie = after;
+  assert.equal((await req('/api/devices')).body.devices.length, 0);
+  assert.equal((await req('/api/password', { method: 'POST', body: { current: 'another-long-pw', next: 'long-enough-pw' } })).status, 200);
+});
+
+test('a category must exist and match the kind; bulk edit only changes what the list sets', async () => {
+  const exp = (await req('/api/categories', { method: 'POST', body: { kind: 'expense', name: 'Kind Check Spend' } })).body.id;
+  const inc = (await req('/api/categories', { method: 'POST', body: { kind: 'income', name: 'Kind Check Pay' } })).body.id;
+  assert.equal((await req('/api/transactions', { method: 'POST', body: { date: '2026-09-01', description: 'X', amount: 1, kind: 'expense', category_id: inc } })).status, 400);
+  assert.equal((await req('/api/transactions', { method: 'POST', body: { date: '2026-09-01', description: 'X', amount: 1, kind: 'expense', category_id: 999999 } })).status, 400);
+  const a = (await req('/api/transactions', { method: 'POST', body: { date: '2026-09-01', description: 'KIND A', amount: 10, kind: 'expense' } })).body.id;
+  const b = (await req('/api/transactions', { method: 'POST', body: { date: '2026-09-01', description: 'KIND B', amount: 20, kind: 'income' } })).body.id;
+  assert.equal((await req(`/api/transactions/${a}`, { method: 'PATCH', body: { patch: { category_id: inc } } })).status, 400);
+  // one income row in the selection refuses the whole change, and nothing is half done
+  assert.equal((await req('/api/transactions/bulk', { method: 'POST', body: { ids: [a, b], patch: { category_id: exp } } })).status, 400);
+  assert.equal((await req('/api/data')).body.transactions.find((t) => t.id === a).category_id, null);
+  assert.equal((await req('/api/transactions/bulk', { method: 'POST', body: { ids: [a], patch: { category_id: exp } } })).status, 200);
+  assert.equal((await req('/api/transactions/bulk', { method: 'POST', body: { ids: [a], patch: { amount: 1 } } })).status, 400);
+  assert.equal((await req('/api/transactions/bulk', { method: 'POST', body: { ids: [a, b], patch: { kind: 'transfer', category_id: null } } })).status, 200);
+  for (const id of [a, b]) await req(`/api/transactions/${id}`, { method: 'DELETE' });
+});
+
+test('an imported row you delete stays deleted on the next import; removing the import brings rows back', async () => {
+  const csv = 'Date,Description,Amount\n2026-08-01,GONE SHOP,-7.00\n2026-08-02,KEPT SHOP,-8.00\n';
+  const preview = async () => (await req('/api/import/csv/preview', { method: 'POST', body: { text: csv } })).body;
+  const p = await preview();
+  await req('/api/import/csv/commit', { method: 'POST', body: { filename: 'gone.csv', signature: p.signature, mapping: p.mapping, rows: p.rows } });
+  const gone = (await req('/api/data')).body.transactions.find((t) => t.description === 'GONE SHOP');
+  await req(`/api/transactions/${gone.id}`, { method: 'DELETE' });
+  const again = await preview();
+  assert.ok(again.rows.every((r) => r.exact && !r.include), 'the deleted row is not offered again');
+  const imp = (await req('/api/data')).body.imports.find((i) => i.filename === 'gone.csv');
+  await req(`/api/imports/${imp.id}`, { method: 'DELETE' });
+  const back = await preview();
+  assert.equal(back.rows.find((r) => r.description === 'KEPT SHOP').exact, false);
+});
+
+test('receipt item business lines are kept; bad input gets a 400 or 403, not a server error', async () => {
+  const r = await req('/api/receipts', { method: 'POST', body: { store: 'Office shop', tx_id: 999999, items: [{ name: 'PAPER', amount: 9, biz: 'expense:8811' }, { name: 'LAPTOP', amount: 900, biz: 'capital:50' }, { name: 'PEN', amount: 2, biz: 'expense:88' }] } });
+  assert.equal(r.status, 200); // a charge that doesn't exist: saved, not linked
+  assert.equal(r.body.receipt.tx_id, null);
+  assert.deepEqual(r.body.receipt.items.map((i) => i.biz), ['expense:8811', 'capital:50', null]);
+  assert.equal((await req('/api/settings', { method: 'POST', body: {}, headers: { Origin: 'null' } })).status, 403);
+  assert.equal((await req('/api/import/workbook', { method: 'POST', raw: 'x', headers: { 'X-Filename': '%E0' } })).status, 400);
+  assert.equal((await req('/api/entities', { method: 'POST', body: { name: 'Nobody Owns This', owner: 999999 } })).status, 400);
+  const t = (await req('/api/transactions', { method: 'POST', body: { date: '2026-09-02', description: 'SPLIT ME', amount: 50, kind: 'expense' } })).body.id;
+  assert.equal((await req(`/api/transactions/${t}/split`, { method: 'POST', body: { parts: [{ amount: -5 }] } })).status, 400);
+  assert.equal((await req(`/api/transactions/${t}/split`, { method: 'POST', body: { parts: [{ amount: 10, reimb_from: 'Sam', reimb_amount: 20 }] } })).status, 400);
+  await req(`/api/transactions/${t}`, { method: 'DELETE' });
+});
+
+test('photos and PDFs go into a zip as they are', () => {
+  const { makeZip, readZip } = require('../lib/zip');
+  const data = Buffer.alloc(5000, 7);
+  const z = makeZip([{ name: 'a.jpg', data }, { name: 'a.txt', data }]);
+  assert.ok(z.length > 5000 && z.length < 5300); // the photo stored, the text squeezed
+  assert.deepEqual(readZip(z).map((f) => f.data.equals(data)), [true, true]);
 });

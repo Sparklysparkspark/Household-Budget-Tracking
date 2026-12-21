@@ -13,6 +13,7 @@ const D = require('./lib/db');
 const I = require('./lib/importers');
 const R = require('./lib/receipts');
 const DOC = require('./lib/documents');
+const { bad } = D;
 
 const PORT = +process.env.PORT || 8080;
 const HOST = process.env.HOST || '0.0.0.0';
@@ -51,20 +52,22 @@ let pairing = null; // { code, userId, expires, wrong }
 const tokenHash = (t) => crypto.createHash('sha256').update(t).digest('hex');
 const isLoopback = (h) => /^(localhost|127\.\d+\.\d+\.\d+|\[::1\])(:\d+)?$/i.test(h || '');
 // Where a phone might reach this server: the address the page was opened at (unless it's this computer only),
-// any set in PAIR_ADDRESSES, then the computer's own network addresses (home network first, then Tailscale).
+// any set in PAIR_ADDRESSES, the computer's own network addresses (home network first, then Tailscale), then
+// the other ways people have reached it. Its own addresses come before the remembered ones, so old remembered
+// addresses can't push them out of the 8.
 function pairAddresses(req) {
   const out = [];
   const add = (a) => { if (a && !out.includes(a)) out.push(a); };
   const host = String(req.headers.host || '').toLowerCase();
   if (!isLoopback(host) && ADDRESS_RE.test(host)) add(host);
   for (const a of (process.env.PAIR_ADDRESSES || '').split(',')) add(a.trim());
-  for (const a of reachedAt) add(a); // the other ways people have reached it (home network, Tailscale)
   if (!fs.existsSync('/.dockerenv')) { // in a container its own addresses mean nothing to a phone
     const port = hooks.port || server.address()?.port;
     const ips = Object.values(os.networkInterfaces()).flat().filter((i) => i && i.family === 'IPv4' && !i.internal && !i.address.startsWith('169.254.')).map((i) => i.address);
     const tailscale = (ip) => { const [a, b] = ip.split('.').map(Number); return a === 100 && b >= 64 && b <= 127; };
     for (const ip of [...ips.filter((i) => !tailscale(i)), ...ips.filter(tailscale)]) add(`${ip}:${port}`);
   }
+  for (const a of reachedAt) add(a); // the other ways people have reached it (home network, Tailscale)
   return out.slice(0, 8);
 }
 // Every address this server has been reached at by someone signed in (the home network's IP, a Tailscale
@@ -75,10 +78,15 @@ let reachedAt = D.getSettings(db).reachedAt || [];
 function noteAddress(req) {
   const h = String(req.headers.host || '').toLowerCase();
   if (!h || isLoopback(h) || !ADDRESS_RE.test(h) || reachedAt[0] === h) return;
+  const known = reachedAt.includes(h);
   reachedAt = [h, ...reachedAt.filter((a) => a !== h)].slice(0, 8);
-  D.setSetting(db, 'reachedAt', reachedAt);
+  // saved only when a new address joins the list: two phones taking turns just reorder it in memory
+  if (!known) D.setSetting(db, 'reachedAt', reachedAt);
 }
-const knownAddresses = pairAddresses;
+// a phone whose sign-in is gone (password changed, signed out) can't come back, so it leaves the Phones list
+function forgetSignedOutPhones() {
+  if (db.prepare('DELETE FROM devices WHERE token_hash NOT IN (SELECT token_hash FROM sessions)').run().changes) hooks.devicesChanged();
+}
 const seen = new Map();
 function noteDeviceSeen(token) {
   if (!token) return;
@@ -106,16 +114,15 @@ function send(res, status, body, type = 'application/json', extra = {}) {
 function readBody(req, limit) {
   return new Promise((resolve, reject) => {
     const chunks = []; let size = 0;
-    req.on('data', (c) => { size += c.length; if (size > limit) { reject(Object.assign(new Error('Too large'), { status: 413 })); req.destroy(); } else chunks.push(c); });
+    req.on('data', (c) => { size += c.length; if (size > limit) { reject(bad('Too large', 413)); req.destroy(); } else chunks.push(c); });
     req.on('end', () => resolve(Buffer.concat(chunks)));
     req.on('error', reject);
   });
 }
-const json = async (req, limit = 2e6) => { const b = await readBody(req, limit); try { return JSON.parse(b.toString('utf8') || '{}'); } catch { throw Object.assign(new Error('Bad JSON'), { status: 400 }); } };
+const json = async (req, limit = 2e6) => { const b = await readBody(req, limit); try { return JSON.parse(b.toString('utf8') || '{}'); } catch { throw bad('Bad JSON'); } };
 const cookies = (req) => Object.fromEntries((req.headers.cookie || '').split(';').map((c) => c.trim().split('=')).filter((p) => p[0]).map(([k, ...v]) => [k, decodeURIComponent(v.join('='))]));
 const isHttps = (req) => req.socket.encrypted || req.headers['x-forwarded-proto'] === 'https';
 const sessionCookie = (req, token, maxAge) => `hf_session=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${maxAge}${isHttps(req) ? '; Secure' : ''}`;
-const bad = (msg, status = 400) => Object.assign(new Error(msg), { status });
 
 // Login throttling: 8 failures per 15 minutes per address and per username.
 const fails = new Map();
@@ -265,7 +272,8 @@ function withOccurrence(rows) {
   }
   return rows;
 }
-const fpExists = db.prepare('SELECT 1 FROM transactions WHERE fingerprint = ? LIMIT 1');
+// already imported, or imported once and deleted by hand since
+const fpExists = db.prepare('SELECT 1 WHERE EXISTS (SELECT 1 FROM transactions WHERE fingerprint = ?1) OR EXISTS (SELECT 1 FROM deleted_fingerprints WHERE fingerprint = ?1)');
 
 async function importWorkbook(buf, filename, user) {
   const wb = await I.readBudgetWorkbook(buf);
@@ -359,7 +367,7 @@ async function api(req, res, p, user) {
   if (p === '/api/pair-codes' && req.method === 'POST') {
     pairing = { code: String(crypto.randomInt(0, 1e6)).padStart(6, '0'), userId: user.id, expires: Date.now() + PAIR_MS, wrong: 0 };
     await hooks.pairingOpened();
-    const payload = { v: 1, kind: 'household-budget', name: os.hostname().split('.')[0].slice(0, 40), addresses: knownAddresses(req), code: pairing.code };
+    const payload = { v: 1, kind: 'household-budget', name: os.hostname().split('.')[0].slice(0, 40), addresses: pairAddresses(req), code: pairing.code };
     const qr = await QR.toString(JSON.stringify(payload), { type: 'svg', margin: 1, errorCorrectionLevel: 'M' });
     return send(res, 200, { payload, qr, expires: pairing.expires });
   }
@@ -381,7 +389,7 @@ async function api(req, res, p, user) {
   const m = req.method;
   if (p === '/api/data' && m === 'GET') return send(res, 200, loadAll(user));
   // the addresses this server can be reached at, for the phone apps to try when one stops answering
-  if (p === '/api/addresses' && m === 'GET') return send(res, 200, { addresses: knownAddresses(req) });
+  if (p === '/api/addresses' && m === 'GET') return send(res, 200, { addresses: pairAddresses(req) });
   // tax instalment reminders for whoever is signed in (the phone apps schedule them as notifications)
   if (p === '/api/reminders' && m === 'GET') {
     const { upcomingInstalments } = await instalmentsModule();
@@ -398,6 +406,9 @@ async function api(req, res, p, user) {
   if (p === '/api/transactions/bulk' && m === 'POST') {
     const b = await json(req);
     const ids = (b.ids || []).map(Number).filter(Boolean).slice(0, 5000);
+    // only what the list's bulk actions set; amounts and dates are edited one at a time (a split's parts must add up)
+    const extra = Object.keys(b.patch || {}).filter((k) => !['category_id', 'biz', 'biz_entity', 'kind'].includes(k));
+    if (extra.length) throw bad(`These can't be changed for many transactions at once: ${extra.join(', ')}`);
     const patch = cleanTx(b.patch || {}, true);
     D.tx(db, () => { for (const id of ids) D.updateTx(db, id, patch, null, user.id); });
     D.audit(db, user.id, 'bulk-edit', { ids: ids.length, fields: Object.keys(patch) });
@@ -410,6 +421,7 @@ async function api(req, res, p, user) {
     const parts = b.parts.map((x) => {
       const t = cleanTx({ ...x, date: '2000-01-01', description: 'part', kind: 'expense' }, true);
       if (!(t.amount > 0)) throw bad('Each part needs an amount above zero');
+      if (t.reimb_amount != null && !(t.reimb_amount >= 0 && t.reimb_amount <= t.amount)) throw bad('The amount paid back must be between zero and the part\'s amount');
       delete t.date; delete t.description; delete t.kind;
       return t;
     });
@@ -422,6 +434,7 @@ async function api(req, res, p, user) {
     const b = await json(req);
     const t = cleanTx(b.patch || {}, true);
     const cur = db.prepare('SELECT amount, split_of FROM transactions WHERE id = ?').get(+mm[1]);
+    if (cur?.split_of && 'amount' in t && !(t.amount > 0)) throw bad('Each part needs an amount above zero');
     // a split part's amount comes out of (or goes back to) its original, so the bank total holds
     const delta = cur?.split_of && 'amount' in t ? Math.round((t.amount - cur.amount) * 100) : 0;
     const row = D.tx(db, () => {
@@ -529,7 +542,8 @@ async function api(req, res, p, user) {
 
   if (p === '/api/import/workbook' && m === 'POST') {
     const buf = await readBody(req, 40e6);
-    const name = decodeURIComponent(req.headers['x-filename'] || 'budget.xlsx').slice(0, 200);
+    let name;
+    try { name = decodeURIComponent(req.headers['x-filename'] || 'budget.xlsx').slice(0, 200); } catch { throw bad('Bad file name'); }
     return send(res, 200, await importWorkbook(buf, name, user));
   }
   if (p === '/api/import/csv/preview' && m === 'POST') return send(res, 200, csvPreview(await json(req, 20e6)));
@@ -548,6 +562,7 @@ async function api(req, res, p, user) {
     if (!name) throw bad('Give the business a name');
     if (db.prepare('SELECT 1 FROM biz_entities WHERE name = ?').get(name)) throw bad('There is already one with that name');
     const owner = b.owner ? Number(b.owner) : user.id;
+    if (!db.prepare('SELECT 1 FROM users WHERE id = ?').get(owner)) throw bad('Whose business is it?');
     const id = Number(db.prepare('INSERT INTO biz_entities (name, owner, sort) VALUES (?, ?, (SELECT COALESCE(MAX(sort), 0) + 1 FROM biz_entities))').run(name, owner).lastInsertRowid);
     // an income category with the business's name (pay from a client called "RESTO") is its business income
     const linked = db.prepare("UPDATE categories SET entity = ?, business = 1 WHERE kind = 'income' AND entity IS NULL AND lower(trim(name)) = lower(?)").run(id, name).changes;
@@ -564,7 +579,11 @@ async function api(req, res, p, user) {
       if (db.prepare('SELECT 1 FROM biz_entities WHERE name = ? AND id != ?').get(name, id)) throw bad('There is already one with that name');
       db.prepare('UPDATE biz_entities SET name = ? WHERE id = ?').run(name, id);
     }
-    if ('owner' in b) db.prepare('UPDATE biz_entities SET owner = ? WHERE id = ?').run(b.owner ? Number(b.owner) : null, id);
+    if ('owner' in b) {
+      const owner = b.owner ? Number(b.owner) : null;
+      if (owner != null && !db.prepare('SELECT 1 FROM users WHERE id = ?').get(owner)) throw bad('Whose business is it?');
+      db.prepare('UPDATE biz_entities SET owner = ? WHERE id = ?').run(owner, id);
+    }
     D.audit(db, user.id, 'entity edit', { id });
     return send(res, 200, { ok: true });
   }
@@ -796,6 +815,7 @@ async function api(req, res, p, user) {
     if (!validPassword(b.next)) throw bad('New password must be at least 10 characters');
     db.prepare('UPDATE users SET pw_hash = ? WHERE id = ?').run(D.hashPassword(b.next), user.id);
     db.prepare('DELETE FROM sessions WHERE user_id = ?').run(user.id);
+    forgetSignedOutPhones();
     D.audit(db, user.id, 'password', '');
     const token = D.createSession(db, user.id);
     return send(res, 200, { ok: true }, 'application/json', { 'Set-Cookie': sessionCookie(req, token, 30 * 86400) });
@@ -826,7 +846,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method !== 'GET') {
       if (req.headers['x-requested-with'] !== 'hf') return send(res, 403, { error: 'Forbidden' });
       const origin = req.headers.origin;
-      if (origin && new URL(origin).host !== req.headers.host) return send(res, 403, { error: 'Forbidden' });
+      if (origin && URL.parse(origin)?.host !== req.headers.host) return send(res, 403, { error: 'Forbidden' });
     }
     const token = cookies(req).hf_session;
     const ip = req.socket.remoteAddress;
@@ -885,6 +905,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (p === '/api/logout' && req.method === 'POST') {
       D.endSession(db, token);
+      forgetSignedOutPhones();
       return send(res, 200, { ok: true }, 'application/json', { 'Set-Cookie': sessionCookie(req, '', 0) });
     }
 

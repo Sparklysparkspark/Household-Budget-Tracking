@@ -47,8 +47,8 @@ class OfflineStore(context: Context) {
         get() = prefs.getLong("synced", 0)
         set(v) { prefs.edit().putLong("synced", v).apply() }
 
-    /** Forget the saved budget (on sign out). */
-    fun clearSite() {
+    /** Forget the saved budget (on sign out). Locked so a download finishing at the same moment can't write in between. */
+    @Synchronized fun clearSite() {
         File(root, "site").deleteRecursively()
         for (f in listOf("receipts.json", "categories.json", "buckets.json")) File(root, f).delete()
         siteSaved = 0
@@ -66,6 +66,9 @@ class OfflineStore(context: Context) {
         atomicWrite(File(d, "body.json"), body.toByteArray())
         atomicWrite(File(d, "info.json"), json.encodeToString(PendingScan.serializer(), p).toByteArray())
     }
+
+    /** Delete every waiting receipt (on sign out). */
+    fun clearOutbox() { outbox.deleteRecursively() }
 
     fun body(p: PendingScan): String? = File(File(outbox, p.id), "body.json").takeIf { it.exists() }?.readText()
     fun remove(p: PendingScan) { File(outbox, p.id).deleteRecursively() }
@@ -120,7 +123,7 @@ object OfflineSite {
      * Download a fresh copy. Everything is fetched first and only then replaces the old copy, so a
      * dropped connection halfway never leaves a broken mix.
      */
-    suspend fun refresh(store: OfflineStore, http: OkHttpClient, base: String): Boolean = withContext(Dispatchers.IO) {
+    suspend fun refresh(store: OfflineStore, http: OkHttpClient, base: String, stillCurrent: () -> Boolean = { true }): Boolean = withContext(Dispatchers.IO) {
         val got = LinkedHashMap<String, ByteArray>()
         val core = listOf("/", "/api/session", "/api/data")
         // what the page loads today (the same list as the iPhone app), plus anything found by reading the page and its scripts
@@ -140,12 +143,18 @@ object OfflineSite {
             got[p] = bytes
             for (ref in references(p, String(bytes))) if (!got.containsKey(ref)) todo.addLast(ref)
         }
-        // signed out on the server: keep the old copy rather than saving a sign-in page
-        val session = got["/api/session"]?.let { runCatching { json.decodeFromString(SessionInfo.serializer(), String(it)) }.getOrNull() }
+        // only the budget itself, with someone signed in: otherwise keep the old copy rather than saving a sign-in page
+        val sessionText = got["/api/session"]?.let { String(it) } ?: return@withContext false
+        if (!Probe.isBudgetSession(sessionText)) return@withContext false
+        val session = runCatching { json.decodeFromString(SessionInfo.serializer(), sessionText) }.getOrNull()
         if (session?.user == null) return@withContext false
-        File(store.root, "site").deleteRecursively()
-        for ((p, data) in got) OfflineStore.atomicWrite(file(store, p), data)
-        store.siteSaved = System.currentTimeMillis()
+        synchronized(store) {
+            // signed out while this was downloading: don't save the old person's budget
+            if (!stillCurrent()) return@withContext false
+            File(store.root, "site").deleteRecursively()
+            for ((p, data) in got) OfflineStore.atomicWrite(file(store, p), data)
+            store.siteSaved = System.currentTimeMillis()
+        }
         true
     }
 

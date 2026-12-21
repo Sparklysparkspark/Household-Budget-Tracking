@@ -63,7 +63,8 @@ object ReceiptParser {
         "aid:", "tvr", "pin verified", "customer copy", "merchant", "amount", "pump", "litre", "price/l",
     )
 
-    private val priceAtEnd = Regex("""(-?)\$?\s?(\d{1,5}[.,]\d{2})\s*(-)?\s*(?:[A-Z*]{1,3})?\s*$""")
+    // "1,299.99" (thousands comma) is tried first, so it isn't read as 299.99; then "12.99" or "12,99"
+    private val priceAtEnd = Regex("""(-?)\$?\s?(\d{1,3}(?:,\d{3})+\.\d{2}|\d{1,5}[.,]\d{2})\s*(-)?\s*(?:[A-Z*]{1,3})?\s*$""")
     private val weighLine = Regex("""(@|/\s?kg|/\s?lb|\bkg\b|\blb\b|^\s*\d+\s*[xX]\s)""")
 
     private fun String.letters() = count { it.isLetter() }
@@ -119,7 +120,9 @@ object ReceiptParser {
     /** Price at the end of a line, and the text before it. "3.00-" and "-3.00" are negative. */
     fun price(line: String): Pair<Double, String>? {
         val m = priceAtEnd.find(line) ?: return null
-        var v = m.groupValues[2].replace(",", ".").toDoubleOrNull() ?: return null
+        val n = m.groupValues[2]
+        // with a dot, commas are thousands separators; without one, a comma is the decimal point
+        var v = (if ('.' in n) n.replace(",", "") else n.replace(",", ".")).toDoubleOrNull() ?: return null
         val negBefore = m.groupValues[1].isNotEmpty()
         val negAfter = !m.groups[3]?.value.isNullOrEmpty()
         if (negBefore || negAfter) v = -v

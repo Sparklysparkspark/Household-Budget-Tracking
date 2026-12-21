@@ -92,6 +92,7 @@ fun ReceiptsScreen(api: Api) {
     var hide by remember { mutableStateOf(api.hideAmounts) }
     var accountMenu by remember { mutableStateOf(false) }
     var addresses by remember { mutableStateOf(false) }
+    var confirmSignOut by remember { mutableStateOf(false) }
 
     suspend fun load() {
         try { receipts = api.receipts(); error = null }
@@ -158,7 +159,9 @@ fun ReceiptsScreen(api: Api) {
                         DropdownMenuItem(text = { Text("Signed in as ${api.userName ?: ""}") }, onClick = {}, enabled = false)
                         DropdownMenuItem(text = { Text("Server addresses") }, onClick = { accountMenu = false; addresses = true })
                         DropdownMenuItem(text = { Text("Sign out", color = MaterialTheme.colorScheme.error) }, onClick = {
-                            accountMenu = false; scope.launch { api.logout() }
+                            accountMenu = false
+                            // receipts still waiting are deleted by signing out: ask first
+                            if (api.pending.isNotEmpty()) confirmSignOut = true else scope.launch { api.logout() }
                         })
                     }
                 }
@@ -184,12 +187,14 @@ fun ReceiptsScreen(api: Api) {
                                     }) { Text("Save anyway") }
                                 }
                                 p.total?.let { Text(money(it, hide)) }
-                                IconButton(onClick = { api.removePending(p) }) { Icon(Icons.Default.Delete, "Delete") }
+                                // the one being sent right now can't be deleted: the server would save it anyway
+                                if (p.id == api.sendingId) CircularProgressIndicator(Modifier.padding(12.dp).size(20.dp), strokeWidth = 2.dp)
+                                else IconButton(onClick = { api.removePending(p) }) { Icon(Icons.Default.Delete, "Delete") }
                             }
                         }
                     }
                     item {
-                        OutlinedButton(onClick = { scope.launch { api.sendPending() } }) { Icon(Icons.Default.Refresh, null); Spacer(Modifier.width(6.dp)); Text("Send now") }
+                        OutlinedButton(onClick = { scope.launch { api.sendPending(retryRefused = true) } }) { Icon(Icons.Default.Refresh, null); Spacer(Modifier.width(6.dp)); Text("Send now") }
                         Text("These go to your budget automatically once it can be reached.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
@@ -244,6 +249,16 @@ fun ReceiptsScreen(api: Api) {
                 scope.launch { try { api.deleteReceipt(r.id); load() } catch (e: Exception) { error = e.message } }
             }) { Text("Delete", color = MaterialTheme.colorScheme.error) } },
             dismissButton = { TextButton(onClick = { deleting = null }) { Text("Cancel") } },
+        )
+    }
+    if (confirmSignOut) {
+        val n = api.pending.size
+        AlertDialog(
+            onDismissRequest = { confirmSignOut = false },
+            title = { Text("Sign out?") },
+            text = { Text(if (n == 1) "1 receipt hasn't been sent yet. Signing out deletes it." else "$n receipts haven't been sent yet. Signing out deletes them.") },
+            confirmButton = { TextButton(onClick = { confirmSignOut = false; scope.launch { api.logout() } }) { Text("Sign out", color = MaterialTheme.colorScheme.error) } },
+            dismissButton = { TextButton(onClick = { confirmSignOut = false }) { Text("Cancel") } },
         )
     }
     if (scannedPages.isNotEmpty()) {

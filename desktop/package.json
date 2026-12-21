@@ -108,6 +108,12 @@
       "sign": true
     },
     "afterPack": "build/after-pack.js",
+    "electronFuses": {
+      "runAsNode": false,
+      "enableNodeOptionsEnvironmentVariable": false,
+      "enableNodeCliInspectArguments": false,
+      "onlyLoadAppFromAsar": true
+    },
     "publish": [
       {
         "provider": "github",

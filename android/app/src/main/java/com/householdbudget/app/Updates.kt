@@ -18,6 +18,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
+import java.util.concurrent.TimeUnit
 
 // Apps installed from a download can't update themselves, so: once a day, look at the newest release's
 // latest-android.json and, if it names a newer version, offer to download it.
@@ -41,8 +42,11 @@ object Updates {
     fun current(ctx: Context): String =
         runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull() ?: "0"
 
+    // a plain client of its own: the budget's session must never go to GitHub
+    private val http by lazy { OkHttpClient.Builder().callTimeout(30, TimeUnit.SECONDS).build() }
+
     /** The newer version to offer, or null (none, already offered today, or no internet). */
-    suspend fun check(ctx: Context, http: OkHttpClient): String? = withContext(Dispatchers.IO) {
+    suspend fun check(ctx: Context): String? = withContext(Dispatchers.IO) {
         val prefs = ctx.getSharedPreferences("updates", Context.MODE_PRIVATE)
         if (System.currentTimeMillis() - prefs.getLong("checked", 0) < DAY) return@withContext null
         runCatching {
@@ -57,10 +61,10 @@ object Updates {
 }
 
 @Composable
-fun UpdatePrompt(api: Api) {
+fun UpdatePrompt() {
     val ctx = LocalContext.current
     var offer by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(Unit) { offer = Updates.check(ctx, api.http) }
+    LaunchedEffect(Unit) { offer = Updates.check(ctx) }
     val v = offer ?: return
     AlertDialog(
         onDismissRequest = { offer = null },

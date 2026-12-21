@@ -81,7 +81,11 @@ fun FullSheet(title: String, onClose: () -> Unit, closeLabel: String = "Cancel",
     }
 }
 
-private fun parseAmount(s: String) = s.replace(",", ".").replace("$", "").trim().toDoubleOrNull()
+/** "1,299.99": the comma groups thousands. "12,99": the comma is the decimal point. */
+private fun parseAmount(s: String): Double? {
+    val t = s.replace("$", "").trim()
+    return (if ('.' in t) t.replace(",", "") else t.replace(",", ".")).toDoubleOrNull()
+}
 
 /** One item while it's being checked: text fields keep exactly what's typed. */
 private data class EditItem(
@@ -105,6 +109,8 @@ fun ReviewScreen(api: Api, scan: Scan, onDone: () -> Unit, onClose: () -> Unit) 
     }
     var saving by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    // items whose amount can't be read: marked, and the receipt isn't saved until they're fixed
+    var badAmounts by remember { mutableStateOf(emptySet<String>()) }
     // the saved lists at once, so choosing works offline; then the server's, if it answers
     var buckets by remember { mutableStateOf(api.savedBuckets()) }
     var categories by remember { mutableStateOf(api.savedCategories()) }
@@ -116,16 +122,19 @@ fun ReviewScreen(api: Api, scan: Scan, onDone: () -> Unit, onClose: () -> Unit) 
 
     // kept on the phone and the review closes at once; it's sent in the background (Receipts shows it until then)
     fun save() {
+        badAmounts = items.filter { it.name.isNotBlank() && parseAmount(it.amountText) == null }.map { it.id }.toSet()
+        if (badAmounts.isNotEmpty()) { error = "Some amounts can't be read. Fix the ones marked in red, then save."; return }
         saving = true; error = null
+        // read now, right after the check above, so every amount here is one that could be read
+        val p = ParsedReceipt(
+            store = store,
+            date = if (hasDate) date else null,
+            total = parseAmount(totalText),
+            items = items.filter { it.name.isNotBlank() }.mapNotNull { e ->
+                parseAmount(e.amountText)?.let { ParsedItem(e.name.trim(), it, e.code, e.bucket, e.chosen, e.categoryId, e.categoryName) }
+            }.toMutableList(),
+        )
         scope.launch {
-            val p = ParsedReceipt(
-                store = store,
-                date = if (hasDate) date else null,
-                total = parseAmount(totalText),
-                items = items.filter { it.name.isNotBlank() }.map {
-                    ParsedItem(it.name.trim(), parseAmount(it.amountText) ?: 0.0, it.code, it.bucket, it.chosen, it.categoryId, it.categoryName)
-                }.toMutableList(),
-            )
             try {
                 val jpeg = withContext(Dispatchers.Default) { Images.uploadJPEG(scan.image) }
                 api.saveReceipt(jpeg, p, scan.lines.joinToString("\n"))
@@ -168,7 +177,8 @@ fun ReviewScreen(api: Api, scan: Scan, onDone: () -> Unit, onClose: () -> Unit) 
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             OutlinedTextField(item.name, { v -> items[i] = item.copy(name = v) }, label = { Text("Item") }, singleLine = true, modifier = Modifier.weight(1f))
                             Spacer(Modifier.width(8.dp))
-                            OutlinedTextField(item.amountText, { v -> items[i] = item.copy(amountText = v) }, label = { Text("Amount") }, singleLine = true,
+                            OutlinedTextField(item.amountText, { v -> items[i] = item.copy(amountText = v); badAmounts = badAmounts - item.id }, label = { Text("Amount") }, singleLine = true,
+                                isError = item.id in badAmounts,
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text), modifier = Modifier.width(100.dp))
                             IconButton(onClick = { items.removeAt(i) }) { Icon(Icons.Default.Delete, "Remove item") }
                         }

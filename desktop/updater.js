@@ -27,7 +27,9 @@ function init(opts = {}) {
   if (selfUpdating()) {
     ({ autoUpdater: updater } = require('electron-updater'));
     updater.autoDownload = true;
-    updater.autoInstallOnAppQuit = true;
+    // Windows and Linux builds aren't code-signed, so nothing but a hash from the same release vouches for an
+    // update: install only when the person chooses Restart now. macOS checks the update's signature, so it can wait for quit.
+    updater.autoInstallOnAppQuit = process.platform === 'darwin';
     updater.logger = { info: (m) => log(`update: ${m}`), warn: (m) => log(`update warn: ${m}`), error: (m) => log(`update error: ${m}`), debug: () => {} };
     // for testing an update without publishing one
     if (process.env.HB_UPDATE_URL) updater.setFeedURL({ provider: 'generic', url: process.env.HB_UPDATE_URL });
@@ -53,7 +55,9 @@ function offerRestart(version) {
   if (told.has(version) && !manual) return;
   told.add(version); manual = false;
   dialog.showMessageBox({ type: 'info', buttons: ['Restart now', 'Later'], defaultId: 0, cancelId: 1,
-    message: `Household Budget ${version} is ready`, detail: 'Restart to finish updating. Your budget isn\'t affected. Choosing Later installs it the next time you quit.' })
+    message: `Household Budget ${version} is ready`, detail: process.platform === 'darwin'
+      ? 'Restart to finish updating. Your budget isn\'t affected. Choosing Later installs it the next time you quit.'
+      : 'Restart to finish updating. Your budget isn\'t affected. Choosing Later asks again the next time the app starts, or from Check for updates.' })
     .then((r) => { if (r.response === 0) { beforeInstall(); updater.quitAndInstall(); } });
 }
 

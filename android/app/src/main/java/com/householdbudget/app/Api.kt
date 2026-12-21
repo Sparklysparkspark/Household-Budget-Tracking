@@ -141,6 +141,8 @@ class Api private constructor(context: Context) {
             }
         }
         override fun loadForRequest(url: HttpUrl): List<Cookie> {
+            // only to the budget's own addresses, never to whatever else happens to be asked
+            if (!isBudgetAddress(url)) return emptyList()
             val t = sessionToken ?: return emptyList()
             return listOf(Cookie.Builder().name(SESSION_COOKIE).value(t).hostOnlyDomain(url.host).path("/").httpOnly().build())
         }
@@ -149,11 +151,17 @@ class Api private constructor(context: Context) {
     // Retrying on a failed connection matters: the server closes idle connections after a few seconds, and
     // without it the first request after a pause fails on the closed one and looks like being offline.
     private val client = OkHttpClient.Builder().cookieJar(cookieJar).retryOnConnectionFailure(true).build()
-    private val quick = client.newBuilder().connectTimeout(Probe.TIMEOUT_MS, TimeUnit.MILLISECONDS)
+    // probes go to addresses that may not be the budget (the home address on someone else's Wi-Fi): no session
+    private val quick = client.newBuilder().cookieJar(CookieJar.NO_COOKIES).connectTimeout(Probe.TIMEOUT_MS, TimeUnit.MILLISECONDS)
         .readTimeout(Probe.TIMEOUT_MS, TimeUnit.MILLISECONDS).callTimeout(Probe.TIMEOUT_MS, TimeUnit.MILLISECONDS).build()
     private val slow = client.newBuilder().callTimeout(60, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS).build()
     private val reads = client.newBuilder().callTimeout(8, TimeUnit.SECONDS).build()
     val http: OkHttpClient get() = client.newBuilder().callTimeout(30, TimeUnit.SECONDS).build()
+
+    /** Is this the address in use or one of the saved other addresses (same scheme, host and port)? */
+    fun isBudgetAddress(url: HttpUrl): Boolean = (listOfNotNull(base) + fallbacks).any { a ->
+        a.toHttpUrlOrNull()?.let { it.scheme == url.scheme && it.host == url.host && it.port == url.port } == true
+    }
 
     /** Can't reach the server at all (as opposed to the server saying no). */
     fun isUnreachable(e: Throwable) = e is IOException
@@ -200,6 +208,7 @@ class Api private constructor(context: Context) {
 
     /** The device was removed on the computer, or the session ran out: back to the sign-in screen. */
     private fun signedOut() {
+        signOuts++
         Reminders.clear(appContext)
         userName = null
         sessionToken = null
@@ -238,7 +247,8 @@ class Api private constructor(context: Context) {
     private suspend fun findServer(): Boolean {
         val main = base ?: return false
         val all = (listOf(main) + fallbacks).distinct()
-        val winner = Probe.first(all) { answers(it) }
+        // the address in use gets a head start, so at home a quick Tailscale answer doesn't take over
+        val winner = Probe.first(all, preferred = main) { answers(it) }
         if (winner != null && winner != main) setServer(winner, all.filter { it != winner })
         setLink(winner != null)
         return winner != null
@@ -386,6 +396,9 @@ class Api private constructor(context: Context) {
         val root = base
         signedOut()
         store.clearSite()
+        // waiting receipts belong to whoever scanned them: never send them as the next person
+        store.clearOutbox()
+        pending = store.pending()
         savedAt = 0
         sessionChecked = false
         CookieManager.getInstance().removeAllCookies(null)
@@ -393,7 +406,7 @@ class Api private constructor(context: Context) {
             val url = ("$root/api/logout").toHttpUrlOrNull() ?: return@launch
             val req = Request.Builder().url(url).header("X-Requested-With", "hf").header("Cookie", "$SESSION_COOKIE=$token")
                 .post("{}".toRequestBody(jsonType)).build()
-            runCatching { quick.newBuilder().cookieJar(CookieJar.NO_COOKIES).build().newCall(req).execute().close() }
+            runCatching { quick.newCall(req).execute().close() }
         }
     }
 
@@ -408,6 +421,13 @@ class Api private constructor(context: Context) {
     }
     fun removeAddress(a: String) { base?.let { setServer(it, fallbacks.filter { f -> f != a }) } }
 
+    /** The session as a Cookie header value for a download from the budget itself; null for any other address. */
+    fun sessionCookieFor(url: String): String? {
+        val u = url.toHttpUrlOrNull() ?: return null
+        if (!isBudgetAddress(u)) return null
+        return sessionToken?.let { "$SESSION_COOKIE=$it" }
+    }
+
     /** Hand the session to the Budget tab's web page so it opens signed in. */
     fun shareSessionWithWebView() {
         val b = base ?: return
@@ -421,11 +441,15 @@ class Api private constructor(context: Context) {
 
     /** GET that keeps a copy on the phone, and falls back to it when the server can't be reached. */
     private suspend fun cachedGet(path: String, file: String): String {
+        val before = signOuts
         return try {
             request(path).also {
-                store.save(it, file)
-                store.synced = System.currentTimeMillis()
-                savedAt = lastSaved()
+                // signed out while this was on its way: don't save the last person's data
+                val kept = synchronized(store) {
+                    if (signOuts != before) false
+                    else { store.save(it, file); store.synced = System.currentTimeMillis(); true }
+                }
+                if (kept) savedAt = lastSaved()
             }
         } catch (e: IOException) {
             store.load(file) ?: throw e
@@ -473,9 +497,17 @@ class Api private constructor(context: Context) {
     }
 
     private var sending = false
+    /** The waiting receipt being sent right now, if any (it can't be deleted until that's done). */
+    var sendingId by mutableStateOf<String?>(null)
+        private set
+    /** Goes up on every sign-out, so a download that started before one doesn't save the old person's data. */
+    @Volatile private var signOuts = 0
 
-    /** Send receipts waiting on the phone. Safe to call often; stops at the first one that can't get through. */
-    suspend fun sendPending() {
+    /**
+     * Send receipts waiting on the phone. Safe to call often; stops at the first one that can't get through.
+     * One the server refused (e.g. "already saved") is only tried again when asked (`retryRefused`, the Send now button).
+     */
+    suspend fun sendPending(retryRefused: Boolean = false) {
         if (sending || base == null || userName == null || store.pending().isEmpty()) return
         sending = true
         var sent = 0
@@ -484,10 +516,11 @@ class Api private constructor(context: Context) {
             // read the list again each time, so a receipt saved while these are sending goes too
             val tried = HashSet<String>()
             while (true) {
-                val p = store.pending().firstOrNull { it.id !in tried } ?: break
+                val p = store.pending().firstOrNull { it.id !in tried && (retryRefused || it.lastError == null) } ?: break
                 tried += p.id
                 val body = store.body(p)
                 if (body == null) { store.remove(p); continue }
+                sendingId = p.id
                 try { request("/api/receipts", "POST", body); store.remove(p); sent++ }
                 catch (e: IOException) { return }
                 catch (e: ApiException.NotSignedIn) { return }
@@ -496,6 +529,7 @@ class Api private constructor(context: Context) {
             }
         } finally {
             sending = false
+            sendingId = null
             pending = store.pending()
             if (sent > 0) sentCount++
         }
@@ -506,11 +540,15 @@ class Api private constructor(context: Context) {
         val data = store.body(p) ?: return
         val obj = json.parseToJsonElement(data).jsonObject
         val body = JsonObject(obj + ("allow_duplicate" to JsonPrimitive(true))).toString()
-        request("/api/receipts", "POST", body)
+        sendingId = p.id
+        try { request("/api/receipts", "POST", body) } finally { sendingId = null }
         store.remove(p); pending = store.pending(); sentCount++
     }
 
-    fun removePending(p: PendingScan) { store.remove(p); pending = store.pending() }
+    fun removePending(p: PendingScan) {
+        if (p.id == sendingId) return // already on its way; deleting now wouldn't stop the server saving it
+        store.remove(p); pending = store.pending()
+    }
 
     /** Refresh the copy of the budget kept for offline viewing. */
     private var savingSite = false
@@ -519,7 +557,8 @@ class Api private constructor(context: Context) {
         val b = base ?: return
         if (link != Link.Online || savingSite) return
         savingSite = true
-        try { if (OfflineSite.refresh(store, http, b)) savedAt = lastSaved() } finally { savingSite = false }
+        val before = signOuts
+        try { if (OfflineSite.refresh(store, http, b) { signOuts == before }) savedAt = lastSaved() } finally { savingSite = false }
     }
 
     suspend fun candidates(receipt: Int): List<Candidate> =

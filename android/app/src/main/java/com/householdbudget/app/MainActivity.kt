@@ -13,6 +13,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -119,7 +120,8 @@ class MainActivity : ComponentActivity() {
                 delay(15_000); n++
                 if (api.userName == null) continue
                 if (api.link != Link.Online) api.probe()
-                else if (api.pending.isNotEmpty() && n % 4 == 0) api.sendPending() // ones the server held back, once a minute
+                // ones that couldn't get through, once a minute (ones the server refused wait for Send now)
+                else if (api.pending.isNotEmpty() && n % 4 == 0) api.sendPending()
             }
         }
     }
@@ -157,7 +159,7 @@ fun Root(api: Api) {
         api.userName == null -> SignInScreen(api)
         else -> MainTabs(api)
     }
-    UpdatePrompt(api)
+    UpdatePrompt()
 }
 
 @Composable
@@ -171,7 +173,8 @@ fun MainTabs(api: Api) {
             }
         },
     ) { pad ->
-        Box(Modifier.padding(pad)) {
+        // consumed here so the screens' own top bars don't add the status and navigation bar space a second time
+        Box(Modifier.padding(pad).consumeWindowInsets(pad)) {
             if (tab == 0) BudgetScreen(api) else ReceiptsScreen(api)
         }
     }

@@ -56,7 +56,9 @@ async function probe(url) {
     const r = await net.fetch(url + 'api/session', { signal: AbortSignal.timeout(4000), headers: { 'X-Requested-With': 'hf' }, cache: 'no-store' });
     const j = await r.json().catch(() => null);
     log(`reached ${url}: HTTP ${r.status}`);
-    return r.ok && j && 'user' in j ? { ok: true } : { ok: false, error: 'Something answered at that address, but it isn\'t a Household Budget server.' };
+    // the same check as the phones: a 200 with JSON that says whether it needs setting up
+    const isBudget = r.status === 200 && j !== null && typeof j === 'object' && typeof j.needsSetup === 'boolean';
+    return isBudget ? { ok: true } : { ok: false, error: 'Something answered at that address, but it isn\'t a Household Budget server.' };
   } catch (e) {
     const msg = String(e.message || e);
     log(`couldn't reach ${url}: ${msg}`);
@@ -104,10 +106,9 @@ function createWindow() {
     webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, preload: path.join(__dirname, 'preload.js') },
   });
   if (home) showBudget();
-  // links to other sites (and file downloads like the CSV export are fine) open in the normal browser
-  const ours = (url) => (home && url.startsWith(home)) || url.startsWith('file:');
-  win.webContents.setWindowOpenHandler(({ url }) => { if (!ours(url)) shell.openExternal(url); return { action: 'deny' }; });
-  win.webContents.on('will-navigate', (e, url) => { if (!ours(url)) { e.preventDefault(); shell.openExternal(url); } });
+  guardLinks(win.webContents);
+  // the budget's own new-window links (receipt photos, documents) open in a window of their own, with the same rules
+  win.webContents.on('did-create-window', (child) => guardLinks(child.webContents));
   // the server can't be reached (away from home without Tailscale, NAS off): say so, with Retry
   win.webContents.on('did-fail-load', (e, code, desc, url, isMain) => {
     if (isMain && home && url.startsWith(home) && code !== -3) showChooser({ unreachable: home });
@@ -124,6 +125,28 @@ function createWindow() {
     }
   });
   win.on('closed', () => { win = null; });
+}
+
+const ours = (url) => (home && url.startsWith(home)) || url.startsWith('file:');
+
+// Only web and mail links go to the computer's own browser or mail app; anything else (file:, custom app
+// schemes) is dropped, so a link in the budget can't start some other program.
+function openOutside(url) {
+  let proto = '';
+  try { proto = new URL(url).protocol; } catch {}
+  if (proto === 'https:' || proto === 'http:' || proto === 'mailto:') shell.openExternal(url);
+  else log(`didn't open a ${proto || 'malformed'} link`);
+}
+
+// The budget's own pages stay in the app (new windows inherit the main window's locked-down settings);
+// links to other sites open in the normal browser.
+function guardLinks(wc) {
+  wc.setWindowOpenHandler(({ url }) => {
+    if (home && url.startsWith(home)) return { action: 'allow' };
+    if (!ours(url)) openOutside(url);
+    return { action: 'deny' };
+  });
+  wc.on('will-navigate', (e, url) => { if (!ours(url)) { e.preventDefault(); openOutside(url); } });
 }
 
 function showBudget() { if (win && home) win.loadURL(home); }
@@ -219,8 +242,13 @@ app.on('window-all-closed', () => {}); // keep running in the tray
 app.on('will-quit', () => { try { srv?.server.close(); srv?.db.close(); } catch {} });
 
 app.whenReady().then(async () => {
-  // only the chooser page may use the app's own functions; the budget pages never get them
-  session.defaultSession.setPermissionRequestHandler((wc, perm, cb) => cb(false));
+  // only the chooser page may use the app's own functions; the budget pages never get them. The one permission
+  // given is notifications, for the budget's own pages, so tax reminders show (Electron asks this on every
+  // notification even though the page is told notifications are allowed).
+  session.defaultSession.setPermissionRequestHandler((wc, perm, cb, details) => {
+    const from = String(details?.requestingUrl || wc?.getURL() || '');
+    cb(perm === 'notifications' && !!home && from.startsWith(home));
+  });
   updates.init({ log, beforeInstall: () => { quitting = true; } });
   const cfg = readConfig();
   // installs from before this choice existed already have a local budget: keep it

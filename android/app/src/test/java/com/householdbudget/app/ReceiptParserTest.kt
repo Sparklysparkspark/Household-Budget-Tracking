@@ -52,6 +52,17 @@ class ReceiptParserTest {
         assertEquals("Save-On-Foods", r.store)
     }
 
+    @Test fun thousandsCommaPrices() {
+        assertEquals(1299.99, ReceiptParser.price("TOTAL 1,299.99")!!.first, 0.0001)
+        assertEquals(12345.67, ReceiptParser.price("TOTAL  12,345.67")!!.first, 0.0001)
+        assertEquals(-1299.99, ReceiptParser.price("TV RETURN 1,299.99-")!!.first, 0.0001)
+        assertEquals(12.99, ReceiptParser.price("MILK 12,99")!!.first, 0.0001) // a decimal comma still works
+        assertEquals(2.49, ReceiptParser.price("BANANAS 2.49")!!.first, 0.0001)
+        val r = ReceiptParser.parse(listOf("BEST BUY", "65IN TELEVISION  1,149.99", "SUBTOTAL  1,149.99", "GST  57.50", "TOTAL 1,207.49", "VISA  1,207.49"))
+        assertEquals(1207.49, r.total!!, 0.0001)
+        assertEquals(listOf(1149.99), r.items.map { it.amount })
+    }
+
     @Test fun dates() {
         assertEquals("2026-11-03", day(ReceiptParser.date("2026-11-03 10:15")))
         assertEquals("2026-11-03", day(ReceiptParser.date("Nov 3, 2026")))

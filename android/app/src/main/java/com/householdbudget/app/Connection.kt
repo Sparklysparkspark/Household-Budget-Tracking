@@ -39,9 +39,14 @@ object Probe {
     private fun obj(text: String) = runCatching { Json.parseToJsonElement(text) as? JsonObject }.getOrNull()
     /** The budget's /api/session reply always says whether it needs setting up; the NAS's own admin page doesn't. */
     fun isBudgetSession(text: String) = (obj(text)?.get("needsSetup") as? JsonPrimitive)?.booleanOrNull != null
-    /** "Please sign in" from the budget itself (a JSON error), not a 401 from some other page at that address. */
-    fun isBudgetSignIn(text: String) = (obj(text)?.get("error") as? JsonPrimitive)?.isString == true
+    /**
+     * "Please sign in" from the budget itself (its JSON error for a missing or expired session), not a 401 from some
+     * other page at that address or a different refusal.
+     */
+    fun isBudgetSignIn(text: String) = (obj(text)?.get("error") as? JsonPrimitive)?.let { it.isString && it.content == "Please sign in" } == true
 
+    /** How long the address in use is asked on its own before the others are asked too. */
+    const val HEAD_START_MS = 400L
     /** How long one address gets to answer before it counts as not there. */
     const val TIMEOUT_MS = 3_000L
     /** How long an "offline" answer is trusted, so reads fail at once instead of each waiting for a timeout. */
@@ -50,11 +55,17 @@ object Probe {
     /**
      * Ask every address at once and return the first that answers (or null if none do). Away from home the
      * home address often gets no answer at all, so asking one after another would add up the waits.
+     * The `preferred` address (the one in use) gets a short head start, so it wins whenever it answers promptly.
      */
-    suspend fun first(addresses: List<String>, answers: suspend (String) -> Boolean): String? = coroutineScope {
+    suspend fun first(addresses: List<String>, preferred: String? = null, headStartMs: Long = HEAD_START_MS, answers: suspend (String) -> Boolean): String? = coroutineScope {
         if (addresses.isEmpty()) return@coroutineScope null
         val winner = CompletableDeferred<String?>()
-        val tries = addresses.distinct().map { a -> launch { if (runCatching { answers(a) }.getOrDefault(false)) winner.complete(a) } }
+        val tries = addresses.distinct().map { a ->
+            launch {
+                if (preferred != null && a != preferred) delay(headStartMs)
+                if (runCatching { answers(a) }.getOrDefault(false)) winner.complete(a)
+            }
+        }
         launch { tries.joinAll(); winner.complete(null) }
         winner.await().also { coroutineContext.cancelChildren() } // stop the slower ones
     }

@@ -31,6 +31,21 @@ class ProbeTest {
         assertEquals("c", got)
     }
 
+    @Test fun addressInUseGetsAHeadStart() = runBlocking {
+        // at home: Tailscale answers a little quicker, but the home address in use answers well within its head start
+        val got = Probe.first(listOf("http://home:30080", "http://tail:30080"), preferred = "http://home:30080", headStartMs = 400) { a ->
+            delay(if (a == "http://home:30080") 200 else 20); true
+        }
+        assertEquals("http://home:30080", got)
+        // away from home: the address in use never answers, so the other one still wins soon after the head start
+        val start = System.currentTimeMillis()
+        val away = Probe.first(listOf("http://home:30080", "http://tail:30080"), preferred = "http://home:30080", headStartMs = 400) { a ->
+            if (a == "http://home:30080") { delay(10_000); true } else { delay(20); true }
+        }
+        assertEquals("http://tail:30080", away)
+        assertTrue(System.currentTimeMillis() - start < 2_000)
+    }
+
     @Test fun nobodyAnswers() = runBlocking {
         assertNull(Probe.first(listOf("a", "b")) { false })
         assertNull(Probe.first(emptyList()) { true })
@@ -96,6 +111,10 @@ class BudgetCheckTest {
         org.junit.Assert.assertFalse(Probe.isBudgetSession("""{"user":null}"""))
         org.junit.Assert.assertTrue(Probe.isBudgetSignIn("""{"error":"Please sign in"}"""))
         org.junit.Assert.assertFalse(Probe.isBudgetSignIn("<html>401 Authorization Required</html>"))
+        // only the budget's own "Please sign in" signs out; any other refusal doesn't
+        org.junit.Assert.assertFalse(Probe.isBudgetSignIn("""{"error":"Wrong username or password"}"""))
+        org.junit.Assert.assertFalse(Probe.isBudgetSignIn("""{"error":"Unauthorized"}"""))
+        org.junit.Assert.assertFalse(Probe.isBudgetSignIn("""{"error":401}"""))
     }
     @org.junit.Test fun addressesAreCheckedAndGetThePort() {
         org.junit.Assert.assertEquals("http://100.64.1.2:30080", PairingCode.normalize("100.64.1.2"))

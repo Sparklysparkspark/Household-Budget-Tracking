@@ -55,22 +55,35 @@ object Reminders {
             val at = fireAt(r.remindOn, zone) ?: return@mapNotNull null
             when {
                 at.isAfter(now) -> r to Duration.between(now, at)
-                r.due >= today && (r.id + r.due) !in shown -> r to Duration.ZERO
+                r.due >= today && shownKey(r.id, r.due) !in shown -> r to Duration.ZERO
                 else -> null
             }
         }
 
+    /** How a reminder that was already said is remembered. */
+    fun shownKey(id: String, due: String) = id + due
+
+    /** The remembered set with one more reminder said (only the most recent 40 are kept). */
+    fun withShown(shown: Set<String>, key: String): Set<String> = (shown - key + key).toList().takeLast(40).toSet()
+
+    /** Remember that a reminder was said, so a later reschedule doesn't say it again. */
+    @Synchronized fun markShown(context: Context, id: String, due: String) {
+        val prefs = context.getSharedPreferences("budget", Context.MODE_PRIVATE)
+        val shown = prefs.getStringSet("remindersShown", emptySet())!!
+        prefs.edit().putStringSet("remindersShown", withShown(shown, shownKey(id, due))).apply()
+    }
+
     /** Replace the scheduled reminders with these. */
-    fun schedule(context: Context, list: List<Reminder>) {
+    @Synchronized fun schedule(context: Context, list: List<Reminder>) {
         val wm = WorkManager.getInstance(context)
         wm.cancelAllWorkByTag(TAG)
         val prefs = context.getSharedPreferences("budget", Context.MODE_PRIVATE)
         val shown = prefs.getStringSet("remindersShown", emptySet())!!.toMutableSet()
         for ((r, wait) in plan(list, Instant.now(), LocalDate.now().toString(), shown)) {
-            if (wait.isZero) shown += r.id + r.due
+            if (wait.isZero) shown += shownKey(r.id, r.due)
             val work = OneTimeWorkRequestBuilder<NotifyWorker>()
                 .setInitialDelay(wait.toMillis(), TimeUnit.MILLISECONDS)
-                .setInputData(workDataOf("id" to r.id, "title" to r.title, "body" to r.body))
+                .setInputData(workDataOf("id" to r.id, "due" to r.due, "title" to r.title, "body" to r.body))
                 .addTag(TAG).build()
             wm.enqueueUniqueWork("reminder-${r.id}", ExistingWorkPolicy.REPLACE, work)
         }
@@ -113,7 +126,10 @@ object Reminders {
 class NotifyWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
         val d = inputData
-        Reminders.show(applicationContext, d.getString("id") ?: "", d.getString("title") ?: return Result.success(), d.getString("body") ?: "")
+        val id = d.getString("id") ?: ""
+        Reminders.show(applicationContext, id, d.getString("title") ?: return Result.success(), d.getString("body") ?: "")
+        // said on time: remember it, so rescheduling later that week (the app opened again) doesn't say it twice
+        d.getString("due")?.let { Reminders.markShown(applicationContext, id, it) }
         return Result.success()
     }
 }

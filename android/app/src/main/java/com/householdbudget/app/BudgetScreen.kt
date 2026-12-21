@@ -1,8 +1,14 @@
 package com.householdbudget.app
 
 import android.annotation.SuppressLint
+import android.app.DownloadManager
+import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.webkit.URLUtil
+import android.widget.Toast
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
@@ -130,6 +136,8 @@ private fun WebPage(api: Api, url: String, reloadToken: Int, saved: Boolean, onL
                     return true
                 }
             }
+            // documents, receipt photos and CSV exports: handed to Android's downloads (with a notification when done)
+            setDownloadListener { u, userAgent, disposition, mime, _ -> download(ctx, api, u, userAgent, disposition, mime) }
             if (!saved) api.shareSessionWithWebView() // opens signed in with the app's session
             loadUrl(url)
             web = this
@@ -137,4 +145,29 @@ private fun WebPage(api: Api, url: String, reloadToken: Int, saved: Boolean, onL
     }, update = {
         if (lastToken != reloadToken) { lastToken = reloadToken; it.reload() }
     })
+}
+
+/**
+ * Download a file the budget page links to. The session goes along only when it's the budget's own address.
+ * Files the page makes itself (blob: links) and the saved offline copy can't be handed over: say so instead.
+ */
+private fun download(ctx: Context, api: Api, url: String, userAgent: String?, disposition: String?, mime: String?) {
+    val uri = Uri.parse(url)
+    if (uri.scheme != "http" && uri.scheme != "https" || uri.host == OfflineSite.HOST) {
+        Toast.makeText(ctx, "That file can't be downloaded here. Open the budget in a browser to get it.", Toast.LENGTH_LONG).show()
+        return
+    }
+    val name = URLUtil.guessFileName(url, disposition, mime)
+    val req = DownloadManager.Request(uri)
+        .setTitle(name)
+        .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+    mime?.takeIf { it.isNotBlank() }?.let { req.setMimeType(it) }
+    userAgent?.let { req.addRequestHeader("User-Agent", it) }
+    api.sessionCookieFor(url)?.let { req.addRequestHeader("Cookie", it) }
+    // Android 10 and later: the shared Downloads folder needs no permission; before that, the app's own folder
+    if (Build.VERSION.SDK_INT >= 29) req.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name)
+    else req.setDestinationInExternalFilesDir(ctx, Environment.DIRECTORY_DOWNLOADS, name)
+    runCatching { (ctx.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager).enqueue(req) }
+        .onSuccess { Toast.makeText(ctx, "Downloading $name", Toast.LENGTH_SHORT).show() }
+        .onFailure { Toast.makeText(ctx, "Couldn't download that file.", Toast.LENGTH_LONG).show() }
 }

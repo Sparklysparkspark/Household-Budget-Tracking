@@ -26,14 +26,18 @@ data class PairingCode(val name: String, val addresses: List<String>, val code: 
         fun isCode(s: String) = Regex("""^\d{6}$""").matches(s)
 
         /** "192.168.1.20:30080" or "http://nas:30080/" -> "http://192.168.1.20:30080"; null if it isn't a web address. */
+        /** "http://host:port", or null when it isn't an address (a link to a page, words…). Without a scheme or port the budget's usual :30080 is added. */
         fun normalize(address: String): String? {
             var s = address.trim()
             if (s.isEmpty() || s.any { it.isWhitespace() }) return null
-            if (!s.contains("://")) s = "http://$s"
+            val hadScheme = s.contains("://")
+            if (!hadScheme) s = "http://$s"
             while (s.endsWith("/")) s = s.dropLast(1)
             val scheme = s.substringBefore("://").lowercase()
             if (scheme != "http" && scheme != "https") return null
-            if (s.substringAfter("://").isEmpty()) return null
+            val hostPort = s.substringAfter("://")
+            val m = Regex("""^(\[[0-9a-fA-F:]+]|[A-Za-z0-9.-]+)(:\d{1,5})?$""").matchEntire(hostPort) ?: return null
+            if (m.groupValues[2].isEmpty() && !hadScheme) return "$s:30080"
             return s
         }
 

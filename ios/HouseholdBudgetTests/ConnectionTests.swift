@@ -26,6 +26,24 @@ final class ConnectionTests: XCTestCase {
         XCTAssertEqual(Api.merge(current: "x", saved: [], learned: (1...12).map { "10.0.0.\($0):1" }).count, 8)
     }
 
+    func testOnlyTheBudgetCountsAsTheBudget() {
+        XCTAssertTrue(Api.isBudgetSession(Data(#"{"user":null,"needsSetup":false}"#.utf8)))
+        XCTAssertFalse(Api.isBudgetSession(Data("404 page not found".utf8)), "the NAS's own admin page")
+        XCTAssertFalse(Api.isBudgetSession(Data(#"{"user":null}"#.utf8)))
+        XCTAssertTrue(Api.isBudgetSignIn(Data(#"{"error":"Please sign in"}"#.utf8)))
+        XCTAssertFalse(Api.isBudgetSignIn(Data("<html>401 Authorization Required</html>".utf8)))
+    }
+
+    func testAddressesAreCheckedAndGetThePort() {
+        XCTAssertEqual(Api.cleanAddress("100.64.1.2"), "http://100.64.1.2:30080")
+        XCTAssertEqual(Api.cleanAddress(" nas.example-tailnet.ts.net:30080/ "), "http://nas.example-tailnet.ts.net:30080")
+        XCTAssertEqual(Api.cleanAddress("http://192.168.1.20:30080"), "http://192.168.1.20:30080")
+        XCTAssertEqual(Api.cleanAddress("https://budget.example.com"), "https://budget.example.com")
+        XCTAssertNil(Api.cleanAddress("https://chat.example.com/oauth2/authorize?client_id=1&state=x"))
+        XCTAssertNil(Api.cleanAddress("my nas"))
+        XCTAssertNil(Api.cleanAddress(""))
+    }
+
     func testBannerText() {
         let now = Date()
         XCTAssertEqual(ConnectionBanner.text(link: .checking, demo: false, savedAt: nil, waiting: 0, now: now), "Connecting to your budget…")

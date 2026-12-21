@@ -154,18 +154,18 @@ final class Api: ObservableObject {
 
     /// Other addresses the paired computer gave, tried when the main one doesn't answer.
     private var fallbacks: [String] {
-        get { UserDefaults.standard.stringArray(forKey: "fallbackURLs") ?? [] }
+        // anything saved that isn't an address (a pasted link…) is dropped
+        get { (UserDefaults.standard.stringArray(forKey: "fallbackURLs") ?? []).filter { $0.count < 200 }.compactMap(Self.cleanAddress) }
         set { objectWillChange.send(); UserDefaults.standard.set(Array(newValue.prefix(8)), forKey: "fallbackURLs") }
     }
     /// The other addresses tried when the one in use doesn't answer (Settings: Server addresses).
     var otherAddresses: [String] { fallbacks.filter { $0 != serverURL } }
     /// Add an address by hand, like the Tailscale one (nas.tailnet.ts.net:30080 or 100.x.x.x:30080).
-    func addAddress(_ text: String) {
-        var a = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !a.isEmpty else { return }
-        if !a.contains("://") { a = "http://" + a }
-        while a.hasSuffix("/") { a.removeLast() }
+    @discardableResult
+    func addAddress(_ text: String) -> Bool {
+        guard let a = Self.cleanAddress(text) else { return false }
         fallbacks = Self.merge(current: serverURL, saved: fallbacks, learned: [a])
+        return true
     }
     func removeAddress(_ a: String) { fallbacks = fallbacks.filter { $0 != a } }
 
@@ -179,13 +179,35 @@ final class Api: ObservableObject {
             return nil
         }
     }
-    /// Whether the budget server answers at this address (any reply, even "signed out", counts).
+    /// Whether the budget server answers at this address (signed in or not). Something else that answers there,
+    /// like the NAS's own admin page on port 80, doesn't count: using it would look like being signed out.
     nonisolated static func answers(_ address: String) async -> Bool {
         guard let url = URL(string: address + "/api/session") else { return false }
         var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 3)
         req.setValue("hf", forHTTPHeaderField: "X-Requested-With")
-        guard let (_, r) = try? await quick.data(for: req) else { return false }
-        return r is HTTPURLResponse
+        guard let (data, r) = try? await quick.data(for: req), (r as? HTTPURLResponse)?.statusCode == 200 else { return false }
+        return isBudgetSession(data)
+    }
+    /// The budget's /api/session reply always says whether it needs setting up.
+    nonisolated static func isBudgetSession(_ data: Data) -> Bool {
+        ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any])?["needsSetup"] is Bool
+    }
+    /// "Please sign in" from the budget itself (a JSON error), not a 401 from some other page at that address.
+    nonisolated static func isBudgetSignIn(_ data: Data) -> Bool {
+        ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any])?["error"] is String
+    }
+    /// A typed or pasted address as the app keeps it ("http://host:port"), or nil when it isn't one (a link
+    /// to a page, words…). Without a port the budget's usual :30080 is added.
+    nonisolated static func cleanAddress(_ text: String) -> String? {
+        var s = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hadScheme = s.contains("://")
+        if !hadScheme { s = "http://" + s }
+        while s.hasSuffix("/") { s.removeLast() }
+        guard let u = URLComponents(string: s), let scheme = u.scheme?.lowercased(), scheme == "http" || scheme == "https",
+              let host = u.host, !host.isEmpty, u.path.isEmpty, u.query == nil, u.fragment == nil, u.user == nil,
+              host.range(of: #"^(\[[0-9a-fA-F:]+\]|[A-Za-z0-9.-]+)$"#, options: .regularExpression) != nil || host.contains(":") else { return nil }
+        if u.port == nil && !hadScheme { return "\(scheme)://\(host.contains(":") ? "[\(host)]" : host):30080" }
+        return s
     }
 
     /// Pair with the computer from its QR code: find an address that answers, trade the one-time code for
@@ -240,7 +262,7 @@ final class Api: ObservableObject {
         do { (data, resp) = try await URLSession.shared.data(for: req); link = .online }
         catch { if Self.isUnreachable(error) { link = .offline; lastProbe = Date() }; throw error }
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-        if code == 401 && path != "/api/login" && path != "/api/pair" { userName = nil; throw ApiError.notSignedIn }
+        if code == 401 && path != "/api/login" && path != "/api/pair" && Self.isBudgetSignIn(data) { userName = nil; throw ApiError.notSignedIn }
         guard (200..<300).contains(code) else {
             let msg = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["error"] as? String
             throw ApiError.server(msg ?? "The server said \(code).")

@@ -94,7 +94,9 @@ class Api private constructor(context: Context) {
 
     var serverURL by mutableStateOf(prefs.getString("serverURL", "") ?: "")
     /** Other addresses for the same server (e.g. its Tailscale one), tried in order when the main one stops answering. */
-    var fallbacks by mutableStateOf(prefs.getString("fallbacks", null)?.let { runCatching { json.decodeFromString(ListSerializer(String.serializer()), it) }.getOrNull() } ?: emptyList())
+    // anything saved that isn't an address (a pasted link…) is dropped
+    var fallbacks by mutableStateOf((prefs.getString("fallbacks", null)?.let { runCatching { json.decodeFromString(ListSerializer(String.serializer()), it) }.getOrNull() } ?: emptyList())
+        .filter { it.length < 200 }.mapNotNull { PairingCode.normalize(it) }.distinct())
         private set
     var userName by mutableStateOf<String?>(null)
     /** Checking at start; Offline when the last try couldn't reach the server (not home, no Tailscale, computer off). */
@@ -187,7 +189,7 @@ class Api private constructor(context: Context) {
         }
         withContext(Dispatchers.Main) {
             if (at == null) setLink(true)
-            if (code == 401 && path != "/api/login" && path != "/api/pair") { signedOut(); throw ApiException.NotSignedIn() }
+            if (code == 401 && path != "/api/login" && path != "/api/pair" && Probe.isBudgetSignIn(text)) { signedOut(); throw ApiException.NotSignedIn() }
         }
         if (code !in 200..299) {
             val msg = runCatching { json.parseToJsonElement(text).jsonObject["error"]?.let { (it as? JsonPrimitive)?.contentOrNull } }.getOrNull()
@@ -204,7 +206,10 @@ class Api private constructor(context: Context) {
         prefs.edit().remove("userName").apply()
     }
 
-    /** A quick "are you there?" to one address. Any answer at all counts. Cancelling it drops the call at once. */
+    /**
+     * A quick "are you there?" to one address. Only the budget counts: something else answering there, like the
+     * NAS's own admin page on port 80, would otherwise look like being signed out. Cancelling it drops the call at once.
+     */
     private suspend fun answers(root: String): Boolean {
         val url = ("$root/api/session").toHttpUrlOrNull() ?: return false
         val req = Request.Builder().url(url).header("X-Requested-With", "hf").header("Cache-Control", "no-cache").build()
@@ -212,7 +217,10 @@ class Api private constructor(context: Context) {
             val call = quick.newCall(req)
             cont.invokeOnCancellation { call.cancel() }
             call.enqueue(object : Callback {
-                override fun onResponse(call: Call, response: Response) { response.close(); cont.resumeWith(Result.success(true)) }
+                override fun onResponse(call: Call, response: Response) {
+                    val ok = response.use { it.code == 200 && Probe.isBudgetSession(runCatching { it.body?.string() }.getOrNull() ?: "") }
+                    if (cont.isActive) cont.resumeWith(Result.success(ok))
+                }
                 override fun onFailure(call: Call, e: IOException) { if (cont.isActive) cont.resumeWith(Result.success(false)) }
             })
         }
@@ -390,11 +398,13 @@ class Api private constructor(context: Context) {
     }
 
     /** Add an address by hand, like the Tailscale one (nas.tailnet.ts.net:30080 or 100.x.x.x:30080). */
-    fun addAddress(text: String) {
-        val main = base ?: return
-        val merged = Probe.merge(main, fallbacks, listOf(text.trim()))
+    fun addAddress(text: String): Boolean {
+        val main = base ?: return false
+        val a = PairingCode.normalize(text) ?: return false
+        val merged = Probe.merge(main, fallbacks, listOf(a))
         if (merged != fallbacks) setServer(main, merged)
         retry()
+        return true
     }
     fun removeAddress(a: String) { base?.let { setServer(it, fallbacks.filter { f -> f != a }) } }
 

@@ -162,6 +162,7 @@ struct AddressesView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var newAddress = ""
     @State private var checking = false
+    @State private var badAddress = false
     var body: some View {
         NavigationStack {
             Form {
@@ -185,6 +186,7 @@ struct AddressesView: View {
                             .onSubmit(add)
                         Button("Add", action: add).disabled(newAddress.trimmingCharacters(in: .whitespaces).isEmpty)
                     }
+                    if badAddress { Text("That isn't an address. Type it like 100.64.1.2:30080 or nas.your-tailnet.ts.net:30080.").font(.footnote).foregroundStyle(.red) }
                 } header: { Text("Also tried") } footer: {
                     Text("When the address in use doesn't answer, these are tried too, all at once, and the first that answers is used. Add your Tailscale address (the NAS's Tailscale name or 100.x.x.x address, with :30080) and the app switches to it on its own when you're away from home, and back at home. Addresses are also learned from the server and from pairing.")
                 }
@@ -195,7 +197,9 @@ struct AddressesView: View {
         }
     }
     func add() {
-        api.addAddress(newAddress); newAddress = ""
+        badAddress = !api.addAddress(newAddress)
+        guard !badAddress else { return }
+        newAddress = ""
         Task { _ = await api.probe(force: true) }
     }
 }

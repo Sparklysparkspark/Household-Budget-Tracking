@@ -27,11 +27,21 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 
 /** Whether the budget server can be reached right now. */
 enum class Link { Checking, Online, Offline }
 
 object Probe {
+    private fun obj(text: String) = runCatching { Json.parseToJsonElement(text) as? JsonObject }.getOrNull()
+    /** The budget's /api/session reply always says whether it needs setting up; the NAS's own admin page doesn't. */
+    fun isBudgetSession(text: String) = (obj(text)?.get("needsSetup") as? JsonPrimitive)?.booleanOrNull != null
+    /** "Please sign in" from the budget itself (a JSON error), not a 401 from some other page at that address. */
+    fun isBudgetSignIn(text: String) = (obj(text)?.get("error") as? JsonPrimitive)?.isString == true
+
     /** How long one address gets to answer before it counts as not there. */
     const val TIMEOUT_MS = 3_000L
     /** How long an "offline" answer is trusted, so reads fail at once instead of each waiting for a timeout. */

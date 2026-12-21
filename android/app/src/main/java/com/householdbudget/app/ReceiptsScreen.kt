@@ -279,6 +279,7 @@ fun SectionTitle(text: String) {
 @Composable
 fun AddressesDialog(api: Api, onDone: () -> Unit) {
     var adding by remember { mutableStateOf("") }
+    var bad by remember { mutableStateOf(false) }
     AlertDialog(onDismissRequest = onDone, confirmButton = { TextButton(onClick = onDone) { Text("Done") } },
         dismissButton = { TextButton(onClick = { api.retry() }) { Text("Check now") } },
         title = { Text("Server addresses") },
@@ -296,8 +297,9 @@ fun AddressesDialog(api: Api, onDone: () -> Unit) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     OutlinedTextField(adding, { adding = it }, Modifier.weight(1f), singleLine = true, label = { Text("Add an address") },
                         placeholder = { Text("nas.your-tailnet.ts.net:30080") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
-                    TextButton(onClick = { api.addAddress(adding); adding = "" }, enabled = adding.isNotBlank()) { Text("Add") }
+                    TextButton(onClick = { bad = !api.addAddress(adding); if (!bad) adding = "" }, enabled = adding.isNotBlank()) { Text("Add") }
                 }
+                if (bad) Text("That isn't an address. Type it like 100.64.1.2:30080 or nas.your-tailnet.ts.net:30080.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                 Text("When the address in use doesn't answer, these are tried too, all at once, and the first that answers is used. Add your Tailscale address (the NAS's Tailscale name or 100.x.x.x address, with :30080) and the app switches to it on its own when you're away from home, and back at home.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }

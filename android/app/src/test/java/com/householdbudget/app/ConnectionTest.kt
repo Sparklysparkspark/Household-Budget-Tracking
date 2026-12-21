@@ -88,3 +88,21 @@ class BannerTest {
         for (t in all) assertFalse(t!!.contains('—'))
     }
 }
+
+class BudgetCheckTest {
+    @org.junit.Test fun onlyTheBudgetCountsAsTheBudget() {
+        org.junit.Assert.assertTrue(Probe.isBudgetSession("""{"user":null,"needsSetup":false}"""))
+        org.junit.Assert.assertFalse(Probe.isBudgetSession("404 page not found"))
+        org.junit.Assert.assertFalse(Probe.isBudgetSession("""{"user":null}"""))
+        org.junit.Assert.assertTrue(Probe.isBudgetSignIn("""{"error":"Please sign in"}"""))
+        org.junit.Assert.assertFalse(Probe.isBudgetSignIn("<html>401 Authorization Required</html>"))
+    }
+    @org.junit.Test fun addressesAreCheckedAndGetThePort() {
+        org.junit.Assert.assertEquals("http://100.64.1.2:30080", PairingCode.normalize("100.64.1.2"))
+        org.junit.Assert.assertEquals("http://nas.example-tailnet.ts.net:30080", PairingCode.normalize(" nas.example-tailnet.ts.net:30080/ "))
+        org.junit.Assert.assertEquals("http://192.168.1.20:30080", PairingCode.normalize("http://192.168.1.20:30080"))
+        org.junit.Assert.assertEquals("https://budget.example.com", PairingCode.normalize("https://budget.example.com"))
+        org.junit.Assert.assertNull(PairingCode.normalize("https://chat.example.com/oauth2/authorize?client_id=1&state=x"))
+        org.junit.Assert.assertNull(PairingCode.normalize("my nas"))
+    }
+}

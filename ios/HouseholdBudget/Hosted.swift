@@ -38,6 +38,8 @@ enum Hosted {
         }
     }
     static var isOn: Bool { session != nil }
+    /// The service the app uses unless another is typed in.
+    static let defaultService = "https://householdbudget.app"
 
     enum Failure: LocalizedError {
         case message(String)

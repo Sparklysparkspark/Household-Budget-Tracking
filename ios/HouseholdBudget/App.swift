@@ -101,7 +101,7 @@ struct LoginView: View {
 struct HostedLoginView: View {
     @EnvironmentObject var api: Api
     @Environment(\.dismiss) private var dismiss
-    @State private var service = UserDefaults.standard.string(forKey: "hostedService") ?? ""
+    @State private var service = UserDefaults.standard.string(forKey: "hostedService") ?? Hosted.defaultService
     @State private var email = ""
     @State private var password = ""
     @State private var error: String?

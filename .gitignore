@@ -21,3 +21,4 @@ cloud/.wrangler/
 docs-site/node_modules
 docs-site/build
 docs-site/.docusaurus
+cloud/wrangler.prod.toml

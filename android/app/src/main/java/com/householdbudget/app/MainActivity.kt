@@ -201,7 +201,7 @@ fun SignInScreen(api: Api) {
     var username by rememberSaveable { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     val prefs = remember { ctx.getSharedPreferences("budget", Context.MODE_PRIVATE) }
-    var service by rememberSaveable { mutableStateOf(prefs.getString("hostedService", "") ?: "") }
+    var service by rememberSaveable { mutableStateOf(prefs.getString("hostedService", null) ?: Hosted.DEFAULT_SERVICE) }
     var email by rememberSaveable { mutableStateOf("") }
 
     fun pairWith(p: PairingCode) {

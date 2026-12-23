@@ -8,7 +8,7 @@ const config = {
   tagline: 'A household budget you keep yourself',
   favicon: 'img/logo.svg',
   // The site's address isn't decided yet; this only feeds the sitemap and canonical tags.
-  url: 'https://household-budget.example.com',
+  url: 'https://householdbudget.app',
   baseUrl: '/docs/',
   trailingSlash: true,
   baseUrlIssueBanner: false,

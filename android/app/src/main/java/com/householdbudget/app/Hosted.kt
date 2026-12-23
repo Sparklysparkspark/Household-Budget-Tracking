@@ -40,6 +40,8 @@ import javax.crypto.spec.SecretKeySpec
  * Plain helpers here (no Android), so they can be tested on the computer.
  */
 object Hosted {
+    /** The service the app uses unless another is typed in. */
+    const val DEFAULT_SERVICE = "https://householdbudget.app"
     @Serializable data class Session(
         val service: String,
         val token: String,

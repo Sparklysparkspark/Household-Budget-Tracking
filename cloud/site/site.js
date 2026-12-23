@@ -430,5 +430,110 @@
       dList.appendChild(el('li', null, [icon, who, btn]));
     });
     $('[data-devices-empty]').hidden = devices.length > 0;
+
+    renderPlan(me);
   }
+
+  /* ---------- hosted sync plan (Your account) ---------- */
+  function planSentence(b) {
+    if (b.state === 'free') return 'Your household syncs free.';
+    if (b.state === 'trial') return 'Free trial until ' + fmtDate(b.trialEndsAt) + '. After that, hosted sync is CA$15 a year for the whole household. ' +
+      "If you don't subscribe, nothing is lost: every computer keeps its full copy of the budget, and syncing picks up again whenever you do.";
+    if (b.state === 'paid') return 'Paid until ' + fmtDate(b.paidUntil) + '. ' + (b.renews ? 'It renews automatically each year.' : "It won't renew.");
+    return 'Syncing is paused because ' + (b.paidUntil ? 'the last year paid for ended on ' + fmtDate(b.paidUntil) : 'the free trial ended on ' + fmtDate(b.trialEndsAt)) +
+      '. Your budget is safe on your computers. Subscribe to start syncing again; changes made in the meantime are sent then.';
+  }
+
+  function renderPlan(me) {
+    var b = me.billing;
+    var box = $('#planBox');
+    box.hidden = !b || !me.household;
+    if (box.hidden) return;
+    $('#planText').textContent = planSentence(b);
+    var canPay = b.state === 'trial' || b.state === 'paused' || (b.state === 'paid' && !b.renews && !b.canManage);
+    $('#planPay').hidden = !canPay;
+    $('#planPrice').hidden = !canPay;
+    $('#planManage').hidden = !b.canManage;
+    $('#giftForm').hidden = b.state === 'free';
+  }
+
+  if (page === 'account') {
+    $('#planPay').addEventListener('click', function () {
+      var b = this;
+      showMsg($('#planMsg'), '');
+      busy(b, true, 'Opening checkout...');
+      api('POST', '/v1/billing/checkout').then(function (r) { location.href = r.url; }, function (err) {
+        busy(b, false);
+        showMsg($('#planMsg'), err.message);
+      });
+    });
+    $('#planManage').addEventListener('click', function () {
+      var b = this;
+      showMsg($('#planMsg'), '');
+      busy(b, true, 'Opening...');
+      api('POST', '/v1/billing/portal').then(function (r) { busy(b, false); location.href = r.url; }, function (err) {
+        busy(b, false);
+        showMsg($('#planMsg'), err.message);
+      });
+    });
+    onSubmit($('#giftForm'), function (fd, form) {
+      return api('POST', '/v1/billing/redeem', { code: String(fd.get('code') || '') }).then(function (r) {
+        form.reset();
+        renderPlan({ billing: r.billing, household: true });
+        showMsg($('#planMsg'), 'Done: your household now syncs free.' + (r.note ? ' ' + r.note : ''), 'ok');
+      });
+    });
+    // Back from checkout: Paddle tells the service a moment later, so check a few times.
+    if (params().get('paid') === '1') {
+      showMsg($('#planMsg'), 'Thanks! Confirming your payment...', 'ok');
+      var tries = 0;
+      var check = function () {
+        api('GET', '/v1/me').then(function (me) {
+          if (me.billing && me.billing.state === 'paid') {
+            renderPlan(me);
+            showMsg($('#planMsg'), 'Thanks! Your household is paid up. A receipt from Paddle is on its way by email.', 'ok');
+            history.replaceState(null, '', 'account.html');
+          } else if (++tries < 20) setTimeout(check, 3000);
+          else showMsg($('#planMsg'), "Thanks! Your payment is still being confirmed. It usually shows here within a few minutes; refresh to check.", 'ok');
+        }, function () { if (++tries < 20) setTimeout(check, 3000); });
+      };
+      setTimeout(check, 2000);
+    }
+  }
+
+  /* ---------- checkout: Paddle's form for a transaction the service made (?_ptxn=...) ---------- */
+  if (page === 'checkout') {
+    var coStatus = $('#coStatus');
+    var coFail = function (text) {
+      $('#coTitle').textContent = 'Checkout';
+      coStatus.innerHTML = '';
+      coStatus.appendChild(el('p', { class: 'msg error', role: 'alert', text: text }));
+    };
+    if (!params().get('_ptxn')) {
+      coFail('Start from "Subscribe" on Your account, so the payment is for your household.');
+    } else {
+      api('GET', '/v1/billing/config').then(function (cfg) {
+        if (!cfg.enabled || !cfg.clientToken) { coFail('Payments are not open yet. Please try again later.'); return; }
+        var s = document.createElement('script');
+        s.src = 'https://cdn.paddle.com/paddle/v2/paddle.js';
+        s.onerror = function () { coFail("Couldn't load the payment form. Check your connection, or turn off a blocker for this page, and try again."); };
+        s.onload = function () {
+          /* global Paddle */
+          if (cfg.environment === 'sandbox') Paddle.Environment.set('sandbox');
+          Paddle.Initialize({
+            token: cfg.clientToken,
+            checkout: { settings: { displayMode: 'overlay', locale: 'en', allowLogout: false } },
+            eventCallback: function (e) {
+              if (!e || !e.name) return;
+              if (e.name === 'checkout.loaded') { $('#coTitle').textContent = 'Checkout'; coStatus.innerHTML = '<p class="muted">Fill in the payment form to finish.</p>'; }
+              if (e.name === 'checkout.completed') { coStatus.innerHTML = '<p class="msg ok">Paid. Taking you back to your account...</p>'; setTimeout(function () { location.href = 'account.html?paid=1'; }, 1500); }
+              if (e.name === 'checkout.closed') { location.href = 'account.html'; }
+            }
+          });
+        };
+        document.head.appendChild(s);
+      }, function (err) { coFail(err.message); });
+    }
+  }
+
 })();

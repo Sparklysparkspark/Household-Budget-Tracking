@@ -430,7 +430,7 @@ figcaption { font-size: 0.85rem; color: var(--ink-3); margin-top: 10px; }
 .field .hint { font-weight: 400; color: var(--ink-3); font-size: 0.85rem; }
 .field-row { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
 .field-row a { font-weight: 400; font-size: 0.88rem; }
-input[type="email"], input[type="password"], input[type="text"] {
+input[type="email"], input[type="password"], input[type="text"], input[type="number"] {
   width: 100%; min-height: 48px; padding: 10px 14px;
   border-radius: 10px; border: 1.5px solid var(--rule); background: var(--paper);
   color: var(--ink); font: 400 1rem/1.3 var(--sans);
@@ -483,3 +483,12 @@ input:focus { outline: none; border-color: var(--blue); box-shadow: 0 0 0 3px co
 
 /* small phones: the sign-in link moves to the footer so the brand, Docs and Download fit */
 @media (max-width: 430px) { .nav .hide-xs { display: none; } }
+
+/* Hosted sync plan (account) */
+#planBox .btn-row { margin-top: 12px; }
+#planPrice { margin-top: 10px; }
+.panel form.gift-form { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--rule); }
+.gift-form .msg { flex-basis: 100%; }
+.gift-form .field { flex: 1 1 200px; }
+.gift-form .btn, #planBox .btn { width: auto; }
+.rows .who > span { display: block; }

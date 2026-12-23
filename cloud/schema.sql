@@ -20,7 +20,18 @@ CREATE TABLE IF NOT EXISTS households (
   recovery_wrapped_key TEXT,                -- Private: household key wrapped with the recovery key (client side)
   storage_bytes        INTEGER NOT NULL DEFAULT 0,
   next_slot            INTEGER NOT NULL DEFAULT 1,
-  created_at           INTEGER NOT NULL
+  created_at           INTEGER NOT NULL,
+  -- Hosted plan (only used when the service has payments set up; see docs/hosted.md, "Billing").
+  trial_ends_at          INTEGER,           -- free until then (null: created_at + 30 days)
+  paid_until             INTEGER,           -- end of the period paid for
+  free                   INTEGER NOT NULL DEFAULT 0,  -- 1: never pays (gift code, or set by the operator)
+  free_note              TEXT,
+  paddle_customer_id     TEXT,
+  paddle_subscription_id TEXT,
+  subscription_status    TEXT,              -- Paddle's: active, past_due, paused, canceled
+  renews                 INTEGER NOT NULL DEFAULT 0,  -- 1: the subscription renews (not cancelled)
+  billing_event_at       TEXT,              -- occurred_at of the last subscription event applied
+  trial_reminded         INTEGER NOT NULL DEFAULT 0
 );
 
 -- One household per account.
@@ -107,4 +118,21 @@ CREATE TABLE IF NOT EXISTS rate_limits (
   key          TEXT PRIMARY KEY,
   window_start INTEGER NOT NULL,
   count        INTEGER NOT NULL
+);
+
+-- Gift codes: each makes one household free for good. Codes are stored without the dash.
+CREATE TABLE IF NOT EXISTS gift_codes (
+  code       TEXT PRIMARY KEY,
+  note       TEXT,
+  uses_left  INTEGER NOT NULL DEFAULT 1,
+  created_at INTEGER NOT NULL,
+  used_by    TEXT,                          -- the last household that used it
+  used_at    INTEGER
+);
+
+-- Payment notifications already handled (Paddle may send one more than once).
+CREATE TABLE IF NOT EXISTS paddle_events (
+  id   TEXT PRIMARY KEY,
+  type TEXT NOT NULL,
+  at   INTEGER NOT NULL
 );

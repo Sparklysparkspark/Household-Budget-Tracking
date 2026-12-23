@@ -28,6 +28,7 @@ const RATE = {
   signupIp: [10, 3600e3],
   signupEmail: [3, 3600e3],
   invites: [20, 24 * 3600e3],
+  gift: [10, 3600e3],
 };
 
 // ---------- small helpers ----------
@@ -441,6 +442,446 @@ async function sweepPendingEntries(env, householdId) {
 
 const householdOut = (hh) => hh && { id: hh.id, name: hh.name, mode: hh.mode, storageBytes: hh.storage_bytes };
 
+// ---------- billing (the hosted plan) ----------
+//
+// Only when the service has payments set up (PADDLE_API_KEY and PADDLE_PRICE_ID); otherwise everyone syncs free and
+// no billing is shown. A household is free for its first 30 days, then while it's paid for, or for good when it's
+// free (a gift code, or set by the operator). When none of those holds, sync is paused: devices can still read and
+// keep everything, but can't send new changes or files until it's paid. Payments go through Paddle; it tells this
+// service about them at /v1/paddle/webhook.
+
+const TRIAL = 30 * 24 * 3600e3;
+const GRACE = 7 * 24 * 3600e3; // a renewal that's late (Paddle retrying a card) keeps syncing this long
+const REMIND_BEFORE = 3 * 24 * 3600e3;
+const PAUSED = 'Syncing is paused for this household. Everything already on your devices is kept.';
+const billingOn = (env) => !!(env.PADDLE_API_KEY && env.PADDLE_PRICE_ID);
+
+export function billingOf(env, hh, t = now()) {
+  if (!hh || !billingOn(env)) return null;
+  const trialEndsAt = hh.trial_ends_at ?? hh.created_at + TRIAL;
+  const paidUntil = hh.paid_until || null;
+  const grace = hh.renews ? GRACE : 0;
+  let state = 'paused';
+  if (hh.free) state = 'free';
+  else if (paidUntil && paidUntil + grace > t) state = 'paid';
+  else if (trialEndsAt > t) state = 'trial';
+  return {
+    state, trialEndsAt, paidUntil,
+    renews: state === 'paid' && !!hh.renews,
+    canManage: !!hh.paddle_subscription_id,
+  };
+}
+
+function requireSyncing(env, hh) {
+  const b = billingOf(env, hh);
+  if (b && b.state === 'paused') fail(402, PAUSED);
+}
+
+async function paddleCall(env, method, path, body) {
+  const base = String(env.PADDLE_API_URL || (env.PADDLE_ENV === 'sandbox' ? 'https://sandbox-api.paddle.com' : 'https://api.paddle.com')).replace(/\/+$/, '');
+  let res;
+  try {
+    res = await fetch(base + path, {
+      method,
+      headers: { Authorization: `Bearer ${env.PADDLE_API_KEY}`, 'Content-Type': 'application/json' },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+  } catch (err) {
+    console.error(`[paddle] ${method} ${path}: ${err && err.message}`);
+    fail(502, 'The payment service did not answer. Please try again in a minute.');
+  }
+  const j = await res.json().catch(() => ({}));
+  return { ok: res.ok, status: res.status, data: j.data, meta: j.meta, error: j.error };
+}
+
+async function paddle(env, method, path, body) {
+  const r = await paddleCall(env, method, path, body);
+  if (!r.ok) {
+    console.error(`[paddle] ${method} ${path}: ${r.status} ${JSON.stringify(r.error || {})}`);
+    fail(502, 'The payment service did not answer. Please try again in a minute.');
+  }
+  return r.data;
+}
+
+// The Paddle customer for this household, made from the paying person's email so checkout starts filled in.
+async function paddleCustomer(env, hh, account) {
+  if (hh.paddle_customer_id) return hh.paddle_customer_id;
+  const r = await paddleCall(env, 'POST', '/customers', { email: account.email, name: account.name });
+  let id = r.ok ? r.data && r.data.id : null;
+  // Someone with this email already bought before: Paddle names the existing customer in the error.
+  if (!id && r.status === 409) id = (/\bctm_[a-z0-9]+/i.exec(String(r.error && r.error.detail)) || [])[0] || null;
+  if (!id) return null; // checkout still works; Paddle asks for the email instead
+  await env.DB.prepare('UPDATE households SET paddle_customer_id = ? WHERE id = ? AND paddle_customer_id IS NULL').bind(id, hh.id).run();
+  return id;
+}
+
+async function billingCheckout(env, request) {
+  const auth = await authenticate(env, request);
+  const hh = await requireHousehold(env, auth);
+  if (!billingOn(env)) fail(404, 'Payments are not set up on this service.');
+  const b = billingOf(env, hh);
+  if (b.state === 'free') fail(409, 'This household is free. There is nothing to pay.');
+  if (b.renews) fail(409, 'This household already has a subscription. Use "Manage billing" to change it.');
+  const body = { items: [{ price_id: env.PADDLE_PRICE_ID, quantity: 1 }], custom_data: { household_id: hh.id } };
+  const customer = await paddleCustomer(env, hh, auth.account);
+  if (customer) body.customer_id = customer;
+  const txn = await paddle(env, 'POST', '/transactions', body);
+  const url = txn && txn.checkout && txn.checkout.url;
+  if (!url) fail(503, 'Payments are not open yet. Please try again later.');
+  return json({ url });
+}
+
+async function billingPortal(env, request) {
+  const auth = await authenticate(env, request);
+  const hh = await requireHousehold(env, auth);
+  if (!billingOn(env)) fail(404, 'Payments are not set up on this service.');
+  if (!hh.paddle_customer_id || !hh.paddle_subscription_id) fail(409, 'There is no subscription to manage yet.');
+  const s = await paddle(env, 'POST', `/customers/${encodeURIComponent(hh.paddle_customer_id)}/portal-sessions`,
+    { subscription_ids: [hh.paddle_subscription_id] });
+  const url = s && s.urls && s.urls.general && s.urls.general.overview;
+  if (!url) fail(502, 'The payment service did not answer. Please try again in a minute.');
+  return json({ url });
+}
+
+// Public: what the website's checkout page needs to open Paddle (the client-side token is meant to be public).
+function billingConfig(env) {
+  return json({ enabled: billingOn(env), clientToken: env.PADDLE_CLIENT_TOKEN || null, environment: env.PADDLE_ENV || 'production' });
+}
+
+const GIFT_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // no 0/O or 1/I
+const giftNormal = (code) => String(code || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+const giftShow = (code) => `${code.slice(0, 4)}-${code.slice(4)}`;
+function newGiftCode() {
+  return [...randomBytes(8)].map((b) => GIFT_ALPHABET[b % GIFT_ALPHABET.length]).join('');
+}
+
+async function redeemGift(env, request) {
+  const auth = await authenticate(env, request);
+  const hh = await requireHousehold(env, auth);
+  if (!billingOn(env)) fail(404, 'Payments are not set up on this service.');
+  const body = await readJson(request);
+  const code = giftNormal(body.code);
+  if (code.length !== 8) fail(400, 'Gift codes look like ABCD-EFGH.');
+  await limitOrFail(env, `gift:${auth.account.id}`, RATE.gift);
+  if (hh.free) fail(409, 'This household is already free.');
+  const row = await env.DB.prepare(
+    'UPDATE gift_codes SET uses_left = uses_left - 1, used_by = ?, used_at = ? WHERE code = ? AND uses_left > 0 RETURNING note',
+  ).bind(hh.id, now(), code).first();
+  if (!row) fail(404, 'That gift code is not right, or it has already been used.');
+  await env.DB.prepare('UPDATE households SET free = 1, free_note = ? WHERE id = ?')
+    .bind(`Gift code ${giftShow(code)}${row.note ? `: ${row.note}` : ''}`, hh.id).run();
+  const after = await env.DB.prepare('SELECT * FROM households WHERE id = ?').bind(hh.id).first();
+  return json({
+    billing: billingOf(env, after),
+    note: hh.renews ? 'Your household also has a subscription. Cancel it in "Manage billing" so it does not renew.' : null,
+  });
+}
+
+// ----- Paddle notifications -----
+
+async function hmacHex(secret, text) {
+  const key = await crypto.subtle.importKey('raw', enc.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  return hex(await crypto.subtle.sign('HMAC', key, enc.encode(text)));
+}
+
+async function paddleWebhook(env, request) {
+  if (!env.PADDLE_WEBHOOK_SECRET) fail(404, 'Not found.');
+  const text = new TextDecoder().decode(await readBody(request, 512 * 1024));
+  // Paddle-Signature: ts=<seconds>;h1=<hex HMAC-SHA256 of "<ts>:<body>">  (more than one h1 while a secret is rotated)
+  let ts = null;
+  const sigs = [];
+  for (const part of String(request.headers.get('Paddle-Signature') || '').split(';')) {
+    const [k, v] = part.split('=');
+    if (k === 'ts') ts = Number(v);
+    if (k === 'h1' && v) sigs.push(v.trim());
+  }
+  if (!ts || !sigs.length || Math.abs(now() / 1000 - ts) > 300) fail(400, 'Missing or old signature.');
+  const expected = await hmacHex(env.PADDLE_WEBHOOK_SECRET, `${ts}:${text}`);
+  if (!sigs.some((s) => timingSafeEqual(s, expected))) fail(401, 'Bad signature.');
+  let ev;
+  try { ev = JSON.parse(text); } catch { fail(400, 'The request body must be JSON.'); }
+  if (!ev || !ev.event_id) fail(400, 'Not a Paddle notification.');
+  if (await env.DB.prepare('SELECT 1 AS x FROM paddle_events WHERE id = ?').bind(ev.event_id).first()) return json({ ok: true });
+  await applyPaddleEvent(env, ev);
+  await env.DB.prepare('INSERT OR IGNORE INTO paddle_events (id, type, at) VALUES (?, ?, ?)').bind(ev.event_id, String(ev.event_type || ''), now()).run();
+  return json({ ok: true });
+}
+
+export async function applyPaddleEvent(env, ev) {
+  const d = ev.data || {};
+  const type = String(ev.event_type || '');
+  const isSub = type.startsWith('subscription.');
+  if (!isSub && type !== 'transaction.completed' && type !== 'transaction.paid') return;
+  const subId = isSub ? d.id : d.subscription_id;
+  const hid = d.custom_data && d.custom_data.household_id;
+  let hh = hid ? await env.DB.prepare('SELECT * FROM households WHERE id = ?').bind(String(hid)).first() : null;
+  if (!hh && subId) hh = await env.DB.prepare('SELECT * FROM households WHERE paddle_subscription_id = ?').bind(subId).first();
+  if (!hh) { console.log(`[paddle] ${type} ${ev.event_id}: no matching household`); return; }
+  const ms = (iso) => (iso ? Date.parse(iso) || null : null);
+
+  if (!isSub) {
+    const ends = ms(d.billing_period && d.billing_period.ends_at);
+    await env.DB.prepare(
+      `UPDATE households SET paddle_customer_id = COALESCE(?, paddle_customer_id),
+         paddle_subscription_id = COALESCE(?, paddle_subscription_id),
+         paid_until = MAX(COALESCE(paid_until, 0), ?) WHERE id = ?`,
+    ).bind(d.customer_id || null, subId || null, ends || 0, hh.id).run();
+    return;
+  }
+  // Subscription events can arrive out of order: skip one older than the last applied.
+  const at = String(ev.occurred_at || '');
+  if (hh.billing_event_at && at && at < hh.billing_event_at) return;
+  const status = String(d.status || '');
+  const ends = ms(d.current_billing_period && d.current_billing_period.ends_at);
+  const cancelling = !!(d.scheduled_change && d.scheduled_change.action === 'cancel');
+  let paid = hh.paid_until || 0;
+  if ((status === 'active' || status === 'past_due') && ends) paid = Math.max(paid, ends);
+  if (status === 'canceled' || status === 'paused') {
+    const end = ms(d.canceled_at || d.paused_at) || now();
+    paid = paid ? Math.min(paid, end) : end;
+  }
+  const renews = (status === 'active' || status === 'past_due') && !cancelling ? 1 : 0;
+  await env.DB.prepare(
+    `UPDATE households SET paddle_customer_id = COALESCE(?, paddle_customer_id), paddle_subscription_id = ?,
+       subscription_status = ?, renews = ?, paid_until = ?, billing_event_at = ? WHERE id = ?`,
+  ).bind(d.customer_id || null, subId, status, renews, paid || null, at || null, hh.id).run();
+}
+
+// When the last member deletes their account, stop the subscription renewing (the year already paid isn't refunded
+// automatically; refunds are done in Paddle).
+async function stopRenewing(env, hh) {
+  if (!billingOn(env) || !hh || !hh.paddle_subscription_id || !hh.renews) return;
+  const r = await paddleCall(env, 'POST', `/subscriptions/${encodeURIComponent(hh.paddle_subscription_id)}/cancel`,
+    { effective_from: 'next_billing_period' });
+  if (!r.ok) console.error(`[paddle] cancel ${hh.paddle_subscription_id}: ${r.status} ${JSON.stringify(r.error || {})}`);
+}
+
+// ----- the operator's admin site (admin.<domain>, env.ADMIN_HOST) -----
+// Cloudflare Access sits in front of it (an emailed code); every request is checked again here against Access's
+// signed token, its audience and env.ADMIN_EMAILS, so a request that skipped Access is still refused. Not set up:
+// nobody gets in.
+// https://developers.cloudflare.com/cloudflare-one/identity/authorization-cookie/validating-json/
+
+const b64urlBytes = (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
+const b64urlJson = (s) => JSON.parse(new TextDecoder().decode(b64urlBytes(s)));
+let accessCerts = null; // { team, keys, at }
+
+async function accessKeys(team, fresh) {
+  if (!fresh && accessCerts && accessCerts.team === team && now() - accessCerts.at < 3600e3) return accessCerts.keys;
+  const res = await fetch(`https://${team}/cdn-cgi/access/certs`);
+  if (!res.ok) throw new Error(`Access certs: ${res.status}`);
+  accessCerts = { team, keys: (await res.json()).keys || [], at: now() };
+  return accessCerts.keys;
+}
+function resetAccessCache() { accessCerts = null; }
+
+function adminList(env) { return String(env.ADMIN_EMAILS || '').toLowerCase().split(/[\s,]+/).filter(Boolean); }
+
+/** The signed-in operator's email, or null. */
+async function accessEmail(env, request) {
+  const allow = adminList(env);
+  if (!env.ACCESS_TEAM_DOMAIN || !env.ACCESS_AUD || !allow.length) return null;
+  const token = request.headers.get('Cf-Access-Jwt-Assertion');
+  const parts = token ? token.split('.') : [];
+  if (parts.length !== 3) return null;
+  try {
+    const [h, pl, sig] = parts;
+    const header = b64urlJson(h);
+    const claims = b64urlJson(pl);
+    if (header.alg !== 'RS256' || typeof header.kid !== 'string') return null;
+    const team = String(env.ACCESS_TEAM_DOMAIN).replace(/^https?:\/\//, '').replace(/\/+$/, '');
+    let jwk = (await accessKeys(team)).find((k) => k.kid === header.kid);
+    if (!jwk) jwk = (await accessKeys(team, true)).find((k) => k.kid === header.kid); // Access rotates its keys
+    if (!jwk) return null;
+    const key = await crypto.subtle.importKey('jwk', { kty: jwk.kty, n: jwk.n, e: jwk.e }, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['verify']);
+    if (!(await crypto.subtle.verify('RSASSA-PKCS1-v1_5', key, b64urlBytes(sig), new TextEncoder().encode(`${h}.${pl}`)))) return null;
+    const aud = Array.isArray(claims.aud) ? claims.aud : [claims.aud];
+    const secs = now() / 1000;
+    if (!aud.includes(env.ACCESS_AUD) || claims.iss !== `https://${team}`) return null;
+    if (typeof claims.exp !== 'number' || claims.exp < secs) return null;
+    if (typeof claims.nbf === 'number' && claims.nbf > secs + 60) return null;
+    const who = typeof claims.email === 'string' ? claims.email.toLowerCase() : '';
+    return allow.includes(who) ? who : null;
+  } catch {
+    return null;
+  }
+}
+
+async function adminHouseholds(env) {
+  const { results: hhs } = await env.DB.prepare(
+    `SELECT h.*, (SELECT COUNT(*) FROM devices d WHERE d.household_id = h.id) AS device_count
+     FROM households h ORDER BY h.created_at DESC LIMIT 2000`,
+  ).all();
+  const { results: people } = await env.DB.prepare(
+    'SELECT m.household_id, m.role, a.name, a.email FROM members m JOIN accounts a ON a.id = m.account_id ORDER BY m.joined_at',
+  ).all();
+  return json({
+    billing: billingOn(env),
+    households: hhs.map((h) => ({
+      id: h.id, name: h.name, mode: h.mode, createdAt: h.created_at, storageBytes: h.storage_bytes, devices: h.device_count,
+      members: people.filter((p) => p.household_id === h.id).map((p) => ({ name: p.name, email: p.email, role: p.role })),
+      billing: billingOf(env, h), free: !!h.free, freeNote: h.free_note, subscriptionStatus: h.subscription_status,
+      subscription: h.paddle_subscription_id, customer: h.paddle_customer_id,
+    })),
+  });
+}
+
+async function adminSetHousehold(env, request, id) {
+  const body = await readJson(request);
+  if (typeof body.free !== 'boolean') fail(400, 'Say whether the household is free (true or false).');
+  const note = body.free ? (typeof body.note === 'string' && body.note.trim() ? body.note.trim().slice(0, 200) : 'Free for life') : null;
+  const res = await env.DB.prepare('UPDATE households SET free = ?, free_note = ? WHERE id = ?').bind(body.free ? 1 : 0, note, id).run();
+  if (!res.meta.changes) fail(404, 'No household with that id.');
+  return json({ ok: true });
+}
+
+async function adminGiftCodes(env) {
+  const { results } = await env.DB.prepare('SELECT * FROM gift_codes ORDER BY created_at DESC LIMIT 1000').all();
+  const names = new Map((await env.DB.prepare('SELECT id, name FROM households').all()).results.map((h) => [h.id, h.name]));
+  return json({ codes: results.map((c) => ({ code: giftShow(c.code), note: c.note, usesLeft: c.uses_left, createdAt: c.created_at, usedAt: c.used_at, usedBy: c.used_by ? names.get(c.used_by) || 'a deleted household' : null })) });
+}
+
+async function adminCreateGift(env, request) {
+  const body = await readJson(request);
+  const note = typeof body.note === 'string' ? body.note.trim().slice(0, 200) || null : null;
+  const uses = body.uses === undefined ? 1 : Math.floor(Number(body.uses));
+  if (!(uses >= 1 && uses <= 100)) fail(400, 'A code can be used between 1 and 100 times.');
+  for (let i = 0; i < 5; i++) {
+    const code = newGiftCode();
+    const r = await env.DB.prepare('INSERT OR IGNORE INTO gift_codes (code, note, uses_left, created_at) VALUES (?, ?, ?, ?)')
+      .bind(code, note, uses, now()).run();
+    if (r.meta.changes) return json({ code: giftShow(code), note, usesLeft: uses });
+  }
+  fail(503, 'Could not make a code. Please try again.');
+}
+
+async function adminDeleteGift(env, code) {
+  await env.DB.prepare('DELETE FROM gift_codes WHERE code = ?').bind(giftNormal(code)).run();
+  return json({ ok: true });
+}
+
+// Orders come straight from Paddle, so they always match what Paddle has (refunds included).
+const ORDER_STATUSES = 'billed,paid,completed,past_due,canceled';
+async function adminOrders(env, url) {
+  if (!billingOn(env)) return json({ billing: false, orders: [], next: null });
+  const q = new URLSearchParams({ status: ORDER_STATUSES, order_by: 'created_at[DESC]', per_page: '50', include: 'customer,adjustments_totals' });
+  const after = url.searchParams.get('after');
+  if (after && /^txn_[a-z0-9]{1,60}$/.test(after)) q.set('after', after);
+  const r = await paddleCall(env, 'GET', `/transactions?${q}`);
+  if (!r.ok) { console.error(`[paddle] list transactions: ${r.status} ${JSON.stringify(r.error || {})}`); fail(502, (r.error && r.error.detail) || 'Paddle did not answer.'); }
+  const names = new Map((await env.DB.prepare('SELECT id, name FROM households').all()).results.map((h) => [h.id, h.name]));
+  const list = r.data || [];
+  const orders = list.map((t) => {
+    const tot = (t.details && t.details.totals) || {};
+    const adj = t.adjustments_totals || {};
+    const hid = t.custom_data && t.custom_data.household_id;
+    return {
+      id: t.id, status: t.status, origin: t.origin, invoice: t.invoice_number || null,
+      at: Date.parse(t.billed_at || t.created_at) || null,
+      currency: tot.currency_code || t.currency_code, total: tot.grand_total ?? tot.total ?? null, tax: tot.tax ?? null,
+      refunded: adj.total && Number(adj.total) ? adj.total : null,
+      customer: t.customer ? { email: t.customer.email, name: t.customer.name } : null,
+      subscription: t.subscription_id || null,
+      household: hid ? { id: hid, name: names.get(hid) || null } : null,
+    };
+  });
+  const more = r.meta && r.meta.pagination && r.meta.pagination.has_more;
+  return json({ billing: true, orders, next: more && list.length ? list[list.length - 1].id : null });
+}
+
+async function adminInvoice(env, id) {
+  const r = await paddleCall(env, 'GET', `/transactions/${id}/invoice`);
+  if (!r.ok) fail(r.status === 404 ? 404 : 502, (r.error && r.error.detail) || 'Paddle has no invoice for that order.');
+  return json({ url: r.data && r.data.url });
+}
+
+// A full refund. Paddle reviews refunds, so it shows as pending for a little while. With stop: true the
+// subscription also ends now, so the household goes back to paused (or free, if it is).
+async function adminRefund(env, request, id) {
+  const body = await readJson(request);
+  const reason = typeof body.reason === 'string' && body.reason.trim() ? body.reason.trim().slice(0, 200) : 'Refund requested by the customer';
+  const r = await paddleCall(env, 'POST', '/adjustments', { action: 'refund', type: 'full', transaction_id: id, reason });
+  if (!r.ok) fail(400, (r.error && r.error.detail) || 'Paddle refused the refund.');
+  let stopped = false;
+  if (body.stop && typeof body.subscription === 'string' && /^sub_[a-z0-9]{1,60}$/.test(body.subscription)) {
+    const c = await paddleCall(env, 'POST', `/subscriptions/${body.subscription}/cancel`, { effective_from: 'immediately' });
+    if (!c.ok) console.error(`[paddle] cancel ${body.subscription}: ${c.status} ${JSON.stringify(c.error || {})}`);
+    stopped = c.ok;
+  }
+  return json({ ok: true, status: r.data && r.data.status, stopped });
+}
+
+const ADMIN_HEADERS = {
+  'Cache-Control': 'no-store',
+  'X-Content-Type-Options': 'nosniff',
+  'X-Frame-Options': 'DENY',
+  'Referrer-Policy': 'no-referrer',
+  'Strict-Transport-Security': 'max-age=31536000; includeSubDomains',
+  'X-Robots-Tag': 'noindex, nofollow',
+  'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'",
+};
+
+async function adminSite(request, env, url) {
+  let res;
+  const who = await accessEmail(env, request);
+  const p = url.pathname;
+  if (!who) {
+    res = new Response('Not allowed. This site is only for the person running the service.', { status: 403, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+  } else if (p.startsWith('/api/')) {
+    const m = request.method;
+    let r;
+    try {
+      if (m !== 'GET' && request.headers.get('X-Requested-With') !== 'admin') fail(403, 'Forbidden.');
+      if (m === 'GET' && p === '/api/me') res = json({ email: who });
+      else if (m === 'GET' && p === '/api/households') res = await adminHouseholds(env);
+      else if (m === 'GET' && p === '/api/orders') res = await adminOrders(env, url);
+      else if (m === 'GET' && p === '/api/gift-codes') res = await adminGiftCodes(env);
+      else if (m === 'POST' && p === '/api/gift-codes') res = await adminCreateGift(env, request);
+      else if ((r = /^\/api\/households\/([A-Za-z0-9-]{1,64})$/.exec(p)) && m === 'POST') res = await adminSetHousehold(env, request, r[1]);
+      else if ((r = /^\/api\/gift-codes\/([A-Za-z0-9-]{1,20})$/.exec(p)) && m === 'DELETE') res = await adminDeleteGift(env, r[1]);
+      else if ((r = /^\/api\/orders\/(txn_[a-z0-9]{1,60})\/invoice$/.exec(p)) && m === 'GET') res = await adminInvoice(env, r[1]);
+      else if ((r = /^\/api\/orders\/(txn_[a-z0-9]{1,60})\/refund$/.exec(p)) && m === 'POST') res = await adminRefund(env, request, r[1]);
+      else fail(404, 'Not found.');
+    } catch (err) {
+      if (err instanceof HttpError) res = json({ error: err.message }, err.status);
+      else { console.error('[admin]', err && err.stack ? err.stack : err); res = json({ error: 'Something went wrong.' }, 500); }
+    }
+  } else if (env.ASSETS && (p === '/' || p === '/admin.js' || p === '/admin.css' || p === '/site.css' || p === '/favicon.svg')) {
+    res = await env.ASSETS.fetch(new Request(new URL(p === '/' ? '/admin/' : p.startsWith('/admin.') ? `/admin${p.slice(6)}` : p, url), request));
+  } else {
+    res = new Response('Not found', { status: 404, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+  }
+  const headers = new Headers(res.headers);
+  for (const [k, v] of Object.entries(ADMIN_HEADERS)) headers.set(k, v);
+  return new Response(res.body, { status: res.status, headers });
+}
+
+// Daily: a few days before a trial ends, email the household's owners once.
+async function remindTrials(env) {
+  if (!billingOn(env)) return;
+  const t = now();
+  const { results } = await env.DB.prepare(
+    `SELECT id, name, COALESCE(trial_ends_at, created_at + ?1) AS ends FROM households
+     WHERE free = 0 AND trial_reminded = 0 AND COALESCE(paid_until, 0) < ?2
+       AND COALESCE(trial_ends_at, created_at + ?1) BETWEEN ?2 AND ?3`,
+  ).bind(TRIAL, t, t + REMIND_BEFORE).all();
+  const site = String(env.SITE_URL || '').replace(/\/+$/, '');
+  for (const h of results) {
+    const date = new Date(h.ends).toLocaleDateString('en-CA', { dateStyle: 'long', timeZone: 'UTC' });
+    const { results: owners } = await env.DB.prepare(
+      "SELECT a.email, a.name FROM members m JOIN accounts a ON a.id = m.account_id WHERE m.household_id = ? AND m.role = 'owner'",
+    ).bind(h.id).all();
+    for (const o of owners) {
+      await sendEmail(env, o.email, 'Your Household Budget trial ends soon',
+        `Hi ${o.name},\n\nHosted sync for "${h.name}" is free until ${date}. To keep syncing after that, subscribe from ` +
+        `Your account on the website${site ? `:\n\n${site}/account` : ''}\n\nOne subscription covers your whole household.\n\n` +
+        "If you don't, nothing is lost: every computer keeps its full copy of the budget, and syncing picks up again " +
+        'whenever you subscribe.\n');
+    }
+    await env.DB.prepare('UPDATE households SET trial_reminded = 1 WHERE id = ?').bind(h.id).run();
+  }
+}
+
 // ---------- handlers ----------
 
 async function signup(env, request) {
@@ -597,6 +1038,7 @@ async function me(env, request) {
     })),
     members: memberRows.results.map((m) => ({ id: m.id, name: m.name, email: m.email, role: m.role, joinedAt: m.joined_at })),
     mode: hh ? hh.mode : null,
+    billing: billingOf(env, hh) || undefined,
     // This device's own details. In Private mode a newly approved device reads its wrapped key here.
     device: { id: auth.device.id, slot: auth.device.slot, approved: auth.device.approved },
   };
@@ -632,8 +1074,8 @@ async function createHousehold(env, request) {
   try {
     await env.DB.batch([
       env.DB.prepare(
-        'INSERT INTO households (id, name, mode, wrapped_key, recovery_wrapped_key, created_at) VALUES (?, ?, ?, ?, ?, ?)',
-      ).bind(id, name, mode, wrapped, recovery, t),
+        'INSERT INTO households (id, name, mode, wrapped_key, recovery_wrapped_key, created_at, trial_ends_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      ).bind(id, name, mode, wrapped, recovery, t, t + TRIAL),
       env.DB.prepare("INSERT INTO members (account_id, household_id, role, joined_at) VALUES (?, ?, 'owner', ?)")
         .bind(auth.account.id, id, t),
     ]);
@@ -648,7 +1090,7 @@ async function createHousehold(env, request) {
     await env.DB.prepare('UPDATE devices SET approved = 1, wrapped_key = ? WHERE id = ?').bind(deviceKey, auth.device.id).run();
   }
   const slot = (await env.DB.prepare('SELECT slot FROM devices WHERE id = ?').bind(auth.device.id).first())?.slot ?? null;
-  return json({ household: { ...householdOut(hh), slot } });
+  return json({ household: { ...householdOut(hh), slot }, billing: billingOf(env, hh) || undefined });
 }
 
 async function createInvite(env, request) {
@@ -756,6 +1198,7 @@ async function postEntry(env, request) {
   const hh = await requireHousehold(env, auth);
   const kind = request.headers.get('X-Kind');
   if (kind !== 'changes' && kind !== 'snapshot') fail(400, 'X-Kind must be changes or snapshot.');
+  requireSyncing(env, hh);
   const bytes = await readBody(request, LIMITS.entryBytes);
   if (!bytes.length) fail(400, 'The entry is empty.');
   await sweepPendingEntries(env, hh.id);
@@ -795,6 +1238,7 @@ async function listEntries(env, request, url) {
   return json({
     entries: results.map((e) => ({ seq: e.seq, kind: e.kind, device: e.device_id, size: e.size, at: e.at })),
     snapshot: snap && snap.seq != null ? snap.seq : null,
+    billing: billingOf(env, hh) || undefined,
   });
 }
 
@@ -823,6 +1267,7 @@ async function putBlob(env, request, sha) {
   const auth = await authenticate(env, request);
   const hh = await requireHousehold(env, auth);
   if (!SHA_RE.test(sha)) fail(400, 'Blob names are 64 lowercase hex characters (SHA-256).');
+  requireSyncing(env, hh);
   const exists = await env.DB.prepare('SELECT 1 AS x FROM blobs WHERE household_id = ? AND sha256 = ?').bind(hh.id, sha).first();
   if (exists) {
     if (request.body) await request.body.cancel().catch(() => {});
@@ -877,6 +1322,8 @@ async function deleteAccount(env, request) {
   if (householdId) {
     const left = await env.DB.prepare('SELECT COUNT(*) AS n FROM members WHERE household_id = ?').bind(householdId).first();
     if (!left.n) {
+      try { await stopRenewing(env, await env.DB.prepare('SELECT * FROM households WHERE id = ?').bind(householdId).first()); }
+      catch (err) { console.error(`[delete] stop renewing ${householdId}: ${err && err.message}`); }
       // If this is interrupted, the daily cleanup finishes it (the household has no members left).
       try { await wipeHousehold(env, householdId); } catch (err) { console.error(`[delete] wipe ${householdId} failed: ${err && err.message}`); }
     } else {
@@ -910,6 +1357,11 @@ async function route(request, env, url) {
   if (m === 'POST' && p === '/v1/entries') return postEntry(env, request);
   if (m === 'GET' && p === '/v1/entries') return listEntries(env, request, url);
   if (m === 'DELETE' && p === '/v1/account') return deleteAccount(env, request);
+  if (m === 'GET' && p === '/v1/billing/config') return billingConfig(env);
+  if (m === 'POST' && p === '/v1/billing/checkout') return billingCheckout(env, request);
+  if (m === 'POST' && p === '/v1/billing/portal') return billingPortal(env, request);
+  if (m === 'POST' && p === '/v1/billing/redeem') return redeemGift(env, request);
+  if (m === 'POST' && p === '/v1/paddle/webhook') return paddleWebhook(env, request);
   let r;
   if ((r = /^\/v1\/devices\/([A-Za-z0-9-]{1,64})\/approve$/.exec(p)) && m === 'POST') return approveDevice(env, request, r[1]);
   if ((r = /^\/v1\/devices\/([A-Za-z0-9-]{1,64})$/.exec(p)) && m === 'DELETE') return deleteDevice(env, request, r[1]);
@@ -969,13 +1421,18 @@ async function cleanup(env) {
     env.DB.prepare('DELETE FROM rate_limits WHERE window_start < ?').bind(t - 24 * 3600e3),
     env.DB.prepare('DELETE FROM email_tokens WHERE expires_at < ?').bind(t - 24 * 3600e3),
     env.DB.prepare('DELETE FROM invites WHERE expires_at < ?').bind(t - 24 * 3600e3),
+    env.DB.prepare('DELETE FROM paddle_events WHERE at < ?').bind(t - 90 * 24 * 3600e3),
   ]);
+  await remindTrials(env);
 }
 
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+    if (env.ADMIN_HOST && url.hostname === env.ADMIN_HOST) return adminSite(request, env, url);
     if (url.pathname === '/v1' || url.pathname.startsWith('/v1/')) return handleApi(request, env);
+    // the admin site's files are served only on its own address
+    if (url.pathname === '/admin' || url.pathname.startsWith('/admin/')) return new Response('Not found', { status: 404 });
     if (env.ASSETS) return env.ASSETS.fetch(request);
     return new Response('Not found', { status: 404 });
   },
@@ -984,4 +1441,4 @@ export default {
   },
 };
 
-export { cleanup };
+export { cleanup, remindTrials, resetAccessCache };

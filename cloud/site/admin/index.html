@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Admin: Household Budget</title>
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="theme-color" content="#f4f0e6" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#15171b" media="(prefers-color-scheme: dark)">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/site.css">
+  <link rel="stylesheet" href="/admin.css">
+  <script src="/admin.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="site-header">
+    <div class="wrap">
+      <span class="brand"><img src="/favicon.svg" alt="" width="32" height="32"><span>Household Budget <small class="admin-tag">Admin</small></span></span>
+      <nav class="nav admin-tabs" aria-label="Admin">
+        <a href="#orders" data-tab="orders">Orders</a>
+        <a href="#households" data-tab="households">Households</a>
+        <a href="#gifts" data-tab="gifts">Gift codes</a>
+        <span class="muted small hide-sm" id="who"></span>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main" class="wrap admin">
+    <section class="tiles" id="tiles" aria-label="Summary"></section>
+    <p class="msg" id="topMsg" aria-live="polite"></p>
+
+    <section id="tab-orders" class="tab" aria-labelledby="h-orders">
+      <div class="tab-head">
+        <h1 id="h-orders">Orders</h1>
+        <p class="muted">Straight from Paddle. Refunds go through Paddle's review, so they show as pending for a little while.</p>
+      </div>
+      <div class="table-wrap">
+        <table class="grid-table">
+          <thead><tr><th>Date</th><th>Customer</th><th>Household</th><th>Kind</th><th class="num">Total</th><th>Status</th><th><span class="sr-only">Actions</span></th></tr></thead>
+          <tbody id="orders"></tbody>
+        </table>
+      </div>
+      <p class="empty muted" id="ordersEmpty" hidden></p>
+      <p><button class="btn ghost small" type="button" id="ordersMore" hidden>Show older orders</button></p>
+    </section>
+
+    <section id="tab-households" class="tab" aria-labelledby="h-households" hidden>
+      <div class="tab-head">
+        <h1 id="h-households">Households</h1>
+        <p class="muted">Names, emails and plan only. What's in a budget stays locked, even from here.</p>
+      </div>
+      <label class="field search">Search
+        <input type="search" id="hhSearch" placeholder="Household, name or email" autocomplete="off">
+      </label>
+      <div class="table-wrap">
+        <table class="grid-table">
+          <thead><tr><th>Household</th><th>Members</th><th>Plan</th><th class="num">Devices</th><th class="num">Storage</th><th>Since</th><th><span class="sr-only">Actions</span></th></tr></thead>
+          <tbody id="households"></tbody>
+        </table>
+      </div>
+      <p class="empty muted" id="hhEmpty" hidden>No households match.</p>
+    </section>
+
+    <section id="tab-gifts" class="tab" aria-labelledby="h-gifts" hidden>
+      <div class="tab-head">
+        <h1 id="h-gifts">Gift codes</h1>
+        <p class="muted">A gift code makes one household free for life. Send it to family and friends; they type it under "Hosted sync plan" on Your account at householdbudget.app.</p>
+      </div>
+      <form id="giftMake" class="admin-form">
+        <label class="field grow">Who it's for (only you see this)
+          <input type="text" name="note" maxlength="200" placeholder="Mum and Dad">
+        </label>
+        <label class="field">Uses
+          <input type="number" name="uses" min="1" max="100" value="1" required>
+        </label>
+        <button class="btn" type="submit">Make a code</button>
+        <p class="msg" aria-live="polite"></p>
+      </form>
+      <div class="table-wrap">
+        <table class="grid-table">
+          <thead><tr><th>Code</th><th>For</th><th class="num">Uses left</th><th>Used by</th><th>Made</th><th><span class="sr-only">Actions</span></th></tr></thead>
+          <tbody id="gifts"></tbody>
+        </table>
+      </div>
+      <p class="empty muted" id="giftsEmpty" hidden>No gift codes yet.</p>
+    </section>
+  </main>
+
+  <dialog id="refundDlg" class="admin-dialog" aria-labelledby="h-refund">
+    <form method="dialog" id="refundForm">
+      <h2 id="h-refund">Refund this order?</h2>
+      <p id="refundWhat"></p>
+      <label class="field">Reason (Paddle keeps this)
+        <input type="text" name="reason" maxlength="200" value="Refund requested by the customer">
+      </label>
+      <label class="check-row"><input type="checkbox" name="stop" checked> <span>Also end the subscription now (syncing pauses unless the household is free)</span></label>
+      <p class="msg" aria-live="polite"></p>
+      <div class="btn-row">
+        <button class="btn danger" type="submit" value="go">Refund in full</button>
+        <button class="btn ghost" type="button" data-close>Cancel</button>
+      </div>
+    </form>
+  </dialog>
+  <noscript><p class="msg error">This page needs JavaScript.</p></noscript>
+</body>
+</html>

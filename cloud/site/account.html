@@ -61,6 +61,24 @@
             <dl class="facts" id="householdFacts"></dl>
           </section>
 
+          <section class="box" id="planBox" aria-labelledby="h-plan" hidden>
+            <h2 id="h-plan">Hosted sync plan</h2>
+            <p id="planText"></p>
+            <p class="msg" id="planMsg" aria-live="polite"></p>
+            <div class="btn-row">
+              <button class="btn" type="button" id="planPay" hidden>Subscribe: CA$15 a year</button>
+              <button class="btn ghost" type="button" id="planManage" hidden>Manage billing</button>
+            </div>
+            <p class="muted small" id="planPrice" hidden>One subscription covers the whole household. Full refund within 30 days of any payment. Cancel any time in "Manage billing".</p>
+            <form id="giftForm" class="gift-form" hidden>
+              <p class="msg" aria-live="polite"></p>
+              <label class="field">Have a gift code?
+                <input type="text" name="code" placeholder="ABCD-EFGH" autocomplete="off" autocapitalize="characters" spellcheck="false" required>
+              </label>
+              <button class="btn ghost small" type="submit" data-busy="Checking...">Use gift code</button>
+            </form>
+          </section>
+
           <section class="box" id="membersBox" aria-labelledby="h-members" hidden>
             <h2 id="h-members">Members</h2>
             <p>Everyone who shares this household's budget.</p>
@@ -83,6 +101,7 @@
               <li>Your account, sign-in details and devices are deleted straight away.</li>
               <li>You leave your household. Other members keep using it.</li>
               <li>If you're the last member, the household and all its locked files on the service are deleted too.</li>
+              <li>If you're the last member and the household has a subscription, it stops renewing. To get money back, email support within 30 days of a payment.</li>
               <li>Copies of the budget on your own computers aren't touched.</li>
             </ul>
             <form id="deleteForm">

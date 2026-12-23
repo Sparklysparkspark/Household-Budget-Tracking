@@ -29,8 +29,9 @@
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   font-size: 14px;
 }
+/* dark: when the device is dark (unless Settings forces Light), or when Settings forces Dark */
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) {
     color-scheme: dark;
     --bg: #111111;
     --surface-1: #191919;
@@ -55,6 +56,31 @@
     --accent: #338ced;
     --accent-strong: #1f6fc9;
   }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #111111;
+  --surface-1: #191919;
+  --surface-2: #222222;
+  --border: #2e2e2e;
+  --text-primary: #efefef;
+  --text-secondary: #9c9c9c;
+  --text-tertiary: #8e8e8e;
+  --grid: #2a2a2a;
+  --series-1: #338ced;
+  --series-2: #e76624;
+  --series-3: #00a888;
+  --series-4: #d28e05;
+  --series-5: #e24d8b;
+  --series-6: #0aac23;
+  --last-year: #555553;
+  --target: #cfcfcf;
+  --good-text: #3ccf55;
+  --critical-text: #f07c7d;
+  --warning-text: #fbb315;
+  --tithe-text: #00b894;
+  --accent: #338ced;
+  --accent-strong: #1f6fc9;
 }
 
 * { box-sizing: border-box; }

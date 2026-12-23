@@ -2221,6 +2221,15 @@ function groceryDefault() {
   if (cat && cat.recentAvg) return { value: Math.round(cat.recentAvg / 10) * 10, hint: `What you've averaged on ${cat.name} lately.` };
   return { value: '', hint: '' };
 }
+// Light / dark for this computer (theme.js applies it before the page draws). The phone apps follow the phone.
+const THEMES = [['system', 'Match this device'], ['light', 'Light'], ['dark', 'Dark']];
+const inPhoneApp = () => document.documentElement.classList.contains('in-app') || /; wv\)/.test(navigator.userAgent);
+function currentTheme() { try { return localStorage.getItem('hb-theme') || 'system'; } catch { return 'system'; } }
+function setTheme(t) {
+  try { if (t === 'system') localStorage.removeItem('hb-theme'); else localStorage.setItem('hb-theme', t); } catch { /* not saved, still applied */ }
+  if (t === 'system') document.documentElement.removeAttribute('data-theme'); else document.documentElement.setAttribute('data-theme', t);
+}
+
 function renderSettings() {
   const d = state.data, S = d.settings;
   const roleOpts = (c) => (c.kind === 'expense' ? [['spending', 'Spending'], ['giving', 'Giving (counts as tithe given)'], ['tax', 'Income tax payments (not spending)']] : [['earned', 'Earned (tithe applies)'], ['allowance', 'Allowance (tithe only on what\'s left over)'], ['reimbursement', 'Paid back to you (not income)'], ['other', 'Other money in (no tithe)']]).map(([v, l]) => `<option value="${v}" ${c.role === v ? 'selected' : ''}>${l}</option>`).join('');
@@ -2302,6 +2311,8 @@ function renderSettings() {
       <div id="pairBox" class="pair-box" hidden></div></div>
     <div class="card" id="syncCard"><h2>Your account</h2>
       <div id="syncBox" class="meta">Loading…</div></div>
+    ${inPhoneApp() ? '' : `<div class="card"><h2>Appearance</h2>
+      <div class="form-grid" style="margin-top:10px"><label class="field">Light or dark<select id="themePick">${THEMES.map(([v, l]) => `<option value="${v}" ${currentTheme() === v ? 'selected' : ''}>${l}</option>`).join('')}</select><small>Saved on this computer only. "Match this device" follows its own light or dark setting.</small></label></div></div>`}
     <div class="card"><h2>Your data</h2><p>App version ${esc(d.version || '')}. Everything is stored ${d.desktop ? 'on this computer' : 'on your server'} in one database file.</p>
       <p class="btn-row" style="margin-top:10px"><a class="btn primary" href="/api/export.zip" download>Download everything</a> <button type="button" class="btn" id="importAll">Import everything…</button><input type="file" id="importFile" accept=".zip,application/zip" hidden> <a class="btn ghost" href="/api/export.csv">Transactions only (CSV)</a></p>
       <p class="meta">One zip with a spreadsheet of every table, every document and receipt photo, and a file another copy of Household Budget can import. Use it to move to another computer, your own server or the hosted service, or to take your data elsewhere. Importing one replaces this whole budget; a copy of the old one is kept next to it.</p>
@@ -2370,6 +2381,7 @@ function renderSettings() {
     act(async () => { await post('/api/settings', { currency: e.target.value }); await reload(); }, 'Saved');
   };
   $('#myCur').onchange = (e) => act(async () => { await patch('/api/me', { currency: e.target.value || null }); await reload(); }, 'Saved');
+  if ($('#themePick')) $('#themePick').onchange = (e) => { setTheme(e.target.value); render(); };
   $('#caTax').onchange = (e) => act(async () => { await post('/api/settings', { canadaTax: e.target.checked }); state.biz = null; await reload(); }, 'Saved');
   $('#shAdd').onclick = () => act(async () => { await post('/api/shares', { entity: $('#shEnt') ? +$('#shEnt').value : (d.entities || [])[0]?.id ?? null, category_id: +$('#shCat').value, pct: +$('#shPct').value, line: $('#shLine').value, from_date: $('#shFrom').value || null, to_date: $('#shTo').value || null }); await reload(); }, 'Saved');
   $$('[data-sharedel]').forEach((b) => (b.onclick = () => act(async () => { await api(`/api/shares/${b.dataset.sharedel}`, { method: 'DELETE' }); await reload(); }, 'Removed')));

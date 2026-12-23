@@ -311,22 +311,13 @@ figcaption { font-size: 0.85rem; color: var(--ink-3); margin-top: 10px; }
 @media (max-width: 860px) { .privacy-grid { grid-template-columns: minmax(0, 1fr); } }
 
 /* Pricing */
-.pricing-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: clamp(20px, 4vw, 40px); align-items: start; }
-.price-card, .costs { background: var(--card); border: 1px solid var(--rule); border-radius: var(--radius); padding: 28px 26px; box-shadow: var(--shadow); display: grid; gap: 14px; }
+.pricing-grid { display: grid; max-width: 560px; }
+.price-card { background: var(--card); border: 1px solid var(--rule); border-radius: var(--radius); padding: 28px 26px; box-shadow: var(--shadow); display: grid; gap: 14px; }
 .price-card { border-color: color-mix(in srgb, var(--blue-fill) 55%, var(--rule)); }
-.price-card h3, .costs h3 { font-size: 1.4rem; }
+.price-card h3 { font-size: 1.4rem; }
 .price { font-size: 1.1rem; color: var(--ink-2); }
 .price strong { font: 600 clamp(2.4rem, 5vw, 3rem)/1 var(--serif); color: var(--ink); margin-right: 6px; }
-.price-sub, .price-note, .costs-note { color: var(--ink-2); }
-.price-note, .costs-note { font-size: 0.92rem; color: var(--ink-3); }
-.costs dl { margin: 0; display: grid; }
-.costs dl div { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; padding: 12px 0; border-top: 1px dashed var(--rule); }
-.costs dl div:last-child { border-bottom: 1px dashed var(--rule); }
-.costs dt { font-weight: 600; }
-.costs dt small { display: block; font-weight: 400; color: var(--ink-3); font-size: 0.88rem; margin-top: 2px; }
-.costs dd { margin: 0; text-align: right; font-weight: 600; white-space: nowrap; }
-@media (max-width: 860px) { .pricing-grid { grid-template-columns: minmax(0, 1fr); } }
-@media (max-width: 480px) { .costs dl div { flex-direction: column; gap: 4px; } .costs dd { text-align: left; white-space: normal; } }
+.price-sub { color: var(--ink-2); }
 
 /* ---------- download band ---------- */
 .cta {

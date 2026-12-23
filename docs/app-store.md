@@ -49,8 +49,13 @@ only lets you leave out data you can't access.
 > Signing in connects to the person's own budget, either a server they run at home (an address they type or a
 > QR code their computer shows) or our hosted service, where accounts are made on our website. Receipts sent
 > through the hosted service are encrypted on the phone first.
+>
+> The app is free and has nothing to buy. The hosted sync service is a paid web-based service that households
+> subscribe to on our website from a computer; the iPhone app is a free companion to it (guideline 3.1.3(f)).
+> The app shows no prices, purchase buttons or links to buy.
 
 ## Age rating and category
 
 - Category: Finance. Age rating: 4+ (no objectionable content).
-- Price: free. No in-app purchases. No ads.
+- Price: free. No in-app purchases. No ads. Hosted sync is paid for on the website only (guideline 3.1.3(f));
+  keep the app free of prices, purchase buttons and "pay on our website" messages.

@@ -519,3 +519,9 @@ tr.sel td { background:var(--surface-2); }
 .choice span { color: var(--text-tertiary); font-size: .92em; }
 .hosted-form { display: grid; gap: 12px; }
 #syncForm .hosted-form { max-width: 380px; }
+/* first run: budget groups */
+.groups-setup td { vertical-align: middle; }
+.groups-setup .grp-name { width: 13em; }
+.groups-setup .grp-amt { width: 7em; }
+.groups-setup small { display: block; margin-top: 2px; }
+.groups-setup td:first-child, .groups-setup th:first-child { width: 2.5em; }

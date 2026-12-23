@@ -111,6 +111,48 @@ function toast(msg, ms = 2600) {
   const t = $('#toast'); t.hidden = false; t.textContent = msg;
   clearTimeout(toast.t); toast.t = setTimeout(() => (t.textContent = ''), ms);
 }
+// ---------- budget groups (categories) for a new budget ----------
+// A starter list to tick, rename and add to, with monthly amounts. Spending goes in groups; income has its own.
+const STARTER_GROUPS = [
+  ['Housing', 'Rent or mortgage, property tax', true], ['Groceries', '', true], ['Transport', 'Fuel, transit, parking, car costs', true],
+  ['Bills and utilities', 'Power, water, heat', true], ['Phone and internet', '', true], ['Eating out', 'Restaurants, coffee, takeout', true],
+  ['Fun', 'Hobbies, outings, entertainment', true], ['Giving', 'Church, charities', true, 'giving'], ['Insurance', '', false], ['Health', 'Pharmacy, dental, glasses', false],
+  ['Debt payments', 'Loans, credit card interest', false], ['Clothing', '', false], ['Household supplies', '', false], ['Kids', '', false],
+  ['Gifts', '', false], ['Subscriptions', 'Streaming, apps, memberships', false], ['Travel', '', false], ['Pets', '', false],
+];
+const STARTER_INCOME = [['Pay', 'Wages or business income', true, 'earned'], ['Paid back to you', 'Money others pay you back', true, 'reimbursement'], ['Other income', 'Gifts, refunds, interest', false, 'other']];
+function openGroupsSetup() {
+  const dlg = $('#groupsDialog'), f = $('#groupsForm');
+  const have = new Set((state.data?.categories || []).map((c) => `${c.kind}:${c.name.toLowerCase()}`));
+  const row = (kind, [name, hint, on, role], i) => have.has(`${kind}:${name.toLowerCase()}`) ? '' : `<tr>
+    <td><input type="checkbox" name="on" value="${kind}${i}" ${on ? 'checked' : ''} aria-label="Use ${esc(name)}"></td>
+    <td class="left"><input class="grp-name" data-k="${kind}${i}" data-role="${role || ''}" value="${esc(name)}" aria-label="Name">${hint ? ` <small class="meta">${esc(hint)}</small>` : ''}</td>
+    <td>${kind === 'expense' ? `<input type="number" min="0" step="10" inputmode="decimal" class="grp-amt" data-k="${kind}${i}" placeholder="No limit" aria-label="Monthly amount for ${esc(name)}">` : ''}</td></tr>`;
+  f.innerHTML = `<h2>Set up your budget groups</h2>
+    <p>Every purchase goes into a group, like Groceries or Housing. Tick the ones that fit your household, rename any, and add a monthly amount if you want a budget for it (you can leave it blank). You can change all of this later in Settings.</p>
+    <table class="cats groups-setup"><thead><tr><th></th><th class="left">Spending</th><th>Each month</th></tr></thead><tbody id="grpExp">${STARTER_GROUPS.map((g, i) => row('expense', g, i)).join('')}</tbody></table>
+    <p class="btn-row"><input id="grpNew" placeholder="Another group, e.g. Tuition" aria-label="Add another group" maxlength="60"> <button type="button" class="btn small" id="grpAdd">Add</button></p>
+    <table class="cats groups-setup"><thead><tr><th></th><th class="left">Income</th><th></th></tr></thead><tbody>${STARTER_INCOME.map((g, i) => row('income', g, i)).join('')}</tbody></table>
+    <p class="btn-row"><button class="btn primary" value="save">Save these groups</button> <button class="btn ghost" value="skip" formnovalidate>Skip for now</button></p>`;
+  let extra = 0;
+  $('#grpAdd').onclick = () => {
+    const name = $('#grpNew').value.trim(); if (!name) return;
+    $('#grpExp').insertAdjacentHTML('beforeend', row('expense', [name, '', true], `x${extra++}`)); $('#grpNew').value = ''; $('#grpNew').focus();
+  };
+  $('#grpNew').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); $('#grpAdd').click(); } };
+  f.onsubmit = (e) => {
+    e.preventDefault();
+    const skip = e.submitter?.value === 'skip';
+    const on = new Set(new FormData(f).getAll('on'));
+    const groups = skip ? [] : $$('.grp-name', f).filter((n) => on.has(n.dataset.k) && n.value.trim()).map((n) => ({
+      kind: n.dataset.k.startsWith('income') ? 'income' : 'expense', name: n.value.trim(), role: n.dataset.role || undefined,
+      budget: $(`.grp-amt[data-k="${n.dataset.k}"]`, f)?.value || null,
+    }));
+    act(async () => { await post('/api/categories/starter', { groups }); dlg.close(); await reload(); }, skip ? null : 'Budget groups saved');
+  };
+  openDialog(dlg);
+}
+
 // opens a pop-up: named by its heading for screen readers, and focus goes back to what opened it
 function openDialog(dlg) {
   const h = dlg.querySelector('h2, h3');
@@ -134,6 +176,9 @@ async function boot() {
     $('#auth').hidden = true; $('#app').hidden = false;
     await reload();
     startDesktopReminders();
+    // a brand-new budget: set up its budget groups before anything else, so it's clear they're needed
+    const d = state.data;
+    if (!d.settings.groupsSetUp && !d.transactions.length && !d.categories.some((c) => c.kind === 'expense')) openGroupsSetup();
   } catch (e) {
     // a server that can't be reached (or a load that failed) would otherwise leave a blank page
     showAuth();
@@ -2209,7 +2254,7 @@ function renderSettings() {
           <p><button class="btn primary">Change</button></p></form></details>
       </div>
     </div>
-    <div class="card"><h2>Expense categories</h2><p>Set a monthly budget to get "over budget" warnings and suggestions.</p>${catTable('expense')}</div>
+    <div class="card"><h2>Expense categories</h2><p>Set a monthly budget to get "over budget" warnings and suggestions. <button type="button" class="btn small ghost" id="openGroups">Suggest more groups</button></p>${catTable('expense')}</div>
     <div class="card"><h2>Grocery buckets</h2><p>Receipt items are sorted into these, like a grocery list: Produce, Household supplies and so on. The description tells the iPhone app what belongs in each one. A monthly budget shows up on the Receipts page. Changing an item's bucket on a receipt teaches the app for next time.</p>
       <div class="split-box">
         <h3>Split my grocery budget</h3>
@@ -2257,7 +2302,9 @@ function renderSettings() {
     <div class="card"><h2>Your data</h2><p>App version ${esc(d.version || '')}. Everything is stored ${d.desktop ? 'on this computer' : 'on your server'} in one database file.</p>
       <p class="btn-row" style="margin-top:10px"><a class="btn primary" href="/api/export.zip" download>Download everything</a> <button type="button" class="btn" id="importAll">Import everything…</button><input type="file" id="importFile" accept=".zip,application/zip" hidden> <a class="btn ghost" href="/api/export.csv">Transactions only (CSV)</a></p>
       <p class="meta">One zip with a spreadsheet of every table, every document and receipt photo, and a file another copy of Household Budget can import. Use it to move to another computer, your own server or the hosted service, or to take your data elsewhere. Importing one replaces this whole budget; a copy of the old one is kept next to it.</p>
+      <h3 style="margin-top:12px">Where receipt photos and documents are kept</h3><div id="filesBox" class="meta">Loading…</div>
       <h3 style="margin-top:12px">Recent changes</h3><div id="auditList" class="meta">Loading…</div></div>`;
+  loadFilesFolder().catch((e) => { const el = $('#filesBox'); if (el) el.textContent = `Couldn't load: ${e.message}`; });
   $('#importAll').onclick = () => $('#importFile').click();
   $('#importFile').onchange = async (e) => {
     const file = e.target.files[0]; e.target.value = '';
@@ -2355,6 +2402,7 @@ function renderSettings() {
   $('#addBucket').onclick = () => { const name = $('#newBucket').value.trim(); if (name) act(async () => { await post('/api/buckets', { name }); await reload(); }, 'Added'); };
   $('#addUser').onsubmit = (e) => { e.preventDefault(); act(async () => { await post('/api/users', Object.fromEntries(new FormData(e.target))); await reload(); }, 'Person added'); };
   $('#chPw').onsubmit = (e) => { e.preventDefault(); act(async () => { await post('/api/password', Object.fromEntries(new FormData(e.target))); e.target.reset(); }, 'Password changed'); };
+  if ($('#openGroups')) $('#openGroups').onclick = () => openGroupsSetup();
   loadSync().catch((e) => { const el = $('#syncBox'); if (el) el.textContent = `Couldn't load: ${e.message}`; });
   loadPhones().catch((e) => { const el = $('#phoneList'); if (el) el.textContent = `Couldn't load the phones: ${e.message}`; });
   $('#pairBtn').onclick = () => startPairing();
@@ -2478,6 +2526,19 @@ function bindLoans(el) {
 // ---------- phones ----------
 let pairTimer = null;
 const ago = (t) => { if (!t) return 'never'; const m = Math.round((Date.now() - new Date(t)) / 60e3); return m < 2 ? 'just now' : m < 60 ? `${m} min ago` : m < 2880 ? `${Math.round(m / 60)} h ago` : fmtDate(stampDay(t)); };
+// The folder receipt photos and documents are saved in. Any folder this computer (or the NAS) can write to,
+// so the archive can be opened in a file browser; files are named by date, store and amount.
+async function loadFilesFolder() {
+  const el = $('#filesBox'); if (!el) return;
+  const F = await api('/api/files-folder');
+  el.innerHTML = `<p><code>${esc(F.folder)}</code>${F.isStandard ? ' (with the rest of your data)' : ''}, in its <b>receipts</b> and <b>documents</b> folders. Files are named by date and store, like "2026-12-15 Corner Coffee 41.50.jpg".</p>
+    <form id="filesForm" class="btn-row"><input name="folder" placeholder="${state.data?.desktop ? '/Users/you/Documents/Budget files' : '/receipts'}" aria-label="Folder to use" style="min-width:22em" required> <button class="btn">Move files there</button>${F.isStandard ? '' : ' <button type="button" class="btn ghost small" id="filesStd">Back to the data folder</button>'}</form>
+    <p class="meta">${state.data?.desktop ? 'Any folder on this computer, typed in full.' : 'A folder inside the app, like /receipts: on a NAS, map one of your shares to it first (see the install guide).'} Files already saved are moved there and renamed; nothing else in the folder is touched.</p>`;
+  const go = (body) => act(async () => { const r = await post('/api/files-folder', body); await loadFilesFolder(); return r; }).then((r) => toast(`Moved ${r.moved} file${r.moved === 1 ? '' : 's'}`));
+  $('#filesForm').onsubmit = (e) => { e.preventDefault(); const folder = new FormData(e.target).get('folder'); if (confirm(`Move every receipt photo and document to ${folder}?`)) go({ folder }); };
+  if ($('#filesStd')) $('#filesStd').onclick = () => { if (confirm('Move every receipt photo and document back to the data folder?')) go({ standard: true }); };
+}
+
 // Your account: signed out, the sign-in / create-account form; signed in, how syncing is going and invites.
 async function loadSync() {
   const el = $('#syncBox'); if (!el) return;

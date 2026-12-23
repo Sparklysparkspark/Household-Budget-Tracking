@@ -16,6 +16,7 @@ const DOC = require('./lib/documents');
 const FX = require('./lib/fx');
 const EXPORT = require('./lib/export');
 const SYNC = require('./lib/sync');
+const FILES = require('./lib/files');
 const PROVINCE_CODES = ['AB', 'BC', 'MB', 'NB', 'NL', 'NS', 'NT', 'NU', 'ON', 'PE', 'QC', 'SK', 'YT'];
 const { bad } = D;
 
@@ -26,14 +27,18 @@ const ROOT = __dirname;
 const db = D.open(DATA_DIR);
 // e.g. "1.1.0 · 2026-12-14 · 0927e89" (build date and code version are filled in by the GitHub build)
 const VERSION = [require('./package.json').version, (process.env.BUILD_DATE || '').slice(0, 10), (process.env.BUILD_SHA || '').slice(0, 7)].filter(Boolean).join(' · ');
-const RECEIPT_DIR = R.init(db, DATA_DIR);
-const DOC_DIR = DOC.init(db, DATA_DIR);
+R.init(db, DATA_DIR); DOC.init(db, DATA_DIR);
+// receipt photos and documents: in the data folder, or a folder chosen in Settings (kept on this computer only)
+let RECEIPT_DIR, DOC_DIR;
+const filesBase = () => SYNC.meta(db, 'filesDir') || DATA_DIR;
+function useFiles() { const d = FILES.dirsOf(filesBase()); for (const x of Object.values(d)) fs.mkdirSync(x, { recursive: true }); RECEIPT_DIR = d.receipts; DOC_DIR = d.documents; }
 
 // Hosted sync (lib/sync.js): off until someone signs in to the service in Settings. Any computer that's open saves
 // receipts that phones send through the service.
 SYNC.init(db);
+useFiles();
 const sync = SYNC.engine(db, {
-  docDir: DOC_DIR, receiptDir: RECEIPT_DIR, log: (m) => console.log(m),
+  dirs: () => ({ docDir: DOC_DIR, receiptDir: RECEIPT_DIR }), log: (m) => console.log(m),
   onAction: async (a) => {
     if (a.type !== 'receipt' || !a.body || !Number.isSafeInteger(a.id)) return;
     if (db.prepare('SELECT 1 FROM receipts WHERE id = ?').get(a.id)) return; // already saved
@@ -521,6 +526,23 @@ async function api(req, res, p, user) {
     if (!id) throw bad('Name is required');
     return send(res, 200, { ok: true, id });
   }
+  // first run: the budget groups (categories) picked from the starter list, with monthly amounts. Skipping saves nothing.
+  if (p === '/api/categories/starter' && m === 'POST') {
+    const b = await json(req);
+    const list = Array.isArray(b.groups) ? b.groups.slice(0, 60) : [];
+    D.tx(db, () => {
+      for (const g of list) {
+        const kind = g.kind === 'income' ? 'income' : 'expense';
+        const role = kind === 'expense' ? (g.role === 'giving' ? 'giving' : 'spending') : (['earned', 'reimbursement', 'other'].includes(g.role) ? g.role : 'earned');
+        const id = D.ensureCategory(db, String(g.name || '').trim().slice(0, 60), kind, role);
+        const budget = Number(g.budget);
+        if (id && kind === 'expense' && budget > 0) db.prepare('UPDATE categories SET budget = ? WHERE id = ?').run(Math.round(budget * 100) / 100, id);
+      }
+      D.setSetting(db, 'groupsSetUp', true);
+    });
+    D.audit(db, user.id, 'starter groups', { count: list.length });
+    return send(res, 200, { ok: true });
+  }
   // the order categories are listed in: ids of one kind, first to last
   if (p === '/api/categories/order' && m === 'POST') {
     const b = await json(req);
@@ -868,6 +890,19 @@ async function api(req, res, p, user) {
     return send(res, 200, z.data, 'application/zip', { 'Content-Disposition': `attachment; filename="${z.name}"` });
   }
   if (p === '/api/export.csv' && m === 'GET') return send(res, 200, exportCSV(), 'text/csv; charset=utf-8', { 'Content-Disposition': 'attachment; filename="household-finance-export.csv"' });
+  // ---------- where receipt photos and documents are kept ----------
+  if (p === '/api/files-folder' && m === 'GET') return send(res, 200, { folder: filesBase(), standard: DATA_DIR, isStandard: filesBase() === DATA_DIR });
+  if (p === '/api/files-folder' && m === 'POST') {
+    const b = await json(req);
+    const to = b.standard ? DATA_DIR : path.resolve(String(b.folder || '').trim());
+    if (!b.standard && !String(b.folder || '').trim()) throw bad('Type the folder to use');
+    const n = FILES.move(db, filesBase(), to);
+    SYNC.setMeta(db, 'filesDir', to === DATA_DIR ? null : to);
+    useFiles();
+    D.audit(db, user.id, 'files folder', { files: n });
+    return send(res, 200, { folder: filesBase(), moved: n });
+  }
+
   // ---------- hosted sync ----------
   if (p === '/api/sync' && m === 'GET') return send(res, 200, sync.info());
   if (p === '/api/sync/reconnect' && m === 'POST') {

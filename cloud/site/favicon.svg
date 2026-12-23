@@ -1,9 +1,11 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
   <rect width="64" height="64" rx="14" fill="#16181d"/>
+  <!-- three parts of one full ring (circumference 2 x pi x 19 = 119.38), no gaps -->
   <g fill="none" stroke-width="8" transform="rotate(-90 32 32)">
-    <circle cx="32" cy="32" r="19" stroke="#2f8cf0" stroke-dasharray="66 120" />
-    <circle cx="32" cy="32" r="19" stroke="#ee6b2b" stroke-dasharray="31 120" stroke-dashoffset="-70" />
-    <circle cx="32" cy="32" r="19" stroke="#00b08e" stroke-dasharray="14 120" stroke-dashoffset="-105" />
+    <circle cx="32" cy="32" r="19" stroke="#2f8cf0" stroke-dasharray="63 120" />
+    <circle cx="32" cy="32" r="19" stroke="#ee6b2b" stroke-dasharray="33 120" stroke-dashoffset="-63" />
+    <circle cx="32" cy="32" r="19" stroke="#00b08e" stroke-dasharray="23.38 120" stroke-dashoffset="-96" />
   </g>
-  <path d="M24.5 33.5 32 26.5l7.5 7v7.5h-15z" fill="#f4efe4"/>
+  <!-- the house, centred on the ring (24.75 to 39.25 tall) -->
+  <path d="M24.5 31.75 32 24.75l7.5 7v7.5h-15z" fill="#f4efe4"/>
 </svg>

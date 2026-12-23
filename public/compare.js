@@ -1,6 +1,6 @@
 // Year-over-year income, and where an income sits in Canada and the world.
 // Pure functions: no DOM, so they can be tested in Node.
-import { r2 } from './finance.js?v=23';
+import { r2 } from './finance.js?v=24';
 
 // ---------- income by year ----------
 // One income category's money, month by month, for every year there's data. A year with real transactions in the

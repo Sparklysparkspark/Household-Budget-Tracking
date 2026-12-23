@@ -357,7 +357,22 @@ function insights(M, all, data, last6, dismissed) {
   return out.sort((a, b) => (b.impact || 0) - (a.impact || 0));
 }
 
-export const money = (n, d = 0) => (n == null || isNaN(n) ? '—' : (n < 0 ? '-$' : '$') + Math.abs(n).toLocaleString('en-CA', { minimumFractionDigits: d, maximumFractionDigits: d }));
+// Amounts in the budget's own currency (Settings), with its short symbol: $ for dollars, E£ for Egyptian pounds.
+let homeCurrency = 'CAD';
+const moneyFormats = new Map();
+const moneyFormat = (cur, d, display) => {
+  const k = `${cur}|${d}|${display}`;
+  if (!moneyFormats.has(k)) {
+    try { moneyFormats.set(k, new Intl.NumberFormat('en-CA', { style: 'currency', currency: cur, currencyDisplay: display, minimumFractionDigits: d, maximumFractionDigits: d })); }
+    catch { moneyFormats.set(k, new Intl.NumberFormat('en-CA', { minimumFractionDigits: d, maximumFractionDigits: d })); }
+  }
+  return moneyFormats.get(k);
+};
+export const setHomeCurrency = (cur) => { homeCurrency = /^[A-Z]{3}$/.test(cur || '') ? cur : 'CAD'; };
+export const getHomeCurrency = () => homeCurrency;
+export const money = (n, d = 0) => (n == null || isNaN(n) ? '—' : moneyFormat(homeCurrency, d, 'narrowSymbol').format(n));
+// An amount in some other currency, labelled with its code so it can't be mistaken for the budget's own: "EGP 1,250.00".
+export const moneyIn = (n, cur, d = 2) => (n == null || isNaN(n) ? '—' : moneyFormat(cur, d, 'code').format(n));
 
 // ---------- splitting a grocery budget across buckets ----------
 // A typical household's grocery split (percent), used until your own receipts
@@ -447,21 +462,44 @@ export function ccaSchedule(additions, year) {
   }
   return out.filter((r) => r.opening || r.additions).sort((a, b) => String(a.cls).localeCompare(String(b.cls), undefined, { numeric: true }));
 }
-export const PROVINCES = { BC: 'British Columbia', AB: 'Alberta' };
+// Provinces, alphabetically, then the territories.
+export const PROVINCES = {
+  AB: 'Alberta', BC: 'British Columbia', MB: 'Manitoba', NB: 'New Brunswick', NL: 'Newfoundland and Labrador', NS: 'Nova Scotia',
+  ON: 'Ontario', PE: 'Prince Edward Island', QC: 'Quebec', SK: 'Saskatchewan', NT: 'Northwest Territories', NU: 'Nunavut', YT: 'Yukon',
+};
+// One line per province on sales tax for a business.
+const HST = (rate) => `HST (${rate}%) is one combined tax: if you're registered for GST/HST, the HST you pay is claimed back as input tax credits.`;
+const PST = (name, rate) => `${name} (${rate}%) you pay is part of the cost of what you bought; it isn't claimed back like GST.`;
+const GST_ONLY = (where, kind = 'provincial') => `${where} has no ${kind} sales tax: only the 5% GST, which is claimable if you're registered.`;
+const SALES_TAX = {
+  BC: PST('BC PST', 7), SK: PST('Saskatchewan PST', 6), MB: PST('Manitoba RST', 7),
+  ON: HST(13), NB: HST(15), NS: HST(14), NL: HST(15), PE: HST(15),
+  QC: 'Quebec charges QST (9.975%) on top of the 5% GST; if you\'re registered for QST, the QST you pay is claimed back as input tax refunds.',
+  AB: GST_ONLY('Alberta'), YT: GST_ONLY('Yukon', 'territorial'), NT: GST_ONLY('The Northwest Territories', 'territorial'), NU: GST_ONLY('Nunavut', 'territorial'),
+};
 /** What to fill in, for one person's return. */
 export function formsFor({ province, hasBusiness, hasCapital, hasHome, hasDonations, gstPaid }) {
+  const qc = province === 'QC';
   const f = [['T1', 'Income Tax and Benefit Return']];
   if (hasBusiness) {
     f.push(['T2125', 'Statement of Business or Professional Activities: income (Part 3), expenses (Part 4/5)' + (hasCapital ? ', CCA in Area A (line 9936)' : '') + (hasHome ? ', business-use-of-home in Part 7 (line 9945)' : '')]);
-    f.push(['Schedule 8', 'CPP contributions on self-employment income (you pay both halves)']);
+    f.push(qc
+      ? ['QPP / QPIP', 'QPP (instead of CPP) and the QPIP parental insurance premium on self-employment income are worked out on your Quebec return; the amounts carry to your T1']
+      : ['Schedule 8', 'CPP contributions on self-employment income (you pay both halves)']);
   }
   if (hasDonations) f.push(['Schedule 9', 'Donations and gifts (federal line 34900)']);
-  if (province === 'BC') f.push(['BC428', 'British Columbia tax' + (hasDonations ? ', including the provincial donation credit' : '')]);
-  if (province === 'AB') f.push(['AB428', 'Alberta tax' + (hasDonations ? ', including the provincial donation credit (Alberta\'s is generous above $200)' : '')]);
-  if (hasBusiness) f.push(['GST/HST', gstPaid ? 'If you\'re registered: GST34 return, claim GST paid as input tax credits' : 'Register for GST once business income passes $30,000 in four quarters in a row; then file GST34']);
+  const donation = hasDonations ? ', including the provincial donation credit' : '';
+  if (qc) f.push(['TP-1', 'Quebec income tax return, filed with Revenu Québec (not a 428 form)' + (hasDonations ? ', including the Quebec donation credit' : '')]);
+  else if (province === 'AB') f.push(['AB428', 'Alberta tax' + (hasDonations ? ', including the provincial donation credit (Alberta\'s is generous above $200)' : '')]);
+  else if (province === 'ON') f.push(['ON428', 'Ontario tax, the Ontario surtax and the Ontario Health Premium' + donation]);
+  else if (PROVINCES[province]) f.push([`${province}428`, `${PROVINCES[province]} tax${donation}`]);
+  if (hasBusiness) {
+    if (qc) f.push(['GST/QST', gstPaid ? 'If you\'re registered: GST/QST return to Revenu Québec, claim GST paid as input tax credits and QST paid as input tax refunds' : 'Register for GST and QST once business income passes $30,000 in four quarters in a row; both are filed with Revenu Québec']);
+    else f.push(['GST/HST', gstPaid ? 'If you\'re registered: GST34 return, claim GST/HST paid as input tax credits' : 'Register for GST/HST once business income passes $30,000 in four quarters in a row; then file GST34']);
+  }
   const notes = [];
-  if (province === 'BC' && hasBusiness) notes.push('BC PST (7%) you pay is part of the cost of what you bought; it isn\'t claimed back like GST.');
-  if (province === 'AB' && hasBusiness) notes.push('Alberta has no provincial sales tax: only the 5% GST, which is claimable if you\'re registered.');
+  if (qc) notes.push('Quebec residents file two returns: the federal T1 (with no provincial 428 form) and the Quebec TP-1. Federal tax is reduced by the 16.5% Quebec abatement.');
+  if (hasBusiness && SALES_TAX[province]) notes.push(SALES_TAX[province]);
   if (!province) notes.push('Set your province in Settings to see the provincial form.');
   return { forms: f, notes };
 }

@@ -110,6 +110,11 @@ table.buckets td:first-child { white-space: nowrap; }
 .split-form { align-items: end; }
 .with-unit { display: flex; align-items: center; gap: 6px; }
 .with-unit input { width: 80px; }
+.with-cur { display: flex; gap: 6px; }
+.with-cur input { flex: 1; min-width: 0; }
+.with-cur select { width: auto; max-width: 9.5em; flex: none; }
+td small.orig { display: block; color: var(--text-tertiary); font-size: 11px; font-weight: 400; white-space: nowrap; }
+.no-ca-tax .ca-tax { display: none; }
 /* hide amounts */
 /* transparent text with a soft shadow looks blurred and is cheap to draw */
 body.private .amt, body.private input[type=number]:not(:focus), body.private .wide-select { color: transparent !important; text-shadow: 0 0 max(.5em, 8px) var(--text-primary); }

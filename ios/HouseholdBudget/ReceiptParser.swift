@@ -6,6 +6,8 @@ struct ParsedReceipt: Equatable {
     var date: Date? = nil
     var total: Double? = nil
     var items: [ParsedItem] = []
+    /// The currency the receipt is in, when it isn't the budget's own.
+    var currency: String? = nil
 }
 
 struct ParsedItem: Equatable, Identifiable {
@@ -21,6 +23,8 @@ struct ParsedItem: Equatable, Identifiable {
     /// A normal spending category (e.g. Clothing) instead of a grocery bucket.
     var categoryId: Int? = nil
     var categoryName: String? = nil
+    /// The name as printed, when it was translated (an Arabic receipt).
+    var original: String? = nil
 
     static func == (a: ParsedItem, b: ParsedItem) -> Bool { a.name == b.name && a.code == b.code && abs(a.amount - b.amount) < 0.001 }
 }
@@ -35,7 +39,38 @@ enum ReceiptParser {
         ("london drugs", "London Drugs"), ("canadian tire", "Canadian Tire"), ("dollarama", "Dollarama"),
         ("wholesale club", "Wholesale Club"), ("co-op", "Co-op"), ("whole foods", "Whole Foods"), ("rexall", "Rexall"),
         ("winners", "Winners"), ("home depot", "Home Depot"), ("ikea", "IKEA"), ("staples", "Staples"), ("best buy", "Best Buy"),
+        ("carrefour", "Carrefour"), ("spinneys", "Spinneys"), ("seoudi", "Seoudi"), ("hyperone", "HyperOne"), ("hyper one", "HyperOne"),
+        ("kazyon", "Kazyon"), ("metro market", "Metro Market"), ("gourmet", "Gourmet"), ("lulu", "LuLu"),
     ]
+
+    // Arabic receipts: words for the total, the subtotal, and lines that are never items
+    static let arTotal = ["الإجمالي", "الاجمالي", "إجمالي", "اجمالي", "المجموع", "الصافي", "المطلوب", "المستحق"]
+    static let arSubtotal = ["المجموع الفرعي", "الفرعي", "قبل الضريبة"]
+    static let arNotItems = ["ضريبة", "ض.ق.م", "القيمة المضافة", "نقدا", "نقداً", "نقدي", "الباقي", "المتبقي", "فيزا", "بطاقة", "مدى",
+                             "فاتورة", "شكرا", "شكراً", "كاشير", "التاريخ", "الوقت", "عدد الأصناف", "عدد الاصناف", "رقم", "خدمة"]
+    static func hasArabic(_ s: String) -> Bool { s.unicodeScalars.contains { (0x0600...0x06FF).contains($0.value) } }
+
+    /// Arabic-Indic digits become 0-9 and Arabic separators . and , ; currency marks are dropped; and on an Arabic
+    /// line, a price printed on the left (read first) moves to the end, where the rest of the parser looks for it.
+    static func normalize(_ line: String) -> String {
+        var t = String.UnicodeScalarView()
+        for u in line.unicodeScalars {
+            switch u.value {
+            case 0x0660...0x0669: t.append(UnicodeScalar(u.value - 0x0660 + 48)!)
+            case 0x06F0...0x06F9: t.append(UnicodeScalar(u.value - 0x06F0 + 48)!)
+            case 0x066B: t.append(".")
+            case 0x066C: t.append(",")
+            default: t.append(u)
+            }
+        }
+        var s = String(t).replacingOccurrences(of: #"(?<![\x{0600}-\x{06FF}])(ج\.?\s?م\.?|جنيه|ر\.?\s?س\.?|د\.?\s?إ\.?)(?![\x{0600}-\x{06FF}])|\bL\.E\.?|\bEGP\b"#, with: " ", options: .regularExpression)
+        s = s.trimmingCharacters(in: .whitespaces)
+        if hasArabic(s), price(in: s) == nil,
+           let m = s.range(of: #"^-?(\d{1,3}(?:,\d{3})+\.\d{2}|\d{1,5}[.,]\d{2})(?=\s)"#, options: .regularExpression) {
+            s = String(s[m.upperBound...]).trimmingCharacters(in: .whitespaces) + "  " + s[m]
+        }
+        return s
+    }
 
     /// Lines with these words are never items.
     static let notItems = ["subtotal", "sub total", "sub-total", "total", "tax", "gst", "pst", "hst", "qst", "change due", "change",
@@ -48,7 +83,7 @@ enum ReceiptParser {
     static let weighLine = try! NSRegularExpression(pattern: #"(@|/\s?kg|/\s?lb|\bkg\b|\blb\b|^\s*\d+\s*[xX]\s)"#)
 
     static func parse(lines raw: [String]) -> ParsedReceipt {
-        let lines = raw.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        let lines = raw.map { normalize($0) }.filter { !$0.isEmpty }
         var r = ParsedReceipt()
         r.store = store(from: lines)
         r.date = lines.lazy.compactMap { date(in: $0) }.first
@@ -58,9 +93,9 @@ enum ReceiptParser {
         for line in lines {
             let low = line.lowercased()
             // items end at the subtotal / total; after that it's tax and payment lines
-            if low.contains("subtotal") || low.contains("sub total") || low.contains("sub-total")
-                || (low.contains("total") && !low.contains("items") && !low.contains("saving") && !r.items.isEmpty) { break }
-            if notItems.contains(where: { low.contains($0) }) { pendingName = nil; continue }
+            if low.contains("subtotal") || low.contains("sub total") || low.contains("sub-total") || arSubtotal.contains(where: { line.contains($0) })
+                || ((low.contains("total") || arTotal.contains(where: { line.contains($0) })) && !low.contains("items") && !low.contains("saving") && !r.items.isEmpty) { break }
+            if notItems.contains(where: { low.contains($0) }) || arNotItems.contains(where: { line.contains($0) }) { pendingName = nil; continue }
             guard let (amount, rest) = price(in: line) else {
                 // a name on its own line; its price may be on the next (weighed items)
                 let letters = line.filter(\.isLetter).count
@@ -138,8 +173,9 @@ enum ReceiptParser {
         var found: Double? = nil
         for line in lines {
             let low = line.lowercased()
-            guard low.contains("total") || low.contains("balance due") || low.contains("amount due") else { continue }
-            if low.contains("sub") || low.contains("saving") || low.contains("items") || low.contains("tax") { continue }
+            guard low.contains("total") || low.contains("balance due") || low.contains("amount due") || arTotal.contains(where: { line.contains($0) }) else { continue }
+            if low.contains("sub") || low.contains("saving") || low.contains("items") || low.contains("tax")
+                || arSubtotal.contains(where: { line.contains($0) }) || line.contains("ضريبة") { continue }
             if let (v, _) = price(in: line), v != 0 { found = v }   // negative on a return
         }
         if found != nil { return found }

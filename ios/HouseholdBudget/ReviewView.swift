@@ -1,4 +1,5 @@
 import SwiftUI
+import Translation
 
 /// Check and fix what was read, then send it.
 struct ReviewView: View {
@@ -15,6 +16,13 @@ struct ReviewView: View {
     @State private var buckets: [Bucket] = []
     @State private var categories: [SpendCategory] = []
     @State private var sorting = false
+    /// The receipt's currency: the one this person usually pays in, unless changed here
+    @State private var currency = Api.myCurrency
+    static let currencies: [String] = {
+        var seen = Set<String>()
+        return ([Api.homeCurrency, Api.myCurrency] + Locale.commonISOCurrencyCodes).filter { seen.insert($0).inserted }
+    }()
+    var hasArabicItems: Bool { r.items.contains { ReceiptParser.hasArabic($0.name) } }
 
     init(scan: Scan, onDone: @escaping () async -> Void) {
         self.scan = scan; self.onDone = onDone
@@ -31,15 +39,22 @@ struct ReviewView: View {
                 Section {
                     Image(uiImage: scan.image).resizable().scaledToFit().frame(maxHeight: 220).frame(maxWidth: .infinity)
                 }
-                Section("Receipt") {
+                Section {
                     TextField("Store", text: $r.store, axis: .vertical)
                     Toggle("Has a date", isOn: $hasDate)
                     if hasDate { DatePicker("Date", selection: Binding(get: { r.date ?? Date() }, set: { r.date = $0 }), displayedComponents: .date) }
                     LabeledContent("Total") { TextField("0.00", text: $totalText).keyboardType(.decimalPad).multilineTextAlignment(.trailing).accessibilityLabel("Total") }
+                    Picker("Currency", selection: $currency) {
+                        ForEach(Self.currencies, id: \.self) { c in Text("\(c) · \(Locale.current.localizedString(forCurrencyCode: c) ?? c)").tag(c) }
+                    }
+                    .pickerStyle(.navigationLink)
+                } header: { Text("Receipt") } footer: {
+                    if currency != Api.homeCurrency { Text("Converted to \(Api.homeCurrency) when it reaches your budget, at that day's rate.") }
                 }
                 Section {
                     ForEach($r.items) { $item in
                         VStack(alignment: .leading, spacing: 4) {
+                            if let o = item.original { Text(o).font(.caption).foregroundStyle(.secondary).accessibilityLabel("Printed as \(o)") }
                             HStack {
                                 TextField("Item", text: $item.name)
                                 TextField("0.00", value: $item.amount, format: .number.precision(.fractionLength(2)))
@@ -75,12 +90,14 @@ struct ReviewView: View {
                 } header: { Text("Items (\(r.items.count))") } footer: {
                     if sorting { Text("Sorting items into buckets on this phone…") }
                     if let t = Self.amount(totalText) {
-                        Text("Items add up to \(itemsSum, format: .currency(code: "CAD")). The rest of the \(t, format: .currency(code: "CAD")) total is usually tax.")
+                        Text("Items add up to \(itemsSum, format: .currency(code: currency)). The rest of the \(t, format: .currency(code: currency)) total is usually tax.")
                     }
                 }
                 if let error { Section { Text(error).foregroundStyle(.red) } }
             }
-            .task { await sortItems() }
+            // Arabic item names are translated on the phone first (iOS 18), so they can be sorted into buckets
+            .task { if !(hasArabicItems && TranslateArabic.available) { await sortItems() } }
+            .modifier(TranslateArabic(items: $r.items) { Task { await sortItems() } })
             .navigationTitle("Check receipt")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -121,10 +138,48 @@ struct ReviewView: View {
         var p = r
         p.total = Self.amount(totalText)
         if !hasDate { p.date = nil }
+        p.currency = currency
         p.items = p.items.filter { !$0.name.trimmingCharacters(in: .whitespaces).isEmpty }
         do { result = try await api.upload(image: scan.image.uploadJPEG(), parsed: p, ocrText: scan.lines.joined(separator: "\n")) }
         catch ApiError.queued { dismiss(); Task { await onDone() } } // kept on the phone; Receipts shows it under "Waiting to send"
         catch { self.error = error.localizedDescription }
+    }
+}
+
+/// Translates Arabic item names to English on the phone (Apple's Translation, iOS 18 and later; the language
+/// pack downloads once, after asking). The printed name stays visible under the translation.
+struct TranslateArabic: ViewModifier {
+    @Binding var items: [ParsedItem]
+    var onDone: () -> Void
+    static var available: Bool { if #available(iOS 18.0, *) { return true } else { return false } }
+    func body(content: Content) -> some View {
+        if #available(iOS 18.0, *) { content.modifier(TranslateArabic18(items: $items, onDone: onDone)) } else { content }
+    }
+}
+
+@available(iOS 18.0, *)
+private struct TranslateArabic18: ViewModifier {
+    @Binding var items: [ParsedItem]
+    var onDone: () -> Void
+    @State private var config: TranslationSession.Configuration?
+    func body(content: Content) -> some View {
+        content
+            .onAppear {
+                if items.contains(where: { ReceiptParser.hasArabic($0.name) }) {
+                    config = .init(source: Locale.Language(identifier: "ar"), target: Locale.Language(identifier: "en"))
+                }
+            }
+            .translationTask(config) { session in
+                defer { onDone() }
+                let todo = items.filter { ReceiptParser.hasArabic($0.name) && $0.original == nil }
+                let requests = todo.map { TranslationSession.Request(sourceText: $0.name, clientIdentifier: $0.id.uuidString) }
+                guard !requests.isEmpty, let out = try? await session.translations(from: requests) else { return }
+                for t in out {
+                    guard let id = t.clientIdentifier, let i = items.firstIndex(where: { $0.id.uuidString == id }) else { continue }
+                    items[i].original = items[i].name
+                    items[i].name = t.targetText
+                }
+            }
     }
 }
 

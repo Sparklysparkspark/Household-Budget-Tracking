@@ -12,6 +12,29 @@ final class ReceiptParserTests: XCTestCase {
         XCTAssertEqual(ReceiptParser.price(in: "MILK 12,99")?.0, 12.99)
     }
 
+    func testArabicReceipt() {
+        // An Egyptian supermarket receipt as Vision reads it: Arabic-Indic digits, the price on the left of each line
+        let r = ReceiptParser.parse(lines: [
+            "كارفور", "Carrefour", "التاريخ ٢٠٢٦/١٠/٠٣",
+            "٤٥٫٥٠  خبز بلدي",
+            "120.00 ج.م  جبنة رومي",
+            "١٬٢٥٠٫٠٠  زيت زيتون",
+            "ضريبة القيمة المضافة  ١٤٫٠٠",
+            "الإجمالي  ١٬٤١٥٫٥٠",
+            "نقدا  ١٬٥٠٠٫٠٠",
+        ])
+        XCTAssertEqual(r.store, "Carrefour")
+        XCTAssertEqual(r.total, 1415.50)
+        XCTAssertEqual(r.items.map(\.amount), [45.50, 120.00, 1250.00])
+        XCTAssertEqual(r.items.first?.name, "خبز بلدي")
+        XCTAssertTrue(ReceiptParser.hasArabic(r.items[0].name))
+    }
+
+    func testArabicDigitsOnly() {
+        XCTAssertEqual(ReceiptParser.normalize("المجموع ٩٩٫٩٩"), "المجموع 99.99")
+        XCTAssertEqual(ReceiptParser.normalize("MILK 12.99"), "MILK 12.99") // English lines are left alone
+    }
+
     func testCostcoStyleLines() {
         let r = ReceiptParser.parse(lines: [
             "COSTCO WHOLESALE", "Springfield #158", "11/02/2026 14:32",

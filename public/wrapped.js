@@ -8,10 +8,10 @@
 // and, when it's well short of all of it, also give an estimate for the whole year at the same rate.
 // Every guess (a cucumber's length, the price of gas) is a named constant and is shown on the slide.
 
-import { enrich, shopName, money } from './finance.js?v=23';
+import { enrich, shopName, money } from './finance.js?v=24';
 import { normItem, parseSize, prefKey, qtyOf, itemKey } from './prices.js?v=2';
 import { FROM as GAS_FROM, CENTS as GAS_CENTS } from './gas-data.js?v=1';
-import { taxPlan } from './tax.js?v=7';
+import { taxPlan } from './tax.js?v=8';
 import { incomeByYear, yearOverYear } from './compare.js?v=2';
 
 // ---------- guesses, shown on the slides that use them ----------

@@ -11,3 +11,8 @@ xcuserdata/
 DerivedData/
 *.xcuserstate
 ios/Local.xcconfig
+
+# hosted sync service (cloud/)
+cloud/node_modules/
+cloud/.wrangler/
+.dev.vars

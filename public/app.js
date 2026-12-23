@@ -1,6 +1,6 @@
-import { gstReturn, gstReg, ITC_RULES, lifeOf, guessLife, shopName, localDay, addDay, addMonths, esc, yearFraction, formsFor, PROVINCES, businessReport, taxSummary, personalTax, TAX_ITEM_KINDS, taxKindLabel, T2125_LINES, CCA_CLASSES, lineLabel, classLabel, splitGroceryBudget, buildModel, recurring, enrich, money, MONTHS, flowPart } from './finance.js?v=23';
+import { gstReturn, gstReg, ITC_RULES, lifeOf, guessLife, shopName, localDay, addDay, addMonths, esc, yearFraction, formsFor, PROVINCES, businessReport, taxSummary, personalTax, TAX_ITEM_KINDS, taxKindLabel, T2125_LINES, CCA_CLASSES, lineLabel, classLabel, splitGroceryBudget, buildModel, recurring, enrich, money, moneyIn, setHomeCurrency, MONTHS, flowPart } from './finance.js?v=24';
 import { priceObservations, priceBook, overpaid, storeSavings, unitShow, parseSize, prefKey, STAPLES, WEIGHED } from './prices.js?v=2';
-import { taxPlan, ratesFor } from './tax.js?v=7';
+import { taxPlan, ratesFor } from './tax.js?v=8';
 import { upcomingInstalments } from './instalments.js?v=3';
 import { loansToday, loanPayments, payMore, bestTarget, interestPaidIn } from './loans.js?v=3';
 import { incomeByYear, yearOverYear, LADDERS, percentileOf, describePercentile } from './compare.js?v=2';
@@ -188,6 +188,8 @@ async function reload() {
 }
 function rebuild() {
   const d = state.data;
+  setHomeCurrency(d.settings.currency);
+  document.body.classList.toggle('no-ca-tax', !taxOn());
   state.cats = new Map(d.categories.map((c) => [c.id, c]));
   state.users = new Map(d.users.map((u) => [u.id, u.display_name]));
   state.shopNames = new Map((d.shopNames || []).map((s) => [s.key, s.name]));
@@ -276,7 +278,10 @@ const bar = (o) => ({ type: 'bar', borderRadius: 3, borderSkipped: 'start', bord
 
 // ---------- overview ----------
 // tax estimates for everyone who owns a business, for a year (null entries dropped)
+// Canadian tax help (estimates, GST, forms, the accountant zip) can be switched off in Settings
+const taxOn = () => state.data?.settings?.canadaTax !== false;
 function taxPlans(year) {
+  if (!taxOn()) return [];
   const d = state.data, asOf = d.transactions.reduce((m, t) => (t.date > m ? t.date : m), '');
   const owners = [...new Set((d.entities || []).map((e) => e.owner).filter(Boolean))];
   return owners.map((person) => taxPlan(d, { person, year, asOf })).filter(Boolean);
@@ -856,7 +861,7 @@ function txRow(t) {
     <td class="check"><input type="checkbox" data-sel="${t.id}" aria-label="Select ${what}"></td>
     <td class="open nowrap">${fmtDate(t.date, { month: 'short', day: 'numeric' })}</td>
     <td class="left open wrap">${shopOf(t) ? `<b>${esc(shopOf(t))}</b> <span class="muted bank-text">${esc(t.description)}</span>` : esc(t.description)}${t.account ? ` <span class="muted">· ${esc(t.account)}</span>` : ''} ${flow}${lifeOf(t) ? ` <span class="tag" title="Big purchase: spread over about ${lifeOf(t)} years">Big</span>` : ''}${rc ? ' <span class="tag" title="Receipt attached" role="img" aria-label="Receipt attached">🧾</span>' : ''}${docsFor(t.id).length ? ` <span class="tag" title="${docsFor(t.id).length} document(s) attached" role="img" aria-label="${docsFor(t.id).length} document(s) attached">📎</span>` : ''}${t.split_of ? ' <span class="tag" title="One part of a bank charge that was split up">Split part</span>' : splitParts(t.id).length ? ' <span class="tag" title="The rest of a bank charge that was split up">Split</span>' : ''}${t.biz ? ` <span class="tag biz" title="${t.biz === 'capital' ? 'Capital purchase' : 'Business expense'}">${t.biz === 'capital' ? 'Capital' : 'Business'}${t.biz_entity ? ` · ${esc(entName(t.biz_entity))}` : ''}</span>` : ''}</td>
-    <td class="open ${t.kind === 'income' ? 'pos' : ''}">${t.kind === 'income' ? '+' : t.kind === 'transfer' ? '' : ''}${m2(t.amount)}</td>
+    <td class="open ${t.kind === 'income' ? 'pos' : ''}">${t.kind === 'income' ? '+' : t.kind === 'transfer' ? '' : ''}${m2(t.amount)}${t.orig_currency ? `<small class="orig" title="Rate ${t.fx_rate}">${moneyIn(t.orig_amount, t.orig_currency)}</small>` : ''}</td>
     <td class="left">${t.kind === 'transfer' ? '<span class="muted">Transfer</span>' : `<select data-catfor="${t.id}" aria-label="Category for ${what}" class="${c ? '' : 'needs'}">${catOptions(t.kind, t.category_id)}</select>`}</td>
     <td class="left open wrap muted">${esc(t.note)}</td>
     <td class="open"><button class="btn small ghost" aria-label="Edit ${what}">Edit</button></td>
@@ -938,6 +943,9 @@ function openTx(id) {
   const rc = id ? state.receiptByTx.get(id) || [] : [];
   const by = id ? `Added by ${esc(state.users.get(t.created_by) || 'import')}${t.updated_by && t.updated_at ? ` · last changed by ${esc(state.users.get(t.updated_by) || '?')} ${fmtDate(stampDay(t.updated_at))}` : ''}` : '';
   const rv = id && state.review?.ids.includes(id) ? { ids: state.review.ids, i: state.review.ids.indexOf(id) } : null;
+  // a new purchase starts in the currency this person usually pays in (Settings); an existing one in its own
+  const home = state.data.settings.currency || 'CAD', mine = state.data.users.find((u) => u.id === state.me.id)?.currency;
+  const cur0 = t.orig_currency || (id ? home : mine || home);
   const f = $('#txForm');
   f.innerHTML = `
     <h2>${id ? 'Edit transaction' : 'Add transaction'}${rv ? ` <span class="tag">${rv.i + 1} of ${rv.ids.length}</span>` : ''}</h2>
@@ -947,7 +955,8 @@ function openTx(id) {
       <label class="field wide">Description<input type="text" name="description" value="${esc(t.description)}" required></label>
       ${id && t.shop_key ? (() => { const n = state.data.transactions.filter((x) => x.shop_key === t.shop_key).length;
         return `<label class="field wide">Shop name<input type="text" name="shop_name" maxlength="80" value="${esc(state.shopNames.get(t.shop_key) || '')}" placeholder="${esc(shopName({ description: t.description }) || 'A name you will recognise')}"><small>Shown instead of the bank's text on ${n > 1 ? `all ${n} charges` : 'this charge and future ones'} from this shop. The bank's text is kept.</small></label>`; })() : ''}
-      <label class="field">Amount<input type="number" step="0.01" name="amount" value="${t.amount}" required><small>Money out for expenses, money in for income. A refund is a negative expense.</small></label>
+      <label class="field">Amount<span class="with-cur"><input type="number" step="0.01" name="amount" value="${cur0 === home ? t.amount : t.orig_amount ?? ''}" required><select name="currency" aria-label="Currency">${currencyOptions(cur0)}</select></span><small>Money out for expenses, money in for income. A refund is a negative expense.</small></label>
+      <label class="field fx-only" ${cur0 === home ? 'hidden' : ''}>Exchange rate<input type="number" step="any" min="0" name="fx_rate" value="${t.orig_currency ? t.fx_rate : ''}" ${cur0 === home ? '' : 'required'}><small class="fx-note"></small></label>
       <label class="field">Category<select name="category_id">${catOptions(t.kind === 'income' ? 'income' : 'expense', t.category_id)}</select></label>
       <label class="field wide">Note<input type="text" name="note" value="${esc(t.note)}"></label>
       <label class="field">Account<input type="text" name="account" value="${esc(t.account)}"></label>
@@ -999,6 +1008,7 @@ function openTx(id) {
   const picked = () => $('[name=biz_pick]:checked', f)?.value || '';
   const showBiz = () => { $$('.biz-only', f).forEach((el) => (el.hidden = !picked())); $('[name=biz_class]', f).innerHTML = bizClassOptions(bizSel.value, $('[name=biz_class]', f).value); };
   bizSel.onchange = showBiz; $$('[name=biz_pick]', f).forEach((r) => (r.onchange = showBiz)); showBiz();
+  bindCurrency(f, home);
   // Cancel, Escape or a click outside: ask before throwing away anything typed
   const snap = () => JSON.stringify([...new FormData(f)].map(([k, v]) => [k, typeof v === 'string' ? v : v.name]));
   const start = snap(), dlg = $('#txDialog');
@@ -1036,6 +1046,9 @@ function openTx(id) {
     const body = { date: v.date, kind: v.kind, description: v.description, amount: +v.amount, category_id: v.kind === 'transfer' || !v.category_id ? null : +v.category_id, note: v.note, account: v.account,
       reimb_from: v.kind === 'expense' && v.reimb_from ? v.reimb_from : null, reimb_amount: v.kind === 'expense' && v.reimb_from && v.reimb_amount !== '' ? +v.reimb_amount : null };
     if (body.reimb_from) body.reimb_suggested = null;
+    // paid in another currency: the server works out the budget amount from the rate
+    if (v.currency && v.currency !== home) Object.assign(body, { orig_currency: v.currency, orig_amount: +v.amount, fx_rate: +v.fx_rate, amount: Math.round(+v.amount * +v.fx_rate * 100) / 100 });
+    else body.orig_currency = null;
     body.life_years = v.kind === 'expense' && v.life_years !== '' && v.life_years != null ? +v.life_years : null;
     const biz = v.kind === 'expense' && v.biz_pick ? v.biz || 'expense' : null;
     Object.assign(body, { biz, biz_entity: biz && /^\d+$/.test(v.biz_pick) ? +v.biz_pick : null, biz_class: biz ? v.biz_class || null : null, biz_pct: biz && v.biz_pct !== '' ? +v.biz_pct : null, biz_project: biz ? v.biz_project || null : null, biz_tax: v.biz_tax != null && v.biz_tax !== '' ? +v.biz_tax : null });
@@ -1047,6 +1060,36 @@ function openTx(id) {
     }, 'Saved');
   };
   openDialog($('#txDialog'));
+}
+
+// Currency picker: the budget's currency, this person's usual one and ones already used come first, then every currency.
+const currencyName = (() => { let dn; try { dn = new Intl.DisplayNames(['en'], { type: 'currency' }); } catch { /* old browser */ } return (c) => dn?.of(c) || c; })();
+function currencyOptions(sel) {
+  const d = state.data, home = d.settings.currency || 'CAD';
+  const top = [...new Set([home, ...d.users.map((u) => u.currency), ...d.transactions.map((t) => t.orig_currency), sel].filter(Boolean))];
+  let all = [];
+  try { all = Intl.supportedValuesOf('currency'); } catch { all = ['CAD', 'USD', 'EUR', 'GBP', 'EGP']; }
+  const opt = (c) => `<option value="${c}" ${c === sel ? 'selected' : ''}>${c} · ${esc(currencyName(c))}</option>`;
+  return `${top.map(opt).join('')}<optgroup label="All currencies">${all.filter((c) => !top.includes(c)).map(opt).join('')}</optgroup>`;
+}
+// Show the rate row for a foreign currency, fill in today's rate, and say what lands in the budget.
+function bindCurrency(f, home) {
+  const sel = $('[name=currency]', f), rate = $('[name=fx_rate]', f), amt = $('[name=amount]', f), note = $('.fx-note', f), row = $('.fx-only', f);
+  const show = () => {
+    const foreign = sel.value !== home;
+    row.hidden = !foreign; rate.required = foreign;
+    note.textContent = foreign && +rate.value > 0 ? `1 ${sel.value} = ${+rate.value} ${home}${amt.value !== '' ? ` · ${money(Math.round(+amt.value * +rate.value * 100) / 100, 2)} in your budget` : ''}` : foreign ? `How many ${home} one ${sel.value} was worth` : '';
+  };
+  const fetchRate = async () => {
+    const want = sel.value;
+    if (want === home) return;
+    try { const r = await api(`/api/fx?from=${want}&to=${home}`); if (sel.value === want && rate.value === '') { rate.value = r.rate; show(); note.textContent += ` (rate for ${fmtDate(r.day)}${r.stale ? ', the latest the app has' : ''})`; } }
+    catch (x) { if (sel.value === want) note.textContent = x.message; }
+  };
+  sel.onchange = () => { rate.value = ''; show(); fetchRate(); };
+  rate.oninput = amt.oninput = show;
+  show();
+  if (sel.value !== home && rate.value === '') fetchRate();
 }
 
 // ---------- reimbursements ----------
@@ -1283,7 +1326,7 @@ function receiptCard(r) {
   const t = r.tx_id && state.data.transactions.find((x) => x.id === r.tx_id);
   return `<button type="button" class="receipt-card" data-rc="${r.id}">
     ${r.has_image ? `<img src="/api/receipts/${r.id}/image" alt="" loading="lazy">` : '<div class="noimg">🧾</div>'}
-    <div><b>${esc(r.store || 'Receipt')}</b> ${r.total != null ? m2(r.total) : ''}<br><span class="meta">${fmtDate(r.date)} · ${r.items.length} items</span>
+    <div><b>${esc(r.store || 'Receipt')}</b> ${r.total != null ? m2(r.total) : ''}${r.currency && r.orig_total != null ? ` <span class="meta">(${moneyIn(r.orig_total, r.currency)})</span>` : ''}<br><span class="meta">${fmtDate(r.date)} · ${r.items.length} items</span>
     ${t ? `<br><span class="tag ok">${esc(t.description.slice(0, 26))}</span>` : '<br><span class="tag warn">Not matched</span>'}${prices().over.has(r.id) ? ' <span class="tag warn" title="Something on it cost more here than at another store">Paid more</span>' : ''}</div></button>`;
 }
 // Downscale photos taken in the browser before upload (phones take huge photos).
@@ -1776,7 +1819,7 @@ function personalCard(filer, year) {
       <div class="form-grid asset-form">
         <label class="field">What it is<select id="tiKind">${TAX_ITEM_KINDS.map(([k, l]) => `<option value="${k}" ${k === kind ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>
         <label class="field">Date<input type="date" id="tiDate" value="${ed?.date || ''}"></label>
-        ${kind === 'residence' ? `<label class="field">Province<select id="tiProv">${['BC', 'AB'].map((p) => `<option value="${p}" ${(ed?.province || 'BC') === p ? 'selected' : ''}>${PROVINCES[p]}</option>`).join('')}</select></label>`
+        ${kind === 'residence' ? `<label class="field">Province<select id="tiProv">${Object.keys(PROVINCES).map((p) => `<option value="${p}" ${(ed?.province || state.data.users.find((u) => u.id === filer.id)?.province || 'BC') === p ? 'selected' : ''}>${PROVINCES[p]}</option>`).join('')}</select></label>`
           : kind === 'moving_vehicle' ? `<label class="field">Distance (km)<input type="number" id="tiKm" min="0" step="1" value="${ed?.km ?? ''}"></label><label class="field">CRA rate per km<input type="number" id="tiRate" min="0" step="0.005" value="${ed?.rate ?? ''}" placeholder="from canada.ca"></label>`
           : `<label class="field">Amount<input type="number" id="tiAmt" min="0" step="0.01" value="${ed?.tx_id && !ed.amount ? '' : ed?.amount ?? ''}" placeholder="or pick a transaction"></label>
              <label class="field">Or from a transaction<select id="tiTx"><option value="">None</option>${yearTx.map((t) => `<option value="${t.id}" ${ed?.tx_id === t.id ? 'selected' : ''}>${fmtDate(t.date, { month: 'short', day: 'numeric' })} · ${esc(t.description.slice(0, 40))} · ${m2(t.amount)}</option>`).join('')}</select></label>`}
@@ -1832,13 +1875,15 @@ function taxCard(filer, year) {
       <div class="grid-2"><div>
       <div class="table-wrap"><table><tbody>
         ${row(`Net business income${p.projected ? ' (projected for the full year)' : ''}`, m2(E.net), p.projected ? `${m2(p.net)} so far, with data up to ${fmtDate(p.asOf)}` : '')}
-        ${row('CPP, both halves', m2(E.cpp.total), 'Self-employed people pay the employee and employer share. Part of it is deducted from income below, the rest is a credit.')}
-        ${row('Less: CPP deduction', `−${m2(E.cpp.deduction)}`)}
+        ${row(`${E.pension || 'CPP'}, both halves`, m2(E.cpp.total), 'Self-employed people pay the employee and employer share. Part of it is deducted from income below, the rest is a credit.')}
+        ${row(`Less: ${E.pension || 'CPP'} deduction`, `−${m2(E.cpp.deduction)}`)}
+        ${E.qpip?.total ? row('QPIP premium (Quebec parental insurance)', m2(E.qpip.total)) + row('Less: QPIP deduction', `−${m2(E.qpip.deduction)}`) : ''}
         ${D.fhsa ? row('Less: FHSA', `−${m2(D.fhsa)}`) : ''}${D.rrsp ? row('Less: RRSP', `−${m2(D.rrsp)}`) : ''}${D.moving ? row('Less: moving expenses', `−${m2(D.moving)}`) : ''}
         ${row('Taxable income', `<b>${m2(E.taxable)}</b>`, '', 'total')}
-        ${row('Federal tax', m2(E.federal), [E.tuitionUsed ? `After using ${m2(E.tuitionUsed)} of unused tuition${E.tuitionLeft ? ` (${m2(E.tuitionLeft)} left for later years)` : ''}` : '', E.studentCredit >= 0.5 ? `Federal and provincial tax are ${m2(E.studentCredit)} lower for ${m2(E.studentInterest)} of student loan interest${p.projected ? ' (expected for the year)' : ''}` : ''].filter(Boolean).join('. '))}
-        ${E.provincial.map((x) => row(`${PROVINCES[x.province] || x.province} tax`, m2(x.tax), E.provincial.length > 1 ? `${pct(x.share)} of business income earned while the office was there` : '')).join('')}
-        ${row('CPP', m2(E.cpp.total))}
+        ${row('Federal tax', m2(E.federal), [E.abatement ? `After the 16.5% Quebec abatement (${m2(E.abatement)})` : '', E.tuitionUsed ? `After using ${m2(E.tuitionUsed)} of unused tuition${E.tuitionLeft ? ` (${m2(E.tuitionLeft)} left for later years)` : ''}` : '', E.studentCredit >= 0.5 ? `Federal and provincial tax are ${m2(E.studentCredit)} lower for ${m2(E.studentInterest)} of student loan interest${p.projected ? ' (expected for the year)' : ''}` : ''].filter(Boolean).join('. '))}
+        ${E.provincial.map((x) => row(`${PROVINCES[x.province] || x.province} tax`, m2(x.tax), [E.provincial.length > 1 ? `${pct(x.share)} of business income earned while the office was there` : '', x.surtax || x.healthPremium ? `Includes ${m2(x.surtax || 0)} Ontario surtax and ${m2(x.healthPremium || 0)} Ontario Health Premium` : ''].filter(Boolean).join('. '))).join('')}
+        ${row(E.pension || 'CPP', m2(E.cpp.total))}
+        ${E.qpip?.total ? row('QPIP', m2(E.qpip.total)) : ''}
         ${row('Total for the year', `<b>${m2(E.total)}</b>`, '', 'total')}
         ${E.instalments ? row('Already paid (instalments)', `−${m2(E.instalments)}`) : ''}
         ${row(`Left to pay by Apr 30, ${year + 1}`, `<b>${m2(E.owing)}</b>`, '', 'total')}
@@ -1851,7 +1896,8 @@ function taxCard(filer, year) {
         ${instalmentNote(filer, year)}
         ${p.missingTuition ? '<p class="notice">Got unused tuition? Add "Unused tuition carried in" above, from your last notice of assessment. It can cut your federal tax a lot.</p>' : ''}
         ${p.tuitionStale ? `<p class="notice">The unused tuition on file is from ${p.personal.tuition.year}. Add this year's amount from your latest notice of assessment; until then it isn't counted.</p>` : ''}
-        <p class="meta">Counts federal and provincial tax and CPP on business income, the FHSA, RRSP and moving costs listed above, unused federal tuition, and interest on student loans from the Loans page. Leaves out other income (interest, investments), other credits, and the B.C. low-income reduction, so the real figure can differ by a few hundred dollars.</p>
+        ${(E.notes || []).map((n) => `<p class="meta">${esc(n)}</p>`).join('')}
+        <p class="meta">Counts federal and provincial tax and CPP (QPP in Quebec) on business income, the FHSA, RRSP and moving costs listed above, unused federal tuition, and interest on student loans from the Loans page. Leaves out other income (interest, investments), other credits, and low-income reductions, so the real figure can differ by a few hundred dollars.</p>
       </div></div>
     </div>`;
 }
@@ -1951,7 +1997,7 @@ function renderBusiness() {
   const shown = B.eachShare ? rows : [...rows.filter((r) => !r.share), ...Object.values(rows.filter((r) => r.share).reduce((g, r) => {
     const k = r.what; const x = g[k] || (g[k] = { ...r, date: r.date, vendor: '', amount: 0, deductible: 0, n: 0, receiptId: null });
     x.amount += r.amount; x.deductible = Math.round((x.deductible + r.deductible) * 100) / 100; x.n++; x.vendor = `${x.n} payment${x.n === 1 ? '' : 's'}`; return g; }, {}))].sort((a, b) => (a.share ? 1 : 0) - (b.share ? 1 : 0) || a.date.localeCompare(b.date));
-  const typeLabel = (r) => (r.type === 'capital' ? `Capital · ${esc(classLabel(r.cls))}` : r.type === 'home' ? '9945 · Business-use-of-home' : `${r.line} · ${esc(lineLabel(r.line))}`);
+  const typeLabel = (r) => (r.type === 'capital' ? `Capital · ${esc(classLabel(r.cls))}` : r.type === 'home' ? `${taxOn() ? '9945 · ' : ''}Business-use-of-home` : `${taxOn() ? `${r.line} · ` : ''}${esc(lineLabel(r.line))}`);
   el.innerHTML = `
     <div class="card no-print-controls">
       <div class="section-title"><div><h2>Business purchases</h2><p>Everything you've marked as a business expense or capital purchase: on a transaction (Edit → For your business?) or on a single receipt item.</p></div></div>
@@ -1967,7 +2013,7 @@ function renderBusiness() {
         <p class="btn-row"><button type="button" class="btn" id="bzCsv">Download CSV</button> <button type="button" class="btn primary" id="bzPrint">Print / save as PDF</button></p>
       </div>
     </div>
-    ${filer ? `<div class="card no-print-controls" id="bzAccountant">
+    ${filer && taxOn() ? `<div class="card no-print-controls" id="bzAccountant">
       <div class="section-title"><div><h2>For your accountant · ${esc(filer.display_name)} · ${B.year}</h2><p>One zip file with everything for the ${B.year} return: a summary PDF (the business statement, equipment write-offs, GST and personal items like FHSA, moving and donations), the business purchases and income as spreadsheets, and every document and receipt photo that backs them up. Pick the person and tax year above.</p></div></div>
       <p class="btn-row"><a class="btn primary" href="/api/accountant.zip?person=${filer.id}&amp;year=${B.year}" download>Download for my accountant</a></p>
       <p class="meta">It's made on ${d.desktop ? 'this computer' : 'your NAS'} when you click, and nothing is sent anywhere else. Look it over before you pass it on: it includes the files linked to these purchases.</p>
@@ -1985,7 +2031,7 @@ function renderBusiness() {
       ${rows.some((r) => r.txId && docsFor(r.txId).length) ? `<p class="meta">Documents on file: ${rows.filter((r) => r.txId).flatMap((r) => docsFor(r.txId).map((d) => `<a href="/api/documents/${d.id}/file" target="_blank" rel="noopener">${esc(d.title)}</a> (${esc(r.vendor)})`)).join(' · ')}</p>` : ''}
       ${B.photos ? `<div class="print-only receipt-photos">${[...new Set(rows.map((r) => r.receiptId).filter(Boolean))].map((id) => `<figure><img src="/api/receipts/${id}/image" alt=""><figcaption>Receipt #${id}</figcaption></figure>`).join('')}${rows.flatMap((r) => (r.txId ? docsFor(r.txId) : [])).filter((d) => d.mime && d.mime.startsWith('image/')).map((d) => `<figure><img src="/api/documents/${d.id}/file" alt=""><figcaption>${esc(d.title)}</figcaption></figure>`).join('')}</div>` : ''}
     </div>
-    <div class="card no-print-controls">
+    <div class="card no-print-controls ca-tax">
       <div class="section-title"><div><h2>Tax year ${S.year}: numbers to fill in${scopeName ? ` · ${esc(scopeName)}` : ''}</h2><p>For the T2125 (self-employed income) and your return. This organises your numbers; it isn't tax advice, so check the line numbers against the current form or with your accountant.</p></div></div>
       <div class="grid-2">
         <div>
@@ -2029,7 +2075,7 @@ function renderBusiness() {
         </div>
       </div>
     </div>
-    ${filer ? gstCard(filer, B.year) + personalCard(filer, B.year) + taxCard(filer, B.year) + checklistCard(filer, B.year) : ''}`;
+    ${filer && taxOn() ? gstCard(filer, B.year) + personalCard(filer, B.year) + taxCard(filer, B.year) + checklistCard(filer, B.year) : ''}`;
   const set = (k, v) => { B[k] = v; renderBusiness(); };
   if ($('#bzEntity')) $('#bzEntity').onchange = (e) => { B.person = null; set('entity', e.target.value ? +e.target.value : null); };
   if ($('#bzPerson')) $('#bzPerson').onchange = (e) => { B.entity = null; set('person', e.target.value ? +e.target.value : null); };
@@ -2041,7 +2087,7 @@ function renderBusiness() {
   $('#bzAddContract').onclick = () => openDoc(null, { kind: 'contract', entity: B.entity });
   $$('#bzContracts [data-doc]', el).forEach((b) => (b.onclick = () => openDoc(+b.dataset.doc)));
   bindEquipment(B.entity);
-  if (filer) { bindPersonal(filer, B.year); bindGst(filer, B.year); }
+  if (filer && taxOn()) { bindPersonal(filer, B.year); bindGst(filer, B.year); }
   $('#bzPhotos').onchange = (e) => set('photos', e.target.checked);
   $$('[data-rc]', el).forEach((b) => (b.onclick = () => openReceipt(+b.dataset.rc)));
   $('#bzPrint').onclick = () => window.print();
@@ -2075,6 +2121,18 @@ function renderSettings() {
     <p style="margin-top:8px"><input id="new-${kind}" placeholder="New ${kind} category" aria-label="New category"> <button class="btn small" data-newcat="${kind}">Add</button></p>`;
   $('#tab-settings').innerHTML = `
     <div class="grid-2">
+    <div class="card"><h2>Money and tax</h2>
+      <div class="form-grid" style="margin-top:10px">
+        <label class="field">Budget currency<select id="homeCur">${currencyOptions(S.currency || 'CAD')}</select><small>Every total and budget is in this.</small></label>
+        <label class="field">I usually pay in<select id="myCur"><option value="">The budget currency</option>${currencyOptions(d.users.find((u) => u.id === state.me.id)?.currency || '')}</select><small>New purchases and scanned receipts start in this. Change it when you travel; the app converts to the budget currency.</small></label>
+      </div>
+      <label class="check" style="margin-top:12px"><input type="checkbox" id="caTax" ${taxOn() ? 'checked' : ''}> Canadian tax help</label>
+      <p class="meta">Tax estimates and what to set aside, GST/HST, the forms to fill in and the zip for your accountant. Turn it off if Canadian taxes don't apply to you; business purchase reports stay.</p>
+      ${taxOn() ? `      <h3 style="margin-top:14px">Your province or territory</h3>
+      <p class="meta">Picks the provincial tax form and sales tax notes. Only the province is stored, not your address.</p>
+      <p><select id="myProvince" aria-label="Province or territory"><option value="">Not set</option>${Object.entries(PROVINCES).map(([k, n]) => `<option value="${k}" ${d.users.find((u) => u.id === state.me.id)?.province === k ? 'selected' : ''}>${n}</option>`).join('')}</select>
+        ${d.users.filter((u) => u.id !== state.me.id).map((u) => `<span class="meta" style="display:block;margin-top:4px">${esc(u.display_name)}: ${u.province ? PROVINCES[u.province] : 'not set'} (they set their own)</span>`).join('')}</p>` : ''}
+    </div>
       <div class="card"><h2>Tithe</h2><p>Worked out on income in categories marked "Earned". Giving = expenses in categories marked "Giving".</p>
         <div class="form-grid" style="margin-top:10px"><label class="field">Tithe %<input type="number" step="0.5" min="0" max="100" id="tithePct" value="${(S.tithePct * 100).toFixed(1).replace(/\.0$/, '')}"></label></div></div>
       <div class="card"><h2>Your car</h2><p>For Wrapped: how far the year's gas would take you. The fuel use is the combined L/100 km on the car's rating.</p>
@@ -2116,10 +2174,6 @@ function renderSettings() {
       </tbody></table></div>` : '<p class="meta">None yet. Add one, e.g. "My contracting".</p>'}
       <p style="margin-top:8px"><input id="newEnt" placeholder="New business" aria-label="New business"> <select id="newEntOwner" aria-label="Whose">${userOpts(state.me.id, 'Nobody')}</select> <button class="btn small" id="addEnt">Add</button></p>
       <p class="meta">Then pick, under Income categories below, which income is business income for each.</p>
-      <h3 style="margin-top:14px">Your province</h3>
-      <p class="meta">Picks the provincial tax form and sales tax notes. Only the province is stored, not your address.</p>
-      <p><select id="myProvince" aria-label="Province"><option value="">Not set</option>${Object.entries(PROVINCES).map(([k, n]) => `<option value="${k}" ${d.users.find((u) => u.id === state.me.id)?.province === k ? 'selected' : ''}>${n}</option>`).join('')}</select>
-        ${d.users.filter((u) => u.id !== state.me.id).map((u) => `<span class="meta" style="display:block;margin-top:4px">${esc(u.display_name)}: ${u.province ? PROVINCES[u.province] : 'not set'} (they set their own)</span>`).join('')}</p>
       <h3 style="margin-top:14px">Working from home and part-business costs</h3>
       <p class="meta">Count part of a whole category: e.g. 10% of Rent and Utilities if your office is 10% of your home (business-use-of-home, line 9945), or 50% of Internet (line 9220). Every purchase in the category is counted at that share.</p>
       ${(d.shares || []).length ? `<div class="table-wrap"><table class="cats"><thead><tr>${(d.entities || []).length > 1 ? '<th class="left">Business</th>' : ''}<th class="left">Category</th><th>Business share</th><th class="left">When</th><th class="left">Goes on</th><th></th></tr></thead><tbody>
@@ -2182,7 +2236,13 @@ function renderSettings() {
     act(async () => { await patch(`/api/entities/${id}`, { [f]: f === 'owner' ? (inp.value ? +inp.value : null) : inp.value }); await reload(); }, 'Saved');
   }));
   $$('[data-entdel]').forEach((b) => (b.onclick = () => confirm('Delete this business? Purchases marked for it stay marked as business, just not under any business.') && act(async () => { await api(`/api/entities/${b.closest('tr').dataset.entid}`, { method: 'DELETE' }); await reload(); }, 'Deleted')));
-  $('#myProvince').onchange = (e) => act(async () => { await patch('/api/me', { province: e.target.value || null }); await reload(); }, 'Saved');
+  if ($('#myProvince')) $('#myProvince').onchange = (e) => act(async () => { await patch('/api/me', { province: e.target.value || null }); await reload(); }, 'Saved');
+  $('#homeCur').onchange = (e) => {
+    if (!confirm(`Show the budget in ${e.target.value}? Amounts already entered aren't converted: change this before you add much.`)) { e.target.value = S.currency || 'CAD'; return; }
+    act(async () => { await post('/api/settings', { currency: e.target.value }); await reload(); }, 'Saved');
+  };
+  $('#myCur').onchange = (e) => act(async () => { await patch('/api/me', { currency: e.target.value || null }); await reload(); }, 'Saved');
+  $('#caTax').onchange = (e) => act(async () => { await post('/api/settings', { canadaTax: e.target.checked }); state.biz = null; await reload(); }, 'Saved');
   $('#shAdd').onclick = () => act(async () => { await post('/api/shares', { entity: $('#shEnt') ? +$('#shEnt').value : (d.entities || [])[0]?.id ?? null, category_id: +$('#shCat').value, pct: +$('#shPct').value, line: $('#shLine').value, from_date: $('#shFrom').value || null, to_date: $('#shTo').value || null }); await reload(); }, 'Saved');
   $$('[data-sharedel]').forEach((b) => (b.onclick = () => act(async () => { await api(`/api/shares/${b.dataset.sharedel}`, { method: 'DELETE' }); await reload(); }, 'Removed')));
   $('#addEnt').onclick = () => { const name = $('#newEnt').value.trim(); if (name) act(async () => { await post('/api/entities', { name, owner: $('#newEntOwner').value ? +$('#newEntOwner').value : null }); await reload(); }, 'Added'); };

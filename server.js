@@ -13,6 +13,8 @@ const D = require('./lib/db');
 const I = require('./lib/importers');
 const R = require('./lib/receipts');
 const DOC = require('./lib/documents');
+const FX = require('./lib/fx');
+const PROVINCE_CODES = ['AB', 'BC', 'MB', 'NB', 'NL', 'NS', 'NT', 'NU', 'ON', 'PE', 'QC', 'SK', 'YT'];
 const { bad } = D;
 
 const PORT = +process.env.PORT || 8080;
@@ -163,7 +165,7 @@ function cleanTaxItem(b) {
   const year = b.year == null || b.year === '' ? (date ? +date.slice(0, 4) : NaN) : Number(b.year);
   if (!(Number.isInteger(year) && year >= 2000 && year <= 2100)) throw bad('Pick the tax year');
   const province = kind === 'residence' ? String(b.province || '') : null;
-  if (kind === 'residence' && !['AB', 'BC'].includes(province)) throw bad('Only BC and Alberta for now');
+  if (kind === 'residence' && !PROVINCE_CODES.includes(province)) throw bad('Pick a province or territory');
   const num = (v, what, dp = 2) => { if (v == null || v === '') return null; const n = Math.round(Number(v) * 10 ** dp) / 10 ** dp; if (!(n >= 0) || !Number.isFinite(n)) throw bad(`${what} must be a positive number`); return n; };
   const km = kind === 'moving_vehicle' ? num(b.km, 'Distance') : null, rate = kind === 'moving_vehicle' ? num(b.rate, 'Rate per km', 4) : null;
   let amount = kind === 'residence' ? null : num(b.amount, 'Amount');
@@ -217,13 +219,13 @@ function loadAll(user) {
     desktop: DESKTOP,
     me: user,
     version: VERSION,
-    users: db.prepare('SELECT id, username, display_name, province FROM users ORDER BY id').all(),
+    users: db.prepare('SELECT id, username, display_name, province, currency FROM users ORDER BY id').all(),
     shares: db.prepare('SELECT * FROM biz_shares ORDER BY id').all(),
     assets: db.prepare('SELECT * FROM biz_assets ORDER BY date, id').all(),
     taxItems: db.prepare('SELECT * FROM tax_items ORDER BY year, date, id').all(),
-    settings: D.getSettings(db),
+    settings: (({ fxRates, ...s }) => s)(D.getSettings(db)),
     categories: db.prepare('SELECT * FROM categories ORDER BY kind, sort, name').all(),
-    transactions: withShopKey(db.prepare('SELECT id, date, description, amount, kind, category_id, note, account, reimb_from, reimb_amount, reimb_suggested, biz, biz_entity, biz_pct, biz_project, biz_tax, biz_class, life_years, split_of, source, import_id, version, created_by, updated_by, updated_at FROM transactions ORDER BY date DESC, id DESC').all()),
+    transactions: withShopKey(db.prepare('SELECT id, date, description, amount, kind, category_id, note, account, reimb_from, reimb_amount, reimb_suggested, biz, biz_entity, biz_pct, biz_project, biz_tax, biz_class, life_years, orig_amount, orig_currency, fx_rate, split_of, source, import_id, version, created_by, updated_by, updated_at FROM transactions ORDER BY date DESC, id DESC').all()),
     shopNames: db.prepare('SELECT key, name FROM shop_names ORDER BY key').all(),
     loans: db.prepare('SELECT * FROM loans ORDER BY closed, id').all(),
     priceItems: db.prepare('SELECT store, item, product, unit, size, ignore FROM price_items').all(),
@@ -259,6 +261,18 @@ function cleanTx(b, partial) {
   }
   if ('biz_class' in b) t.biz_class = b.biz_class ? String(b.biz_class).slice(0, 10) : null;
   if ('life_years' in b) { const v = b.life_years === '' || b.life_years == null ? null : Number(b.life_years); if (v != null && !(v >= 0 && v <= 50)) throw bad('Years it lasts must be between 0 and 50'); t.life_years = v; }
+  // paid in another currency: the budget amount is worked out here from what was paid and the rate, so they always agree
+  if ('orig_currency' in b) {
+    const home = D.getSettings(db).currency;
+    if (!b.orig_currency || b.orig_currency === home) { t.orig_currency = null; t.orig_amount = null; t.fx_rate = null; }
+    else {
+      if (!FX.isCode(b.orig_currency)) throw bad('Currencies are three-letter codes, like CAD or EGP');
+      const amt = Math.round(Number(b.orig_amount) * 100) / 100, fx = Number(b.fx_rate);
+      if (!Number.isFinite(amt)) throw bad(`Amount in ${b.orig_currency} must be a number`);
+      if (!(fx > 0 && fx < 1e6)) throw bad('The exchange rate must be a positive number');
+      Object.assign(t, { orig_currency: b.orig_currency, orig_amount: amt, fx_rate: fx, amount: Math.round(amt * fx * 100) / 100 });
+    }
+  }
   return t;
 }
 
@@ -497,10 +511,19 @@ async function api(req, res, p, user) {
     return send(res, 200, { ok: true });
   }
 
+  // today's exchange rate between two currencies, for a purchase made abroad
+  if (p === '/api/fx' && m === 'GET') {
+    try {
+      return send(res, 200, await FX.rate({ from: new URL(req.url, 'http://x').searchParams.get('from'), to: new URL(req.url, 'http://x').searchParams.get('to') || D.getSettings(db).currency,
+        get: () => D.getSettings(db).fxRates || null, set: (v) => D.setSetting(db, 'fxRates', v) }));
+    } catch (e) { return send(res, e.status || 500, { error: e.message }); }
+  }
   if (p === '/api/settings' && m === 'POST') {
     const b = await json(req);
     if ('tithePct' in b) { const v = Number(b.tithePct); if (!(v >= 0 && v <= 1)) throw bad('Tithe must be between 0 and 100%'); D.setSetting(db, 'tithePct', v); }
     if ('groceryBudget' in b) { const v = b.groceryBudget === null || b.groceryBudget === '' ? null : Number(b.groceryBudget); if (v !== null && !(v >= 0 && v < 1e6)) throw bad('Grocery budget must be a positive number'); D.setSetting(db, 'groceryBudget', v); }
+    if ('currency' in b) { if (!FX.isCode(b.currency)) throw bad('Currencies are three-letter codes, like CAD or EGP'); D.setSetting(db, 'currency', b.currency); }
+    if ('canadaTax' in b) D.setSetting(db, 'canadaTax', !!b.canadaTax);
     if ('treatPct' in b) { const v = Number(b.treatPct); if (!(v >= 0 && v <= 1)) throw bad('Treats must be between 0 and 100%'); D.setSetting(db, 'treatPct', v); }
     // settle up with someone: everything with them on or before this date counts as squared (null clears it)
     if (b.settle && typeof b.settle === 'object') {
@@ -605,7 +628,8 @@ async function api(req, res, p, user) {
   // which province a person files in (sets the provincial form and sales tax notes)
   if (p === '/api/me' && m === 'PATCH') {
     const b = await json(req);
-    if ('province' in b) { if (b.province && !['BC', 'AB'].includes(b.province)) throw bad('Only BC and Alberta for now'); db.prepare('UPDATE users SET province = ? WHERE id = ?').run(b.province || null, user.id); }
+    if ('province' in b) { if (b.province && !PROVINCE_CODES.includes(b.province)) throw bad('Pick a province or territory'); db.prepare('UPDATE users SET province = ? WHERE id = ?').run(b.province || null, user.id); }
+    if ('currency' in b) { if (b.currency && !FX.isCode(b.currency)) throw bad('Currencies are three-letter codes, like CAD or EGP'); db.prepare('UPDATE users SET currency = ? WHERE id = ?').run(b.currency || null, user.id); }
     return send(res, 200, { ok: true });
   }
   // part of a whole category counted as a business cost
@@ -757,7 +781,25 @@ async function api(req, res, p, user) {
   if (mm && !mm[2] && m === 'DELETE') { DOC.remove(db, DOC_DIR, +mm[1], user.id); return send(res, 200, { ok: true }); }
 
   if (p === '/api/receipts' && m === 'GET') return send(res, 200, R.list(db).slice(0, 100));
-  if (p === '/api/receipts' && m === 'POST') return send(res, 200, R.create(db, RECEIPT_DIR, await json(req, 25e6), user.id));
+  if (p === '/api/receipts' && m === 'POST') {
+    const b = await json(req, 25e6);
+    // a receipt from abroad: amounts are converted to the budget's currency here, and the originals kept
+    const home = D.getSettings(db).currency;
+    if (b.currency && b.currency !== home) {
+      if (!FX.isCode(b.currency)) throw bad('Currencies are three-letter codes, like CAD or EGP');
+      let rate = Number(b.fx_rate);
+      if (!(rate > 0)) {
+        try { rate = (await FX.rate({ from: b.currency, to: home, get: () => D.getSettings(db).fxRates || null, set: (v) => D.setSetting(db, 'fxRates', v) })).rate; }
+        catch (e) { return send(res, e.status || 503, { error: e.message }); }
+      }
+      const conv = (n) => (n == null || n === '' || !Number.isFinite(Number(n)) ? n : Math.round(Number(n) * rate * 100) / 100);
+      const orig = b.total == null || b.total === '' ? null : Math.round(Number(b.total) * 100) / 100;
+      b.fx = { currency: b.currency, orig_total: Number.isFinite(orig) ? orig : null, rate };
+      b.total = conv(b.total);
+      if (Array.isArray(b.items)) b.items = b.items.map((i) => ({ ...i, amount: conv(i.amount) }));
+    } else delete b.fx;
+    return send(res, 200, R.create(db, RECEIPT_DIR, b, user.id));
+  }
   if (p === '/api/receipts/resort' && m === 'POST') return send(res, 200, R.resortOther(db, user.id));
   mm = p.match(/^\/api\/receipts\/(\d+)\/cash$/);
   if (mm && m === 'POST') return send(res, 200, R.markCash(db, +mm[1], user.id, await json(req)));
@@ -854,7 +896,10 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/session' && req.method === 'GET') {
       refreshSetupCode();
       const local = DESKTOP && isLoopback(req.headers.host) && /^(::ffff:)?127\.|^::1$/.test(ip || '');
-      return send(res, 200, { user: D.sessionUser(db, token), needsSetup: !!setupCode, ...(local && setupCode ? { setupCode } : {}) });
+      const u = D.sessionUser(db, token);
+      // the phones show amounts in the budget's currency and start receipts in the one this person usually pays in
+      const money = u ? { currency: D.getSettings(db).currency, myCurrency: db.prepare('SELECT currency FROM users WHERE id = ?').get(u.id)?.currency || null } : {};
+      return send(res, 200, { user: u, needsSetup: !!setupCode, ...money, ...(local && setupCode ? { setupCode } : {}) });
     }
     if (p === '/api/setup' && req.method === 'POST') {
       refreshSetupCode();

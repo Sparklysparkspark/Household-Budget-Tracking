@@ -6,7 +6,7 @@
 // from the line itself ("BUTTER 454G", "5 DOZ EGGS"), or it stays unknown and the app asks.
 
 // median: shared with finance.js (every list given to it here has at least one price)
-import { median } from './finance.js?v=23';
+import { median } from './finance.js?v=24';
 
 const DAY = 864e5;
 const days = (a, b) => Math.abs(new Date(`${a}T12:00:00Z`) - new Date(`${b}T12:00:00Z`)) / DAY;

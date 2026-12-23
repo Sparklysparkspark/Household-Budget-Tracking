@@ -38,7 +38,7 @@ struct PairingCode: Codable {
     }
 }
 struct PairResult: Codable { struct User: Codable { let display_name: String }; let user: User }
-struct SessionInfo: Codable { struct User: Codable { let display_name: String }; let user: User? }
+struct SessionInfo: Codable { struct User: Codable { let display_name: String }; let user: User?; var currency: String? = nil; var myCurrency: String? = nil }
 
 enum ApiError: LocalizedError {
     case server(String), notSignedIn, badURL, queued
@@ -308,6 +308,15 @@ final class Api: ObservableObject {
 
     /// Signed in? Someone signed in before shows straight away; the server is asked in the background,
     /// and when it can't be reached they stay signed in with what's saved on the phone.
+    /// The budget's currency, and the one this person usually pays in (both set on the website, learned at sign-in).
+    nonisolated static var homeCurrency: String { UserDefaults.standard.string(forKey: "homeCurrency") ?? "CAD" }
+    nonisolated static var myCurrency: String { UserDefaults.standard.string(forKey: "myCurrency") ?? homeCurrency }
+    /// Read Arabic on receipts. Off unless turned on, or this person usually pays in a currency where receipts are often in Arabic.
+    nonisolated static var readArabic: Bool {
+        if let v = UserDefaults.standard.object(forKey: "readArabic") as? Bool { return v }
+        return ["EGP", "SAR", "AED", "QAR", "KWD", "BHD", "OMR", "JOD", "LBP", "MAD", "DZD", "TND", "IQD", "SYP", "YER", "LYD", "SDG"].contains(myCurrency)
+    }
+
     func checkSession() async {
         if demo { userName = "Alex (demo)"; link = .online; return }
         guard base != nil else { link = .offline; return }
@@ -316,6 +325,7 @@ final class Api: ObservableObject {
             let s = try JSONDecoder().decode(SessionInfo.self, from: try await request("/api/session"))
             userName = s.user?.display_name
             UserDefaults.standard.set(userName, forKey: "userName")
+            if s.user != nil, let c = s.currency { UserDefaults.standard.set(c, forKey: "homeCurrency"); UserDefaults.standard.set(s.myCurrency, forKey: "myCurrency") }
             if userName != nil { await learnAddresses() }
         } catch where Self.isUnreachable(error) {
             // away from home: stay "signed in" with what was saved, so the saved numbers and scanning still work
@@ -409,6 +419,7 @@ final class Api: ObservableObject {
         ]
         if let d = parsed.date { body["date"] = Self.day.string(from: d) }
         if let t = parsed.total { body["total"] = t }
+        if let c = parsed.currency, c != Self.homeCurrency { body["currency"] = c } // converted on the server
         if let image { body["image"] = image.base64EncodedString() }
         let data = try JSONSerialization.data(withJSONObject: body)
         if demo { return try JSONDecoder().decode(UploadResult.self, from: try await request("/api/receipts", method: "POST", body: data)) }

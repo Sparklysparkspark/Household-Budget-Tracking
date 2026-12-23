@@ -11,6 +11,10 @@ enum OCR {
         request.recognitionLevel = .accurate
         request.usesLanguageCorrection = false // item codes and abbreviations aren't words
         request.recognitionLanguages = ["en-US", "fr-CA"]
+        // Arabic (iOS 18 and later) is read alongside English: receipts there are often in both
+        if Api.readArabic, let langs = try? request.supportedRecognitionLanguages(), langs.contains("ar-SA") {
+            request.recognitionLanguages = ["ar-SA", "en-US"]
+        }
         let handler = VNImageRequestHandler(cgImage: cg, orientation: image.cgOrientation)
         try handler.perform([request])
         let obs = (request.results ?? []).compactMap { o -> (box: CGRect, text: String)? in

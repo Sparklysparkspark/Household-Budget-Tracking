@@ -165,7 +165,7 @@ test('businesses, province, part-business shares', async () => {
   assert.equal((await req('/api/shares', { method: 'POST', body: { entity: e.body.id, category_id: cat.body.id, pct: 12, line: '9945' } })).status, 200); // updates
   assert.equal((await req('/api/shares', { method: 'POST', body: { category_id: cat.body.id, pct: 150, line: '9945' } })).status, 400);
   assert.equal((await req('/api/me', { method: 'PATCH', body: { province: 'AB' } })).status, 200);
-  assert.equal((await req('/api/me', { method: 'PATCH', body: { province: 'ON' } })).status, 400);
+  assert.equal((await req('/api/me', { method: 'PATCH', body: { province: 'XX' } })).status, 400);
   let d = (await req('/api/data')).body;
   assert.deepEqual(d.shares.map((s) => s.pct), [12]);
   assert.equal(d.users[0].province, 'AB');
@@ -415,7 +415,7 @@ test('personal tax items: add, check, edit, remove', async () => {
   assert.equal((await add({ amount: -5 })).status, 400);
   assert.equal((await add({ amount: null })).status, 400);    // needs an amount or a transaction
   assert.equal((await add({ kind: 'residence', date: null, province: 'BC' })).status, 400);
-  assert.equal((await add({ kind: 'residence', province: 'ON' })).status, 400);
+  assert.equal((await add({ kind: 'residence', province: 'XX' })).status, 400);
   const car = await add({ kind: 'moving_vehicle', amount: null, km: 730, rate: 0.6 });
   assert.equal(car.body.amount, 438);                          // km × rate
   assert.equal((await add({ kind: 'moving_vehicle', amount: null, km: 730, rate: 0.565 })).body.amount, 412.45); // rates go to a tenth of a cent
@@ -798,6 +798,66 @@ test('receipt item business lines are kept; bad input gets a 400 or 403, not a s
   assert.equal((await req(`/api/transactions/${t}/split`, { method: 'POST', body: { parts: [{ amount: -5 }] } })).status, 400);
   assert.equal((await req(`/api/transactions/${t}/split`, { method: 'POST', body: { parts: [{ amount: 10, reimb_from: 'Sam', reimb_amount: 20 }] } })).status, 400);
   await req(`/api/transactions/${t}`, { method: 'DELETE' });
+});
+
+test('purchases in another currency, currency settings, tax switch', async () => {
+  const t = await req('/api/transactions', { method: 'POST', body: { date: '2026-10-01', description: 'Cairo market', amount: 0, kind: 'expense', orig_currency: 'EGP', orig_amount: 1000, fx_rate: 0.028 } });
+  assert.equal(t.status, 200);
+  let row = (await req('/api/data')).body.transactions.find((x) => x.id === t.body.id);
+  assert.deepEqual([row.amount, row.orig_amount, row.orig_currency, row.fx_rate], [28, 1000, 'EGP', 0.028]);
+  // splitting keeps the currency, each part with its share of what was paid there
+  const sp = await req(`/api/transactions/${t.body.id}/split`, { method: 'POST', body: { parts: [{ amount: 7 }] } });
+  assert.equal(sp.status, 200);
+  const d = (await req('/api/data')).body.transactions;
+  assert.deepEqual([d.find((x) => x.id === t.body.id).orig_amount, d.find((x) => x.split_of === t.body.id).orig_amount], [750, 250]);
+  // back to the budget's own currency clears the foreign details
+  const v = d.find((x) => x.id === t.body.id).version;
+  assert.equal((await req(`/api/transactions/${t.body.id}`, { method: 'PATCH', body: { patch: { amount: 21, orig_currency: null }, version: v } })).status, 200);
+  row = (await req('/api/data')).body.transactions.find((x) => x.id === t.body.id);
+  assert.deepEqual([row.amount, row.orig_currency, row.orig_amount], [21, null, null]);
+  assert.equal((await req('/api/transactions', { method: 'POST', body: { date: '2026-10-01', description: 'X', amount: 1, kind: 'expense', orig_currency: 'egp', orig_amount: 5, fx_rate: 1 } })).status, 400);
+  assert.equal((await req('/api/transactions', { method: 'POST', body: { date: '2026-10-01', description: 'X', amount: 1, kind: 'expense', orig_currency: 'EGP', orig_amount: 5, fx_rate: 0 } })).status, 400);
+  assert.equal((await req('/api/me', { method: 'PATCH', body: { currency: 'EGP' } })).status, 200);
+  assert.equal((await req('/api/me', { method: 'PATCH', body: { currency: 'pounds' } })).status, 400);
+  assert.equal((await req('/api/settings', { method: 'POST', body: { canadaTax: false } })).status, 200);
+  let data = (await req('/api/data')).body;
+  assert.equal(data.settings.canadaTax, false);
+  assert.equal(data.users[0].currency, 'EGP');
+  assert.equal(data.settings.fxRates, undefined);
+  await req('/api/settings', { method: 'POST', body: { canadaTax: true } });
+  await req('/api/me', { method: 'PATCH', body: { currency: null } });
+  for (const x of (await req('/api/data')).body.transactions.filter((x) => x.description === 'Cairo market' && x.split_of)) await req(`/api/transactions/${x.id}`, { method: 'DELETE' });
+  await req(`/api/transactions/${t.body.id}`, { method: 'DELETE' });
+});
+
+test('a receipt from abroad is converted, and paying cash keeps the original', async () => {
+  const r = await req('/api/receipts', { method: 'POST', body: { store: 'Cairo bakery', date: '2026-10-03', total: 500, currency: 'EGP', fx_rate: 0.028, items: [{ name: 'BREAD', amount: 200 }, { name: 'CHEESE', amount: 300 }] } });
+  assert.equal(r.status, 200);
+  assert.deepEqual([r.body.receipt.total, r.body.receipt.orig_total, r.body.receipt.currency, r.body.receipt.items.map((i) => i.amount)], [14, 500, 'EGP', [5.6, 8.4]]);
+  const cash = await req(`/api/receipts/${r.body.receipt.id}/cash`, { method: 'POST', body: {} });
+  assert.equal(cash.status, 200);
+  const t = (await req('/api/data')).body.transactions.find((x) => x.id === cash.body.txId);
+  assert.deepEqual([t.amount, t.orig_amount, t.orig_currency], [14, 500, 'EGP']);
+  assert.equal((await req('/api/receipts', { method: 'POST', body: { store: 'X', total: 5, currency: 'pounds' } })).status, 400);
+  await req(`/api/transactions/${t.id}`, { method: 'DELETE' });
+  await req(`/api/receipts/${r.body.receipt.id}`, { method: 'DELETE' });
+});
+
+test('exchange rates: cached for a day, used offline, typed when there are none', async () => {
+  const FX = require('../lib/fx');
+  let store = null, calls = 0;
+  const fetchImpl = async () => { calls++; return { ok: true, json: async () => ({ result: 'success', time_last_update_unix: 1797638400, rates: { USD: 1, CAD: 1.4, EGP: 50 } }) }; };
+  const io = { get: () => store, set: (v) => { store = v; }, fetchImpl };
+  const r = await FX.rate({ from: 'EGP', to: 'CAD', ...io });
+  assert.equal(r.rate, 0.028);
+  await FX.rate({ from: 'CAD', to: 'EGP', ...io });
+  assert.equal(calls, 1); // the list is kept
+  const offline = { ...io, fetchImpl: async () => { throw new Error('offline'); }, now: Date.now() + 2 * 864e5 };
+  assert.equal((await FX.rate({ from: 'EGP', to: 'CAD', ...offline })).stale, true);
+  store = null;
+  await assert.rejects(FX.rate({ from: 'EGP', to: 'CAD', ...offline }), (e) => e.status === 503);
+  await assert.rejects(FX.rate({ from: 'egp', to: 'CAD', ...io }), (e) => e.status === 400);
+  assert.equal((await FX.rate({ from: 'CAD', to: 'CAD', ...io })).rate, 1);
 });
 
 test('photos and PDFs go into a zip as they are', () => {

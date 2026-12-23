@@ -2,7 +2,7 @@
 // the left side (or ←) to go back, hold to pause. "See them all" lists every card on one page.
 
 import { scene } from './wrapped-fx.js?v=1';
-import { esc } from './finance.js?v=23';
+import { esc } from './finance.js?v=24';
 
 const STEP_MS = 9000;
 const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;

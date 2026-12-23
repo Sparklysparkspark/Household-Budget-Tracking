@@ -111,6 +111,17 @@ test('two computers and a phone share one budget; the service only ever holds lo
     assert.equal(A.actions.length, 1);
     assert.equal(B.actions.length, 0);
 
+    // the iPhone's way: the JSON not gzipped, and the photo as a separate locked file named by its hash
+    const photo = Buffer.from('fake jpeg bytes');
+    const sha = (await import('node:crypto')).createHash('sha256').update(photo).digest('hex');
+    assert.equal((await fetchImpl(`${SERVICE}/v1/blobs/${sha}`, { method: 'PUT', headers: { Authorization: `Bearer ${tokB}` }, body: SYNC.seal(key, photo) })).status, 200);
+    const plain = Buffer.from(JSON.stringify({ v: 1, device: 0, kind: 'changes', changes: [], actions: [{ type: 'receipt', id: 124 * 4096 + 9, image: sha, body: { store: 'Kiosk', total: 3 } }] }));
+    assert.equal((await fetchImpl(`${SERVICE}/v1/entries`, { method: 'POST', headers: { Authorization: `Bearer ${tokB}`, 'X-Kind': 'changes' }, body: SYNC.seal(key, plain) })).status, 200);
+    await A.eng.sync();
+    assert.equal(A.actions.length, 2);
+    assert.equal(A.actions[1].body.store, 'Kiosk');
+    assert.ok((await A.eng.blob(A.actions[1].image)).equals(photo));
+
     // signing out stops syncing; the budget stays on the computer
     await B.eng.signOut();
     assert.equal(B.eng.info().syncing, false);

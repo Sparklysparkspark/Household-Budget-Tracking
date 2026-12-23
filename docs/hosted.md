@@ -55,10 +55,17 @@ One random 256-bit household key. Every entry and blob is AES-256-GCM:
 
     byte 0: format version (1) | bytes 1-12: nonce | rest: ciphertext + 16-byte tag
 
-Entry plaintext is gzip(JSON):
+Entry plaintext is gzip(JSON), or the JSON as it is (phones; a reader tells them apart by the gzip magic bytes):
 
     { "v": 1, "device": <device id>, "kind": "changes", "changes": [ { "t": table, "k": key, "ts": clock, "d": row or null } ] }
     { "v": 1, "device": <device id>, "kind": "snapshot", "upTo": <last seq included>, "tables": { table: [rows] } }
+
+A phone doesn't change tables itself: it posts actions, which the household's main computer carries out
+(and whose results then sync as ordinary changes). A receipt:
+
+    { "v": 1, "device": <device id>, "kind": "changes", "changes": [],
+      "actions": [ { "type": "receipt", "id": <id from the phone's slot>, "account": <account id>,
+                     "image": <sha256 of the photo blob, optional>, "body": <the same JSON as POST /api/receipts, without the image> } ] }
 
 ### Key modes
 

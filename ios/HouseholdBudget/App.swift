@@ -58,6 +58,7 @@ struct LoginView: View {
     @State private var pairing = false
     // typed here and only used when Sign in is tapped, so background checks can't change it while typing
     @State private var address = UserDefaults.standard.string(forKey: "serverURL") ?? ""
+    @State private var hostedSheet = false
     var body: some View {
         NavigationStack {
             Form {
@@ -84,11 +85,54 @@ struct LoginView: View {
                     }.disabled(busy || username.isEmpty || password.isEmpty || address.isEmpty)
                 }
                 Section {
+                    Button { hostedSheet = true } label: { Label("Sign in to the hosted service", systemImage: "icloud.and.arrow.up") }
+                } header: { Text("No server of your own?") } footer: { Text("Sign in with the account your household's budget is shared through. Receipts you scan are locked on this phone and sent to your computer through the service.") }
+                Section {
                     Button { api.startDemo() } label: { Label("Try the demo", systemImage: "sparkles") }
                 } header: { Text("Just looking?") } footer: { Text("A made-up household's budget, so you can see what the app does before setting up your own. Nothing you do in the demo is saved.") }
             }
             .navigationTitle("Budget")
             .sheet(isPresented: $pairing) { PairView() }
+            .sheet(isPresented: $hostedSheet) { HostedLoginView() }
+        }
+    }
+}
+
+struct HostedLoginView: View {
+    @EnvironmentObject var api: Api
+    @Environment(\.dismiss) private var dismiss
+    @State private var service = UserDefaults.standard.string(forKey: "hostedService") ?? ""
+    @State private var email = ""
+    @State private var password = ""
+    @State private var error: String?
+    @State private var busy = false
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("Service address", text: $service).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+                } footer: { Text("The website you made your account on.") }
+                Section("Account") {
+                    TextField("Email", text: $email).textContentType(.username).keyboardType(.emailAddress).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    SecureField("Password", text: $password).textContentType(.password)
+                }
+                if let error { Section { Text(error).foregroundStyle(.red) } }
+                Section {
+                    Button(busy ? "Signing in…" : "Sign in") {
+                        busy = true; error = nil
+                        Task {
+                            do {
+                                UserDefaults.standard.set(service, forKey: "hostedService")
+                                try await api.signInHosted(service: service, email: email, password: password); dismiss()
+                            } catch { self.error = error.localizedDescription }
+                            busy = false
+                        }
+                    }.disabled(busy || service.isEmpty || email.isEmpty || password.isEmpty)
+                }
+            }
+            .navigationTitle("Hosted service")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
         }
     }
 }

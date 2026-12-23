@@ -150,8 +150,8 @@ struct AccountMenu: View {
     @State private var confirmSignOut = false
     var body: some View {
         Menu {
-            Text(api.demo ? "Trying the demo" : "Signed in as \(api.userName ?? "")")
-            if !api.demo { Button { addresses = true } label: { Label("Server addresses", systemImage: "network") } }
+            Text(api.demo ? "Trying the demo" : api.hosted ? "\(api.userName ?? "") · hosted service" : "Signed in as \(api.userName ?? "")")
+            if !api.demo && !api.hosted { Button { addresses = true } label: { Label("Server addresses", systemImage: "network") } }
             Toggle(isOn: Binding(get: { Api.readArabic }, set: { UserDefaults.standard.set($0, forKey: "readArabic") })) {
                 Label("Read Arabic receipts", systemImage: "character.book.closed")
             }

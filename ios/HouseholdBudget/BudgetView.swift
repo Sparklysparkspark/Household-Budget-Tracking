@@ -11,6 +11,8 @@ struct BudgetView: View {
             Group {
                 if api.demo {
                     WebPage(url: DemoBudget.siteURL, reloadToken: reloadToken, demo: true).id("demo")
+                } else if api.hosted {
+                    ContentUnavailableView("Your budget is on your computer", systemImage: "laptopcomputer", description: Text("With the hosted service, this phone sends receipts to your household's computer, which keeps the budget. Open the app there to see it."))
                 } else if let url = api.baseURL {
                     // live when the server answers; until then (or when it can't be reached) the copy saved on this phone
                     if api.link == .online {

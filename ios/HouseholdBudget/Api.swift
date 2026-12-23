@@ -73,6 +73,17 @@ final class Api: ObservableObject {
     @Published var sendingID: String?
     /// Trying the made-up demo budget instead of a real one.
     @Published var demo = UserDefaults.standard.bool(forKey: "demo")
+    /// Signed in to the hosted service rather than your own server: receipts go to the household's main computer.
+    @Published var hosted = Hosted.isOn
+
+    func signInHosted(service: String, email: String, password: String) async throws {
+        let s = try await Hosted.signIn(service: service, email: email, password: password)
+        // the phone can't see the budget's currency: receipts always say theirs, and the computer converts
+        if UserDefaults.standard.string(forKey: "myCurrency") == nil, let c = Locale.current.currency?.identifier { UserDefaults.standard.set(c, forKey: "myCurrency") }
+        hosted = true; userName = s.name; link = .online
+        UserDefaults.standard.set(s.name, forKey: "userName")
+        watch(true)
+    }
 
     func startDemo() {
         demo = true; UserDefaults.standard.set(true, forKey: "demo")
@@ -107,7 +118,10 @@ final class Api: ObservableObject {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(15))
                 guard let self, !Task.isCancelled else { return }
-                if self.link != .online {
+                if self.hosted {
+                    if !self.pending.isEmpty { await self.sendPending() }
+                    if await Hosted.check() == false { self.hostedEnded() } // password reset, or removed on the website
+                } else if self.link != .online {
                     if await self.probe(force: true) { await self.cameBack() }
                 } else if !self.pending.isEmpty { await self.sendPending() }
             }
@@ -126,7 +140,7 @@ final class Api: ObservableObject {
     /// about 3 seconds rather than after a long timeout. A recent answer is reused unless `force`.
     @discardableResult
     func probe(force: Bool = false) async -> Bool {
-        if demo { link = .online; return true }
+        if demo || hosted { link = .online; return true }
         if !force, link != .checking, let t = lastProbe, Date().timeIntervalSince(t) < 15 { return link == .online }
         guard base != nil else { link = .offline; return false }
         let current = Self.norm(serverURL)
@@ -353,8 +367,19 @@ final class Api: ObservableObject {
 
     /// Signed out on the phone at once. The server is told in the background, and only waited on for a few
     /// seconds: when it can't be reached, signing out mustn't hang (the sign-in is gone from the phone anyway).
+    /// The hosted sign-in stopped working on the service's side. Waiting receipts are kept for the next sign-in.
+    func hostedEnded() {
+        Hosted.session = nil; hosted = false; userName = nil; UserDefaults.standard.removeObject(forKey: "userName")
+    }
+
     func logout() async {
         if demo { demo = false; UserDefaults.standard.set(false, forKey: "demo"); userName = nil; return }
+        if hosted {
+            await Hosted.signOut(); hosted = false; userName = nil
+            UserDefaults.standard.removeObject(forKey: "userName")
+            try? FileManager.default.removeItem(at: OfflineStore.outbox); pending = []
+            return
+        }
         // the sign-in cookie of every address this phone used (home, Tailscale…), so none is left for the next person
         let cookies = (HTTPCookieStorage.shared.cookies ?? []).filter { $0.name == Self.cookie }
         for c in cookies { HTTPCookieStorage.shared.deleteCookie(c) }
@@ -419,7 +444,8 @@ final class Api: ObservableObject {
         ]
         if let d = parsed.date { body["date"] = Self.day.string(from: d) }
         if let t = parsed.total { body["total"] = t }
-        if let c = parsed.currency, c != Self.homeCurrency { body["currency"] = c } // converted on the server
+        if let c = parsed.currency, hosted || c != Self.homeCurrency { body["currency"] = c } // converted on the server
+        if hosted, let slot = Hosted.session?.slot { body["hosted_id"] = Hosted.newId(slot: slot) } // kept on a retry
         if let image { body["image"] = image.base64EncodedString() }
         let data = try JSONSerialization.data(withJSONObject: body)
         if demo { return try JSONDecoder().decode(UploadResult.self, from: try await request("/api/receipts", method: "POST", body: data)) }
@@ -434,8 +460,18 @@ final class Api: ObservableObject {
     /// Send scans that were saved while offline. Safe to call often; stops at the first one that can't get through.
     /// One the server refused (already saved…) is only tried again when asked (Send now), not every 15 seconds.
     func sendPending(retryRefused: Bool = false) async {
-        guard !demo, !sending, base != nil, userName != nil, !PendingScan.all().isEmpty else { return }
+        guard !demo, !sending, base != nil || hosted, userName != nil, !PendingScan.all().isEmpty else { return }
         sending = true; defer { sending = false; sendingID = nil; pending = PendingScan.all() }
+        if hosted {
+            for p in PendingScan.all() where retryRefused || p.lastError == nil {
+                guard let body = p.body else { p.remove(); continue }
+                sendingID = p.id
+                do { try await Hosted.sendReceipt(body); p.remove(); pending = PendingScan.all() }
+                catch let e as Hosted.Failure { if Hosted.session == nil { hostedEnded(); return }; p.noting(e.localizedDescription) }
+                catch { return } // couldn't reach the service: kept for later
+            }
+            return
+        }
         guard await probe() else { return }
         for p in PendingScan.all() where retryRefused || p.lastError == nil {
             guard let body = p.body else { p.remove(); continue }

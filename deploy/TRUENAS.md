@@ -55,12 +55,11 @@ It then opens full-screen like an app.
 
 ## Updating
 
-Every push to GitHub builds a new version automatically (the **Actions** tab
-on GitHub shows it), tagged with its full commit id. To install it: **Apps** →
-**Installed** → **household-budget** → **Edit**, change the end of the `image:`
-line to the new commit id, and **Save**. TrueNAS doesn't re-download an image
-it already has, so restarting, or saving with `:latest`, keeps the old version.
-**Settings** in the app shows the version, build date and short commit id.
+**Apps** → **Installed** → **household-budget** → **Edit** → **Save**. Saving downloads the newest version
+(the YAML asks for it with `pull_policy: always`) and restarts the app. **Settings** in the app shows the
+version, build date and short commit id.
+
+Want to stay on one version? Replace `latest` in the `image:` line with a full commit id from GitHub.
 
 No internet on the NAS? `./scripts/build-nas-image.sh` makes a file you can
 load by hand with `sudo docker load -i household-budget.tar.gz`; then use

@@ -1,0 +1,26 @@
+# Household Budget for any NAS or computer with Docker: Unraid, Synology, QNAP, OpenMediaVault, Portainer,
+# a Raspberry Pi... Change the folder on the left of ":/data" to where the budget should be kept, and TZ to
+# your timezone. Then open http://<your NAS address>:30080 and use the setup code from the app's logs.
+services:
+  household-budget:
+    image: ghcr.io/sparklysparkspark/household-budget-tracking:latest
+    pull_policy: always          # each restart picks up the newest version
+    container_name: household-budget
+    restart: unless-stopped
+    ports:
+      - "30080:8080"
+    environment:
+      TZ: America/Toronto
+    volumes:
+      - /volume1/docker/household-budget:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    cap_add:                     # only what's needed to hand the data folder to the app's own user
+      - CHOWN
+      - SETUID
+      - SETGID
+    security_opt:
+      - no-new-privileges:true

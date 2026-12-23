@@ -2,9 +2,8 @@
 # Change the /mnt/POOL/... path to your dataset, and TZ to your timezone.
 services:
   household-budget:
-    # Pin a version: the full commit id from GitHub (Actions tab or the commit list).
-    # To update, change it to the newer id and Save. TrueNAS won't re-download ":latest".
-    image: ghcr.io/sparklysparkspark/household-budget-tracking:COMMIT_ID
+    image: ghcr.io/sparklysparkspark/household-budget-tracking:latest
+    pull_policy: always         # each restart picks up the newest version
     container_name: household-budget
     restart: unless-stopped
     user: "568:568"             # TrueNAS "apps" user; owns the data folder

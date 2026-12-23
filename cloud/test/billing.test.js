@@ -420,3 +420,12 @@ test('admin site: orders from Paddle with household names; invoice; refund that 
   assert.deepEqual((await admin(makeEnv({ PADDLE_API_KEY: undefined }), 'GET', '/api/orders')).data, { billing: false, orders: [], next: null });
   assert.equal(paddleCalls.length, 0);
 });
+
+test('admin site: serves its page, script and styles from the site folder', async () => {
+  const asked = [];
+  const env = makeEnv({ ASSETS: { fetch: async (req) => { asked.push(new URL(req.url).pathname); return new Response('file', { status: 200 }); } } });
+  for (const p of ['/', '/admin.js', '/admin.css', '/favicon.svg']) assert.equal((await admin(env, 'GET', p)).status, 200, p);
+  assert.deepEqual(asked, ['/admin/', '/admin/admin.js', '/admin/admin.css', '/favicon.svg']);
+  assert.equal((await admin(env, 'GET', '/index.html')).status, 404, 'nothing else from the public site');
+  assert.equal((await admin(env, 'GET', '/admin.js', { jwt: null })).status, 403);
+});

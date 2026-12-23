@@ -821,6 +821,9 @@ const ADMIN_HEADERS = {
   'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'",
 };
 
+// What the admin site serves, and where each file lives in the site folder.
+const ADMIN_FILES = { '/': '/admin/', '/admin.js': '/admin/admin.js', '/admin.css': '/admin/admin.css', '/favicon.svg': '/favicon.svg' };
+
 async function adminSite(request, env, url) {
   let res;
   const who = await accessEmail(env, request);
@@ -846,8 +849,8 @@ async function adminSite(request, env, url) {
       if (err instanceof HttpError) res = json({ error: err.message }, err.status);
       else { console.error('[admin]', err && err.stack ? err.stack : err); res = json({ error: 'Something went wrong.' }, 500); }
     }
-  } else if (env.ASSETS && (p === '/' || p === '/admin.js' || p === '/admin.css' || p === '/site.css' || p === '/favicon.svg')) {
-    res = await env.ASSETS.fetch(new Request(new URL(p === '/' ? '/admin/' : p.startsWith('/admin.') ? `/admin${p.slice(6)}` : p, url), request));
+  } else if (env.ASSETS && ADMIN_FILES[p]) {
+    res = await env.ASSETS.fetch(new Request(new URL(ADMIN_FILES[p], url), request));
   } else {
     res = new Response('Not found', { status: 404, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
   }

@@ -47,8 +47,12 @@ const config = {
         logo: { alt: '', src: 'img/logo.svg', href: 'pathname:///', target: '_self', width: 32, height: 32 },
         items: [
           { type: 'docSidebar', sidebarId: 'docs', position: 'left', label: 'Docs' },
-          { href: 'pathname:///download.html', label: 'Download', position: 'right', target: '_self', className: 'nav-download' },
+          { href: 'pathname:///#features', label: 'Features', position: 'right', target: '_self' },
+          { href: 'pathname:///#ways', label: 'Ways to keep it', position: 'right', target: '_self' },
+          { href: 'pathname:///#pricing', label: 'Pricing', position: 'right', target: '_self' },
+          { href: 'pathname:///privacy.html', label: 'Privacy', position: 'right', target: '_self' },
           { href: 'pathname:///signin.html', label: 'Sign in', position: 'right', target: '_self' },
+          { href: 'pathname:///download.html', label: 'Download', position: 'right', target: '_self', className: 'nav-download' },
         ],
       },
       footer: {

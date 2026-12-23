@@ -175,6 +175,17 @@ ul { margin: 0; padding: 0; }
   .brand span { display: none; }
 }
 
+/* small screens: menu button and the list it opens (site.js builds both) */
+.menu-btn { display: none; flex: none; width: 40px; height: 40px; margin-left: 6px; border-radius: 999px; border: 1.5px solid var(--rule); background: transparent; color: var(--ink); cursor: pointer; align-items: center; justify-content: center; }
+.menu-btn:hover { border-color: var(--ink-3); }
+.site-menu { border-top: 1px solid var(--rule); padding: 6px 0 10px; }
+.site-menu a { display: block; padding: 12px var(--gutter); color: var(--ink); text-decoration: none; font-size: 1.02rem; }
+.site-menu a:hover { background: var(--paper-2); }
+.site-header.menu-open { border-bottom-color: var(--rule); background: var(--paper); }
+@media (max-width: 860px) { .menu-btn { display: inline-flex; } }
+@media (max-width: 520px) { .nav a:not(.btn) { display: none; } } /* all in the menu */
+@media (min-width: 861px) { .site-menu { display: none !important; } }
+
 /* ---------- hero ---------- */
 .hero { --margin-x: calc(var(--gutter) + 6px); position: relative; overflow: hidden; padding: clamp(40px, 7vw, 88px) 0 clamp(56px, 8vw, 110px); }
 /* ledger paper: faint ruled lines and a margin line */

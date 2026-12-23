@@ -38,6 +38,45 @@
     $$('[data-account-link]').forEach(function (a) { a.textContent = 'Account'; a.href = 'account.html'; });
   }
 
+  /* ---------- small screens: a menu button with every header link ---------- */
+  // The header hides most of its links on narrow screens; this menu lists them all (after the account
+  // link above has its final text). Built here so every page gets it without changing its HTML.
+  (function () {
+    var nav = header && $('.nav', header);
+    var wrap = header && $('.wrap', header);
+    if (!nav || !wrap) return;
+    var links = $$('a', nav).filter(function (a) { return !a.classList.contains('btn'); });
+    if (!links.length) return;
+    var btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'menu-btn';
+    btn.setAttribute('aria-expanded', 'false');
+    btn.setAttribute('aria-controls', 'site-menu');
+    btn.innerHTML = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg><span class="sr-only">Menu</span>';
+    var menu = document.createElement('nav');
+    menu.id = 'site-menu';
+    menu.className = 'site-menu';
+    menu.setAttribute('aria-label', 'Menu');
+    menu.hidden = true;
+    links.forEach(function (a) {
+      var c = a.cloneNode(true);
+      c.removeAttribute('class');
+      menu.appendChild(c);
+    });
+    wrap.appendChild(btn);
+    header.appendChild(menu);
+    var setOpen = function (open) {
+      menu.hidden = !open;
+      btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+      header.classList.toggle('menu-open', open);
+    };
+    btn.addEventListener('click', function () { setOpen(menu.hidden); });
+    menu.addEventListener('click', function (e) { if (e.target.closest('a')) setOpen(false); });
+    document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && !menu.hidden) { setOpen(false); btn.focus(); } });
+    document.addEventListener('click', function (e) { if (!menu.hidden && !header.contains(e.target)) setOpen(false); });
+    window.addEventListener('resize', function () { if (!menu.hidden && window.innerWidth > 860) setOpen(false); });
+  })();
+
   /* ---------- platform ---------- */
   function detectPlatform() {
     var ua = navigator.userAgent || '';

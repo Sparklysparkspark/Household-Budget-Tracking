@@ -5,6 +5,8 @@
 <h1 align="center">Household Budget</h1>
 
 <p align="center">
+  <a href="https://householdbudget.app"><strong>householdbudget.app</strong></a> ·
+  <a href="https://householdbudget.app/docs/">Docs</a> ·
   <a href="#download"><strong>Download</strong></a> ·
   <a href="#getting-started">Getting started</a> ·
   <a href="#run-it-your-way">Run it your way</a> ·
@@ -19,8 +21,10 @@
 </p>
 
 Household Budget is a budgeting app for a household that gives, saves, and sometimes works for
-itself. It runs on your own computer or home server: there's no account to sign up for and
-nothing is sent to anyone else.
+itself. It runs on your own computer or home server, with no account and nothing sent to anyone else.
+Or, to share one budget across a household's computers and phones, use hosted sync at
+[householdbudget.app](https://householdbudget.app), where everything is encrypted on your devices first.
+Guides for every setup are in the [docs](https://householdbudget.app/docs/).
 
 It does the everyday things (where the money went, budgets that match real life, a year in review),
 plus the things most budget apps leave to a spreadsheet: tithing on what you actually earned,

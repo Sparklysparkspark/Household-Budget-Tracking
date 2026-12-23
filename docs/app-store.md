@@ -18,12 +18,23 @@ What's ready in the code, what's left to do by hand, and the answers to give in 
 ## Still to do by hand
 
 1. Apple Developer Program membership (US$99 a year) and a team id in `ios/Local.xcconfig` (never committed).
-2. Put the hosted service online (see `cloud/README.md`) on its domain, so the privacy policy and support pages
-   have real addresses.
-3. Finish `cloud/site/privacy.html` and `terms.html`: add a contact email, remove the draft notes.
-4. In App Store Connect: make the app record (bundle id from `BUNDLE_ID_PREFIX`), then fill in the answers below.
-5. Screenshots: 6.9" iPhone (1320 x 2868). The demo budget is the safe source: it has no real data.
-6. Archive in Xcode (Product, Archive), upload, then submit for review.
+2. In App Store Connect: make the app record (bundle id from `BUNDLE_ID_PREFIX`), then fill in the answers below.
+   Privacy policy: `https://householdbudget.app/privacy.html`. Support: `https://householdbudget.app/` (contact
+   support@householdbudget.app).
+3. Screenshots: 6.9" iPhone (1320 x 2868). The demo budget is the safe source: it has no real data.
+4. Archive in Xcode (Product, Archive), upload, then submit for review.
+
+## Sign-in information (App Review)
+
+Tick "Sign-in required" and give:
+
+- **User name:** `appreview@householdbudget.app`
+- **Password:** kept in the owner's Keychain (item `household-budget-appreview`), never in this public repo.
+  Copy it with `security find-generic-password -a production -s household-budget-appreview -w | pbcopy`.
+
+The account is on the live service, its household is set free for life (so it never pauses), and it holds the
+same made-up demo budget as "Try the demo". To sign in: on the first screen tap **Sign in to the hosted
+service**, leave the service address as it is, and type the email and password.
 
 ## App Privacy answers ("nutrition label")
 
@@ -53,6 +64,9 @@ only lets you leave out data you can't access.
 > The app is free and has nothing to buy. The hosted sync service is a paid web-based service that households
 > subscribe to on our website from a computer; the iPhone app is a free companion to it (guideline 3.1.3(f)).
 > The app shows no prices, purchase buttons or links to buy.
+>
+> A review account is provided in Sign-in Information: tap "Sign in to the hosted service" and enter it. Its
+> household holds made-up demo data only.
 
 ## Age rating and category
 

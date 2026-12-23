@@ -13,6 +13,9 @@ services:
       TZ: America/Toronto
     volumes:
       - /volume1/docker/household-budget:/data
+      # Optional: keep receipt photos and documents on one of your shares. Then in the app: Settings,
+      # Your data, Where receipt photos and documents are kept: /receipts
+      # - /volume1/receipts:/receipts
     read_only: true
     tmpfs:
       - /tmp

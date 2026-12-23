@@ -7,7 +7,7 @@ const config = {
   title: 'Household Budget docs',
   tagline: 'A household budget you keep yourself',
   favicon: 'img/logo.svg',
-  // The site's address isn't decided yet; this only feeds the sitemap and canonical tags.
+  // Feeds the sitemap (/docs/sitemap.xml) and canonical tags.
   url: 'https://householdbudget.app',
   baseUrl: '/docs/',
   trailingSlash: true,
@@ -30,7 +30,7 @@ const config = {
         blog: false,
         pages: false,
         theme: { customCss: './src/css/custom.css' },
-        sitemap: false,
+        sitemap: { changefreq: null, priority: null, lastmod: null },
         gtag: undefined,
         googleTagManager: undefined,
       }),

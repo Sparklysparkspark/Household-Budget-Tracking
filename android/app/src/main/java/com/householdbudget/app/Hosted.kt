@@ -53,7 +53,7 @@ object Hosted {
         val household: String,
     )
 
-    class Failure(message: String) : Exception(message)
+    class Failure(message: String, val code: Int = 0) : Exception(message)
 
     // ---------- encryption: byte 1, then AES-256-GCM's 12-byte nonce, ciphertext and 16-byte tag ----------
     private const val VERSION: Byte = 1
@@ -197,7 +197,7 @@ class HostedService(context: Context) {
             if (code !in 200..299) {
                 val msg = runCatching { (json.parseToJsonElement(text).jsonObject["error"] as? JsonPrimitive)?.contentOrNull }.getOrNull()
                 if (code == 401 && path != "/v1/login") session = null // signed out on the service's side
-                throw Hosted.Failure(msg ?: "The service answered $code.")
+                throw Hosted.Failure(msg ?: "The service answered $code.", code)
             }
             text
         }

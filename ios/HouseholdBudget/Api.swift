@@ -457,17 +457,25 @@ final class Api: ObservableObject {
     }
 
     private var sending = false
+    private var pausedIDs = Set<String>()
+    private var pausedAt = Date.distantPast
     /// Send scans that were saved while offline. Safe to call often; stops at the first one that can't get through.
     /// One the server refused (already saved…) is only tried again when asked (Send now), not every 15 seconds.
     func sendPending(retryRefused: Bool = false) async {
         guard !demo, !sending, base != nil || hosted, userName != nil, !PendingScan.all().isEmpty else { return }
         sending = true; defer { sending = false; sendingID = nil; pending = PendingScan.all() }
         if hosted {
-            for p in PendingScan.all() where retryRefused || p.lastError == nil {
+            // paused (402, the household's hosted plan): tried again by itself every 10 minutes, so receipts go once it's paid
+            let pausedRetry = Date().timeIntervalSince(pausedAt) > 600
+            for p in PendingScan.all() where retryRefused || p.lastError == nil || (pausedRetry && pausedIDs.contains(p.id)) {
                 guard let body = p.body else { p.remove(); continue }
                 sendingID = p.id
-                do { try await Hosted.sendReceipt(body); p.remove(); pending = PendingScan.all() }
-                catch let e as Hosted.Failure { if Hosted.session == nil { hostedEnded(); return }; p.noting(e.localizedDescription) }
+                do { try await Hosted.sendReceipt(body); p.remove(); pausedIDs.remove(p.id); pending = PendingScan.all() }
+                catch let e as Hosted.Failure {
+                    if Hosted.session == nil { hostedEnded(); return }
+                    p.noting(e.localizedDescription)
+                    if case .paused = e { pausedIDs.insert(p.id); pausedAt = Date(); return }
+                }
                 catch { return } // couldn't reach the service: kept for later
             }
             return

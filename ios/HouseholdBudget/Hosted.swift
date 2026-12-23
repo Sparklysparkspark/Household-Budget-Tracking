@@ -43,7 +43,8 @@ enum Hosted {
 
     enum Failure: LocalizedError {
         case message(String)
-        var errorDescription: String? { if case .message(let m) = self { return m }; return nil }
+        case paused(String) // 402: the household's hosted plan has run out; receipts stay queued
+        var errorDescription: String? { switch self { case .message(let m), .paused(let m): return m } }
     }
 
     // ---------- the service ----------
@@ -61,6 +62,7 @@ enum Hosted {
         guard (200..<300).contains(status) else {
             let msg = ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any])?["error"] as? String
             if status == 401, path != "/v1/login" { session = nil }
+            if status == 402 { throw Failure.paused(msg ?? "Syncing is paused for this household.") }
             throw Failure.message(msg ?? "The service answered \(status).")
         }
         return data

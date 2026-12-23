@@ -573,6 +573,8 @@ class Api private constructor(context: Context) {
      * Send receipts waiting on the phone. Safe to call often; stops at the first one that can't get through.
      * One the server refused (e.g. "already saved") is only tried again when asked (`retryRefused`, the Send now button).
      */
+    private val pausedIds = HashSet<String>()
+    private var pausedAt = 0L
     suspend fun sendPending(retryRefused: Boolean = false) {
         if (sending || (base == null && !hosted) || userName == null || store.pending().isEmpty()) return
         sending = true
@@ -582,14 +584,21 @@ class Api private constructor(context: Context) {
             // read the list again each time, so a receipt saved while these are sending goes too
             val tried = HashSet<String>()
             while (true) {
-                val p = store.pending().firstOrNull { it.id !in tried && (retryRefused || it.lastError == null) } ?: break
+                // paused (402, the household's hosted plan): tried again by itself every 10 minutes, so receipts go once it's paid
+                val pausedRetry = hosted && System.currentTimeMillis() - pausedAt > 10 * 60_000L
+                val p = store.pending().firstOrNull { it.id !in tried && (retryRefused || it.lastError == null || (pausedRetry && it.id in pausedIds)) } ?: break
                 tried += p.id
                 val body = store.body(p)
                 if (body == null) { store.remove(p); continue }
                 sendingId = p.id
                 if (hosted) {
-                    try { hostedService.sendReceipt(body); store.remove(p); sent++ }
+                    try { hostedService.sendReceipt(body); store.remove(p); pausedIds -= p.id; sent++ }
                     catch (e: IOException) { return } // couldn't reach the service: kept for later
+                    catch (e: Hosted.Failure) {
+                        if (hostedService.session == null) { hostedEnded(); return }
+                        store.note(p, e.message ?: "The service refused it.")
+                        if (e.code == 402) { pausedIds += p.id; pausedAt = System.currentTimeMillis(); pending = store.pending(); return }
+                    }
                     catch (e: Exception) {
                         if (hostedService.session == null) { hostedEnded(); return } // signed out there: kept for the next sign-in
                         store.note(p, e.message ?: "The service refused it.")

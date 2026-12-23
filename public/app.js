@@ -175,6 +175,8 @@ async function boot() {
     state.me = s.user;
     $('#auth').hidden = true; $('#app').hidden = false;
     await reload();
+    state.sync = await api('/api/sync').catch(() => null);
+    if (state.sync?.billing) render();
     startDesktopReminders();
     // a brand-new budget: set up its budget groups before anything else, so it's clear they're needed
     const d = state.data;
@@ -579,6 +581,7 @@ function renderOverview() {
   }).join('');
 
   el.innerHTML = `
+    ${planBanner()}
     ${M.uncategorized ? `<div class="banner">${M.uncategorized} transaction${M.uncategorized === 1 ? ' needs' : 's need'} a category. <a href="#transactions" data-view="uncat">Sort them →</a></div>` : ''}
     <div class="group-label">${M.year} · monthly averages over ${A.months} finished month${A.months === 1 ? '' : 's'}${plans.length ? ` <label class="check group-check"><input type="checkbox" id="ovAfterTax" ${AT ? 'checked' : ''}> after tax</label>` : ''}</div>
     <div class="kpis${plans.length ? ' five' : ''}">
@@ -2539,33 +2542,58 @@ async function loadFilesFolder() {
   if ($('#filesStd')) $('#filesStd').onclick = () => { if (confirm('Move every receipt photo and document back to the data folder?')) go({ standard: true }); };
 }
 
+// The household's hosted plan (only when the hosted service takes payments): a line for Settings, a banner for the overview.
+const DAY_MS = 86400e3;
+function planLine(b) {
+  if (!b) return '';
+  if (b.state === 'free') return 'Hosted sync: free.';
+  if (b.state === 'trial') return `Hosted sync: free trial until ${fmtDate(new Date(b.trialEndsAt).toISOString().slice(0, 10))}.`;
+  if (b.state === 'paid') return `Hosted sync: paid until ${fmtDate(new Date(b.paidUntil).toISOString().slice(0, 10))}${b.renews ? ', renews automatically' : ", won't renew"}.`;
+  return '';
+}
+function planBanner() {
+  const S = state.sync; const b = S?.billing; if (!b || !S.accountUrl) return '';
+  const link = `<a href="${esc(S.accountUrl)}" target="_blank" rel="noopener">Subscribe on the website →</a>`;
+  if (b.state === 'paused') return `<div class="banner warn">Hosted sync is paused, so your other devices aren't getting changes from here. Everything here is safe, and changes are kept and sent once your household subscribes. ${link}</div>`;
+  if (b.state === 'trial' && b.trialEndsAt - Date.now() < 5 * DAY_MS) return `<div class="banner">Hosted sync's free trial ends ${fmtDate(new Date(b.trialEndsAt).toISOString().slice(0, 10))}. It's CA$15 a year for the whole household. ${link}</div>`;
+  return '';
+}
+
 // Your account: signed out, the sign-in / create-account form; signed in, how syncing is going and invites.
 async function loadSync() {
   const el = $('#syncBox'); if (!el) return;
   const S = await api('/api/sync');
+  state.sync = S;
+  const here = state.data?.desktop ? 'this computer' : 'your server';
   if (!S.syncing) {
-    el.innerHTML = '<p>Sign in to keep this budget on all your computers and phones. A new account starts with the budget on this computer.</p><div id="syncForm"></div>';
+    el.innerHTML = `<p>Sign in to keep this budget on all your computers and phones. A new account starts with the budget on ${here}, and ${here} keeps a full copy${state.data?.desktop ? '' : ', so it stays a backup'}. Already have an account? Signing in here adds ${here} to your household.</p><div id="syncForm"></div>`;
     hostedForm($('#syncForm'), { defaultService: S.defaultService, heading: false, onDone: () => location.reload() });
     return;
   }
   if (S.needsSignIn) {
     // the service ended this computer's sign-in: usually the password was changed on another device
-    el.innerHTML = `<p class="notice">Your account (<b>${esc(S.email)}</b>) signed this computer out, usually because the password was changed. Type your account password to carry on syncing.</p>
+    el.innerHTML = `<p class="notice">Your account (<b>${esc(S.email)}</b>) signed ${here} out, usually because the password was changed. Type your account password to carry on syncing.</p>
       <form id="syncRe" class="btn-row"><input name="password" type="password" autocomplete="current-password" aria-label="Account password" placeholder="Account password" required> <button class="btn primary">Sign in again</button></form>
-      <p><button type="button" class="btn ghost small" id="syncOut">Sign out of the account on this computer</button></p>`;
+      <p><button type="button" class="btn ghost small" id="syncOut">Sign out of the account on ${here}</button></p>`;
     $('#syncRe').onsubmit = (e) => { e.preventDefault(); act(async () => { await post('/api/sync/reconnect', Object.fromEntries(new FormData(e.target))); await loadSync(); }, 'Signed in again'); };
-    $('#syncOut').onclick = () => { if (confirm('Sign out of your account on this computer? The budget stays here as it is now.')) act(async () => { await post('/api/sync/signout', {}); await loadSync(); }, 'Signed out'); };
+    $('#syncOut').onclick = () => { if (confirm(`Sign out of your account on ${here}? The budget stays here as it is now.`)) act(async () => { await post('/api/sync/signout', {}); await loadSync(); }, 'Signed out'); };
     return;
   }
   const when = S.lastSync ? `synced ${ago(S.lastSync)}` : 'not synced yet';
+  const b = S.billing;
+  const paused = b?.state === 'paused';
+  const subscribe = S.accountUrl ? `<a class="btn small" href="${esc(S.accountUrl)}" target="_blank" rel="noopener">${paused || b?.state === 'trial' ? 'Subscribe on the website' : 'Plan and billing on the website'}</a>` : '';
   el.innerHTML = `<p>Signed in as <b>${esc(S.email)}</b> · ${when}${S.pending ? ` · ${S.pending} change${S.pending === 1 ? '' : 's'} waiting to send` : ''}</p>
+    ${paused ? `<p class="notice">Hosted sync is paused for your household${b.paidUntil ? '' : ' because the free trial ended'}. Changes from ${here} are kept and sent once it's paid (CA$15 a year for the whole household). Nothing here is lost.</p>` : ''}
+    ${b && !paused ? `<p class="meta">${esc(planLine(b))}</p>` : ''}
+    ${b && b.state !== 'free' && subscribe ? `<p class="btn-row">${subscribe}</p>` : ''}
     ${S.lastError ? `<p class="notice">Couldn't sync: ${esc(S.lastError)}</p>` : ''}
     <p class="meta">Sign in here and on your phones with this email and your account password.</p>
     <p class="btn-row"><input id="syncInvite" type="email" placeholder="Their email" aria-label="Email to invite"> <button type="button" class="btn" id="syncInv">Invite someone</button></p>
-    <p class="btn-row"><button type="button" class="btn ghost small" id="syncNow">Sync now</button> <button type="button" class="btn ghost small" id="syncOut">Sign out of the account on this computer</button></p>`;
+    <p class="btn-row"><button type="button" class="btn ghost small" id="syncNow">Sync now</button> <button type="button" class="btn ghost small" id="syncOut">Sign out of the account on ${here}</button></p>`;
   $('#syncNow').onclick = () => act(async () => { await post('/api/sync/now', {}); await reload(); await loadSync(); }, 'Synced');
   $('#syncInv').onclick = () => act(async () => { await post('/api/sync/invite', { email: $('#syncInvite').value }); $('#syncInvite').value = ''; }, 'Invite sent. They make an account from the email, then sign in.');
-  $('#syncOut').onclick = () => { if (confirm('Sign out of your account on this computer? The budget stays here as it is now; changes from your other devices stop arriving.')) act(async () => { await post('/api/sync/signout', {}); await loadSync(); }, 'Signed out'); };
+  $('#syncOut').onclick = () => { if (confirm(`Sign out of your account on ${here}? The budget stays here as it is now; changes from your other devices stop arriving.`)) act(async () => { await post('/api/sync/signout', {}); await loadSync(); }, 'Signed out'); };
 }
 
 async function loadPhones() {

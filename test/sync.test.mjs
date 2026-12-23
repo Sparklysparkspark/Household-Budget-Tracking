@@ -135,3 +135,44 @@ test('two computers and a phone share one budget; the service only ever holds lo
     assert.ok(txs(B).length > 0);
   } finally { A.close(); B.close(); }
 });
+
+test('an existing budget (on a computer or a NAS) adds hosted sync later; a paused plan keeps its changes until paid', async () => {
+  const N = computer('nas'), L = computer('laptop');
+  Object.assign(env, { PADDLE_API_KEY: 'k', PADDLE_PRICE_ID: 'p' }); // the service takes payments
+  try {
+    // years of budget already on this machine, then hosted sync added
+    for (let i = 1; i <= 5; i++) D.insertTx(N.db, { date: `2026-0${i}-01`, description: `Before hosted ${i}`, amount: i, kind: 'expense' }, N.me.id);
+    await account('nas@example.com');
+    await N.eng.signIn({ service: SERVICE, email: 'nas@example.com', password: 'correct horse battery', deviceName: 'NAS' });
+    await N.eng.create({ name: 'Home', userId: N.me.id });
+    await N.eng.sync();
+    assert.equal(N.eng.info().billing.state, 'trial');
+    assert.equal(N.eng.info().accountUrl, `${SERVICE}/account`);
+    // its own copy stays whole: hosted sync is a copy, not a move
+    assert.equal(txs(N).length, 5);
+
+    // the trial runs out: reading goes on, this machine's changes wait instead of being lost
+    const hid = SYNC.meta(N.db, 'household');
+    await env.DB.prepare('UPDATE households SET trial_ends_at = ? WHERE id = ?').bind(Date.now() - 1000, hid).run();
+    D.insertTx(N.db, { date: '2026-12-01', description: 'While paused', amount: 7, kind: 'expense' }, N.me.id);
+    await N.eng.sync();
+    let info = N.eng.info();
+    assert.equal(info.billing.state, 'paused');
+    assert.equal(info.paused, true);
+    assert.equal(info.lastError, null);
+    assert.ok(info.pending > 0);
+
+    // paid: the waiting change goes up and reaches a second device
+    await env.DB.prepare('UPDATE households SET paid_until = ? WHERE id = ?').bind(Date.now() + 365 * 864e5, hid).run();
+    await N.eng.sync();
+    info = N.eng.info();
+    assert.deepEqual([info.billing.state, info.paused, info.pending], ['paid', false, 0]);
+    await L.eng.signIn({ service: SERVICE, email: 'nas@example.com', password: 'correct horse battery', deviceName: 'Laptop' });
+    await L.eng.join({ me: L.me });
+    assert.deepEqual(txs(L).map((t) => t.description), txs(N).map((t) => t.description));
+    assert.ok(txs(L).some((t) => t.description === 'While paused'));
+  } finally {
+    delete env.PADDLE_API_KEY; delete env.PADDLE_PRICE_ID;
+    N.close(); L.close();
+  }
+});

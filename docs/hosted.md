@@ -123,3 +123,26 @@ logged (local development).
   signs in again needs approving again (or the recovery key).
 - Still open: entries before the latest snapshot are never pruned, so storage grows toward the household
   limit; PBKDF2 at 100,000 rounds may exceed the free plan's CPU time per request on sign-in.
+
+## Billing
+
+Each household has a plan, worked out on every request from its row (`billingOf` in `cloud/src/index.js`):
+
+- **trial**: 30 days from when the household is made (`trial_ends_at`).
+- **paid**: `paid_until` is in the future. A renewing subscription whose card is being retried keeps syncing for 7 more days.
+- **free**: set from the admin site, or by a gift code. Free for life.
+- **paused**: none of the above. Reading still works; sending changes and files gets `402` with a neutral message (no link to pay, so the phone apps stay within App Store rules). The computer app keeps its changes and sends them once the plan is paid; the phones keep queued receipts and try again every 10 minutes.
+
+With no `PADDLE_API_KEY` and `PADDLE_PRICE_ID`, billing is off: nothing is blocked and no plan is shown (self-hosted services).
+
+Paying happens only on the website (`account.html` > Subscribe > `/checkout`, Paddle's overlay). Paddle is the Merchant of Record. Paddle tells the service about payments at `POST /v1/paddle/webhook` (signed with `PADDLE_WEBHOOK_SECRET`, events kept 90 days to ignore repeats): `transaction.completed`/`paid` move `paid_until` to the end of the billing period; `subscription.*` events keep `renews` and `paid_until` in step, and older events arriving late are skipped. A trial reminder is emailed to owners 3 days before the end. When the last member deletes their account, the subscription stops renewing.
+
+Settings: secrets `PADDLE_API_KEY`, `PADDLE_WEBHOOK_SECRET`; vars `PADDLE_PRICE_ID`, `PADDLE_CLIENT_TOKEN`, `PADDLE_ENV` (`sandbox` for testing). Live database changes: `cloud/migrations/0001_billing.sql`.
+
+## Admin site
+
+`admin.<domain>` (`ADMIN_HOST`) runs on the same Worker: orders straight from Paddle (with invoice and refund), households (make one free for life, or undo), and gift codes. It shows names, emails and plans, never budget contents.
+
+It is locked by Cloudflare Access, and the Worker checks Access's signed token on every request too (audience `ACCESS_AUD`, team `ACCESS_TEAM_DOMAIN`, and the email must be in `ADMIN_EMAILS`). Until all three are set, it refuses everyone. Its files live in `cloud/site/admin/` and are not served on the public site.
+
+To set it up: in Cloudflare Zero Trust, **Access > Applications > Add an application > Self-hosted**, domain `admin.<domain>`, a policy that allows only your email, login method One-time PIN. Copy the application's **Audience (AUD) tag** into `ACCESS_AUD`, set `ACCESS_TEAM_DOMAIN` (like `yourteam.cloudflareaccess.com`) and `ADMIN_EMAILS`, add `{ pattern = "admin.<domain>", custom_domain = true }` to `routes`, and deploy.

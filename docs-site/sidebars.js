@@ -3,7 +3,7 @@ const sidebars = {
   docs: [
     {
       type: 'category', label: 'Getting started', collapsed: false,
-      items: ['getting-started/where-to-keep-it', 'getting-started/first-run'],
+      items: ['getting-started/where-to-keep-it', 'getting-started/first-run', 'getting-started/add-hosted-sync'],
     },
     {
       type: 'category', label: 'Install on a NAS', collapsed: false,

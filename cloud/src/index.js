@@ -242,15 +242,32 @@ async function sendEmail(env, to, subject, text) {
     console.log(`[email] to=${to} subject=${JSON.stringify(subject)}\n${text}`);
     return;
   }
-  try {
-    const res = await fetch('https://api.resend.com/emails', {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${env.EMAIL_API_KEY}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ from: env.EMAIL_FROM || 'Household Budget <no-reply@example.com>', to: [to], subject, text }),
-    });
-    if (!res.ok) console.error(`[email] send failed: ${res.status} ${await res.text().catch(() => '')}`);
-  } catch (err) {
-    console.error(`[email] send failed: ${err && err.message}`);
+  // One idempotency key for this email, reused on retries, so a retry after a lost reply never sends it twice.
+  // Retries only network errors, 429 and 5xx (honouring Retry-After, capped); other errors won't fix themselves.
+  const key = newToken();
+  const body = JSON.stringify({ from: env.EMAIL_FROM || 'Household Budget <no-reply@example.com>', to: [to], subject, text });
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    let wait = 500 * 3 ** (attempt - 1);
+    try {
+      const res = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${env.EMAIL_API_KEY}`, 'Content-Type': 'application/json', 'Idempotency-Key': key },
+        body,
+      });
+      if (res.ok) {
+        const sent = await res.json().catch(() => ({}));
+        console.log(`[email] sent ${sent.id || '(no id)'}: ${JSON.stringify(subject)}`);
+        return;
+      }
+      const detail = await res.text().catch(() => '');
+      if (res.status !== 429 && res.status < 500) { console.error(`[email] send failed: ${res.status} ${detail}`); return; }
+      const after = Number(res.headers.get('retry-after'));
+      if (after > 0) wait = Math.min(after * 1000, 5000);
+      console.error(`[email] attempt ${attempt} failed: ${res.status} ${detail}`);
+    } catch (err) {
+      console.error(`[email] attempt ${attempt} failed: ${err && err.message}`);
+    }
+    if (attempt < 3) await new Promise((r) => setTimeout(r, wait));
   }
 }
 

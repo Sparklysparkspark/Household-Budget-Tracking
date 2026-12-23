@@ -63,6 +63,7 @@ const config = {
           { label: 'Sign in', href: 'pathname:///signin.html', target: '_self' },
           { label: 'Privacy', href: 'pathname:///privacy.html', target: '_self' },
           { label: 'Terms', href: 'pathname:///terms.html', target: '_self' },
+          { label: 'Refunds', href: 'pathname:///refunds.html', target: '_self' },
           { label: 'Source code', href: 'https://github.com/Sparklysparkspark/Household-Budget-Tracking' },
         ],
         copyright: 'A budget you keep yourself.',

@@ -122,7 +122,7 @@
   // only follow "next" links back into this site
   function safeNext(fallback) {
     var n = params().get('next');
-    if (n && /^[a-z0-9-]+\.html(\?[^#]*)?$/i.test(n)) return n;
+    if (n && /^[a-z0-9-]+\.html(\?[^#]*)?(#[a-z0-9-]+)?$/i.test(n)) return n;
     return fallback;
   }
 
@@ -302,7 +302,7 @@
   }
 
   if (page === 'account') {
-    if (!token()) { location.replace('signin.html?next=account.html'); return; }
+    if (!token()) { location.replace('signin.html?next=' + encodeURIComponent('account.html' + (/^#[a-z0-9-]+$/i.test(location.hash) ? location.hash : ''))); return; }
     loadAccount();
 
     $('#signOut').addEventListener('click', function () {
@@ -334,7 +334,7 @@
       renderAccount(me);
       $('#acct').hidden = false;
     }, function (err) {
-      if (err.status === 401) { clearSession(); location.replace('signin.html?next=account.html'); return; }
+      if (err.status === 401) { clearSession(); location.replace('signin.html?next=' + encodeURIComponent('account.html' + (/^#[a-z0-9-]+$/i.test(location.hash) ? location.hash : ''))); return; }
       status.innerHTML = '';
       status.appendChild(el('p', { class: 'msg error', role: 'alert', text: err.message }));
       var retry = el('button', { class: 'btn ghost small', type: 'button', text: 'Try again' });

@@ -1,0 +1,139 @@
+/* Household Budget docs: the website's paper-and-ink look (see cloud/site/site.css). System fonts only. */
+:root {
+  --hb-paper: #f4f0e6;
+  --hb-paper-2: #ebe5d6;
+  --hb-card: #fffdf8;
+  --hb-ink: #1a1c21;
+  --hb-ink-2: #45474e;
+  --hb-ink-3: #5f6168;
+  --hb-rule: #d8cfbb;
+  --hb-orange: #a9480f;
+  --hb-orange-fill: #ee6b2b;
+  --hb-aqua: #00715a;
+  --hb-serif: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Charter, "Bitstream Charter", "Source Serif Pro", Georgia, serif;
+
+  --ifm-color-primary: #1c64b8;
+  --ifm-color-primary-dark: #195aa6;
+  --ifm-color-primary-darker: #18559c;
+  --ifm-color-primary-darkest: #134681;
+  --ifm-color-primary-light: #1f6eca;
+  --ifm-color-primary-lighter: #2073d4;
+  --ifm-color-primary-lightest: #3685e0;
+  --ifm-background-color: var(--hb-paper);
+  --ifm-background-surface-color: var(--hb-paper);
+  --ifm-font-color-base: var(--hb-ink);
+  --ifm-color-content-secondary: var(--hb-ink-2);
+  --ifm-heading-color: var(--hb-ink);
+  --ifm-font-family-base: -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", system-ui, "Helvetica Neue", Arial, sans-serif;
+  --ifm-heading-font-family: var(--hb-serif);
+  --ifm-font-family-monospace: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, "Liberation Mono", monospace;
+  --ifm-heading-font-weight: 600;
+  --ifm-line-height-base: 1.65;
+  --ifm-toc-border-color: var(--hb-rule);
+  --ifm-hr-background-color: var(--hb-rule);
+  --ifm-table-border-color: var(--hb-rule);
+  --ifm-color-emphasis-300: var(--hb-rule);
+  --ifm-navbar-background-color: color-mix(in srgb, var(--hb-paper) 90%, transparent);
+  --ifm-navbar-shadow: none;
+  --ifm-footer-background-color: var(--hb-paper-2);
+  --ifm-code-font-size: 92%;
+  --ifm-code-background: var(--hb-paper-2);
+  --ifm-menu-color: var(--hb-ink-2);
+  --ifm-menu-color-background-active: var(--hb-paper-2);
+  --ifm-menu-color-background-hover: var(--hb-paper-2);
+  --ifm-card-background-color: var(--hb-card);
+  --docusaurus-highlighted-code-line-bg: rgba(28, 100, 184, 0.12);
+  --hb-change-bg: rgba(238, 107, 43, 0.16);
+}
+
+[data-theme='dark'] {
+  --hb-paper: #15171b;
+  --hb-paper-2: #101215;
+  --hb-card: #1c1f25;
+  --hb-ink: #efeae0;
+  --hb-ink-2: #c3beb4;
+  --hb-ink-3: #a29e96;
+  --hb-rule: #30333b;
+  --hb-orange: #f39462;
+  --hb-aqua: #35d3b0;
+
+  --ifm-color-primary: #6fb0f7;
+  --ifm-color-primary-dark: #4f9ef5;
+  --ifm-color-primary-darker: #3f95f4;
+  --ifm-color-primary-darkest: #0f79ec;
+  --ifm-color-primary-light: #8fc2f9;
+  --ifm-color-primary-lighter: #9fcbfa;
+  --ifm-color-primary-lightest: #cfe5fd;
+  --ifm-code-background: #22252c;
+  --docusaurus-highlighted-code-line-bg: rgba(111, 176, 247, 0.16);
+  --hb-change-bg: rgba(238, 107, 43, 0.22);
+}
+
+body { -webkit-font-smoothing: antialiased; }
+
+/* navbar like the website's header */
+.navbar {
+  -webkit-backdrop-filter: saturate(1.4) blur(12px);
+  backdrop-filter: saturate(1.4) blur(12px);
+  border-bottom: 1px solid var(--hb-rule);
+}
+.navbar__title { font-family: var(--hb-serif); font-weight: 600; font-size: 1.12rem; letter-spacing: -0.01em; }
+.navbar__logo { height: 32px; margin-right: 0.6rem; }
+.navbar__link { font-size: 0.95rem; }
+.navbar__link.nav-download {
+  background: var(--hb-ink); color: var(--hb-paper); border-radius: 999px; padding: 0.4rem 1.1rem; font-weight: 600; margin-left: 0.4rem; order: 2;
+}
+.navbar__link.nav-download:hover { color: var(--hb-paper); opacity: 0.9; }
+/* no "opens elsewhere" arrow on links back into the site */
+.navbar__link[href^="/"] svg[class*="iconExternalLink"], .footer__link-item[href^="/"] svg[class*="iconExternalLink"] { display: none; }
+
+/* headings in the book serif */
+.markdown h1:first-child { font-size: clamp(2.1rem, 4.5vw, 3rem); letter-spacing: -0.02em; }
+.markdown h2 { font-size: clamp(1.5rem, 3vw, 1.9rem); letter-spacing: -0.015em; margin-top: 2.6rem; padding-top: 0.6rem; border-top: 1px solid var(--hb-rule); }
+.markdown h3 { font-size: 1.2rem; }
+.markdown > p:first-of-type { font-size: 1.12rem; color: var(--hb-ink-2); }
+.theme-doc-markdown { max-width: 760px; }
+
+/* numbered steps: the ordered lists at the top level of a page get big numbers */
+.markdown > ol { list-style: none; counter-reset: step; padding-left: 0; }
+.markdown > ol > li { counter-increment: step; position: relative; padding: 0.2rem 0 1.2rem 3.2rem; margin: 0; }
+.markdown > ol > li::before {
+  content: counter(step); position: absolute; left: 0; top: 0; width: 2.1rem; height: 2.1rem; border-radius: 50%;
+  display: grid; place-items: center; font-weight: 700; font-size: 0.95rem; color: var(--hb-paper); background: var(--hb-ink);
+}
+.markdown > ol > li::after { content: ""; position: absolute; left: calc(1.05rem - 1px); top: 2.5rem; bottom: 0.3rem; width: 2px; background: var(--hb-rule); border-radius: 2px; }
+.markdown > ol > li:last-child::after { display: none; }
+.markdown > ol > li > p:first-child { margin-top: 0.25rem; }
+.markdown > ol > li > p:first-child > strong:first-child { font-size: 1.04rem; }
+
+/* code blocks: rounded, with the title as a small label; lines to change get an orange bar */
+.theme-code-block { border: 1px solid var(--hb-rule); border-radius: 12px; box-shadow: none; }
+div[class*="codeBlockTitle"] { font-family: var(--ifm-font-family-monospace); font-size: 0.75rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--hb-ink-3); }
+.code-change-line { display: block; margin: 0 calc(-1 * var(--ifm-pre-padding)); padding: 0 var(--ifm-pre-padding); background: var(--hb-change-bg); box-shadow: inset 4px 0 0 var(--hb-orange-fill); }
+.markdown kbd { font-family: var(--ifm-font-family-base); font-size: 0.86em; font-weight: 600; background: var(--hb-card); border: 1px solid var(--hb-rule); border-bottom-width: 2px; border-radius: 6px; box-shadow: none; color: var(--hb-ink); padding: 0.05rem 0.4rem; white-space: nowrap; }
+
+/* admonitions in the site's colours */
+.alert { border-radius: 12px; }
+.theme-admonition-tip { --ifm-alert-border-color: var(--hb-aqua); }
+.theme-admonition-warning, .theme-admonition-caution { --ifm-alert-border-color: var(--hb-orange-fill); }
+
+/* sidebar */
+.menu__link--active:not(.menu__link--sublist) { font-weight: 600; box-shadow: inset 3px 0 0 var(--hb-orange-fill); }
+.menu__list-item-collapsible .menu__link--sublist { font-family: var(--ifm-font-family-monospace); font-size: 0.74rem; letter-spacing: 0.1em; text-transform: uppercase; color: var(--hb-ink-3); }
+
+/* generated category index cards */
+.card { background: var(--hb-card); border: 1px solid var(--hb-rule); box-shadow: none; }
+.card h2 { border-top: 0; padding-top: 0; margin-top: 0; font-size: 1.2rem; }
+
+.footer { border-top: 1px solid var(--hb-rule); }
+.footer__copyright { color: var(--hb-ink-3); font-size: 0.9rem; }
+.footer__links { margin-bottom: 0.6rem; }
+
+/* the copy button is always visible, not only on hover, so it's easy to find */
+.theme-code-block div[class*="buttonGroup"] button { opacity: 0.75; background: var(--hb-card); border: 1px solid var(--hb-rule); }
+.theme-code-block div[class*="buttonGroup"] button:hover, .theme-code-block div[class*="buttonGroup"] button:focus-visible { opacity: 1; }
+@media (max-width: 600px) {
+  .markdown > ol > li { padding-left: 2.6rem; }
+  .markdown > ol > li::before { width: 1.8rem; height: 1.8rem; font-size: 0.85rem; }
+  .markdown > ol > li::after { left: calc(0.9rem - 1px); top: 2.2rem; }
+}

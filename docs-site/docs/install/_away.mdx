@@ -1,0 +1,18 @@
+## Use it away from home
+
+**Tailscale** is a free service that makes a private network between your own devices. Your phone and laptop can then reach the NAS from anywhere, and nobody else can.
+
+1. **Make a free account** at [tailscale.com](https://tailscale.com).
+2. **Install Tailscale on the NAS.**
+   {props.nas}
+3. **Install Tailscale on your laptops and phones** and sign in with the same account. Others in your household can be invited from Tailscale's admin page.
+4. **Open the app with the NAS's Tailscale name.**
+   Tailscale lists each device's name. If the NAS is called `nas`, the address is:
+
+   ```text
+   http://nas:30080
+   ```
+
+:::warning Keep it off the open internet
+Never forward port 30080 on your router, or put the app on the internet any other way. It's built to be reached at home or over Tailscale only. Traffic over Tailscale is already encrypted, so plain `http://` is fine there.
+:::

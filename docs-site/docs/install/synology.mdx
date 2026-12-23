@@ -1,0 +1,114 @@
+---
+title: Install on Synology
+sidebar_label: Synology
+description: "Step by step: install Household Budget on a Synology NAS with Container Manager (DSM 7.2)."
+---
+
+import FirstRun from './_first-run.mdx';
+import Phones from './_phones.mdx';
+import Away from './_away.mdx';
+import Backups from './_backups.mdx';
+import Trouble from './_trouble.mdx';
+
+Run your budget on a Synology NAS with Container Manager. Everyone at home opens it in their browser. It takes about 15 minutes.
+
+:::info
+Written for DSM 7.2 with Container Manager. Your Synology needs an Intel, AMD or 64-bit ARM processor, which covers most models from the last several years. Older 32-bit ARM models can't run it.
+:::
+
+## 1. Get ready
+
+1. **Install Container Manager.**
+   Open **Package Center**, search for **Container Manager** and click **Install**. It creates a shared folder called `docker`.
+2. **Make a folder for the budget.**
+   Open **File Station**. Inside the `docker` folder, create a folder called:
+
+   ```text
+   household-budget
+   ```
+
+   Open it and create one more folder inside, called:
+
+   ```text
+   data
+   ```
+
+## 2. Create the project
+
+Container Manager calls a compose file (a short text file that describes the app) a **project**.
+
+1. **Open Container Manager > Project > Create.**
+2. **Fill in the name and folder.**
+   - **Project name:**
+
+     ```text
+     household-budget
+     ```
+
+   - **Path:** click **Set Path** and choose `docker/household-budget`.
+   - **Source:** **Create docker-compose.yml**.
+3. **Paste this, then check the two highlighted lines.**
+
+   ```yaml title="docker-compose.yml"
+   services:
+     household-budget:
+       image: ghcr.io/sparklysparkspark/household-budget-tracking:latest
+       pull_policy: always          # each restart picks up the newest version
+       container_name: household-budget
+       restart: unless-stopped
+       ports:
+         - "30080:8080"
+       environment:
+         # change-next-line
+         TZ: America/Toronto
+       volumes:
+         # change-next-line
+         - /volume1/docker/household-budget/data:/data
+       read_only: true
+       tmpfs:
+         - /tmp
+       cap_drop:
+         - ALL
+       cap_add:                     # only what's needed to hand the data folder to the app's own user
+         - CHOWN
+         - SETUID
+         - SETGID
+       security_opt:
+         - no-new-privileges:true
+   ```
+
+   - **`America/Toronto`**: your timezone, so dates and reminders match your clock. Examples: `America/Vancouver`, `America/Regina`, `America/Toronto`, `America/Halifax`, `Europe/London`. The full list is on [Wikipedia](https://en.wikipedia.org/wiki/List_of_tz_database_time_zones) (the "TZ identifier" column).
+   - **`/volume1/docker/household-budget/data`**: the `data` folder you made. If your `docker` folder is on another volume, change `volume1` to match (File Station shows the full path under the folder's **Properties**). Keep the `:/data` after it.
+4. **Click Next until the summary.**
+   Skip the web portal settings. On the summary, tick **Start the project once it is created** and click **Done**.
+5. **Wait for it to finish.**
+   A window shows the download. When it says **Exit Code: 0**, close it. The project shows as **Running**.
+
+:::tip No permissions to set up
+You don't need to set a user or change any folder permissions. The app sets up its own folder the first time it starts.
+:::
+
+<FirstRun
+  logs={<>In Container Manager, go to <strong>Container</strong>, select <strong>household-budget</strong>, then <strong>Details</strong> and the <strong>Log</strong> tab.</>}
+  address={<>Not sure of the address? It's the one in your browser's address bar when you use DSM, like <code>192.168.1.20</code> (leave off the <code>:5000</code>).</>}
+/>
+
+<Phones />
+
+<Away nas={<>On Synology: install <strong>Tailscale</strong> from <strong>Package Center</strong> and sign in when it asks.</>} />
+
+## Backups
+
+Back up the `docker/household-budget` folder with **Hyper Backup**, or take snapshots with **Snapshot Replication** if your volume uses Btrfs.
+
+<Backups />
+
+## Updating
+
+In **Container Manager** > **Project**, select **household-budget**, then **Action** > **Stop**. When it has stopped, choose **Action** > **Build**. Building downloads the newest version (the file asks for it with `pull_policy: always`) and starts the app again. Your data stays in the `data` folder.
+
+:::warning
+Don't use **Clean** on this project unless you mean to. You won't need it to update.
+:::
+
+<Trouble />

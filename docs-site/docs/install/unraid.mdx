@@ -1,0 +1,112 @@
+---
+title: Install on Unraid
+sidebar_label: Unraid
+description: "Step by step: add Household Budget as a Docker container on Unraid."
+---
+
+import FirstRun from './_first-run.mdx';
+import Phones from './_phones.mdx';
+import Away from './_away.mdx';
+import Backups from './_backups.mdx';
+import Trouble from './_trouble.mdx';
+
+Add the budget as a Docker container from Unraid's Docker tab. Unraid doesn't use compose files by default, so you'll fill in a short form instead. It takes about 15 minutes.
+
+:::tip No permissions to set up
+You don't need to set a user or change any folder permissions. The app sets up its own folder the first time it starts.
+:::
+
+## 1. Add the container
+
+1. **Open the Docker tab.**
+   If there's no Docker tab, turn Docker on first under **Settings** > **Docker**.
+2. **Click Add Container** at the bottom of the Docker tab.
+3. **Fill in the top of the form.**
+   - **Name:**
+
+     ```text
+     household-budget
+     ```
+
+   - **Repository** (where Unraid downloads the app from; it's public, so no login is needed):
+
+     ```text
+     ghcr.io/sparklysparkspark/household-budget-tracking:latest
+     ```
+
+   - **Network Type:** leave it on **Bridge**.
+   - **WebUI** (optional, adds a **WebUI** item when you click the app's icon):
+
+     ```text
+     http://[IP]:[PORT:8080]/
+     ```
+
+4. **Add the port.**
+   Click **Add another Path, Port, Variable, Label or Device**. Set **Config Type** to **Port**, fill in these three, then click **Add**:
+   - **Name:** `Web`
+   - **Container Port:**
+
+     ```text
+     8080
+     ```
+
+   - **Host Port** (the number you'll type in the address; change it only if 30080 is taken):
+
+     ```text
+     30080
+     ```
+
+5. **Add the data folder.**
+   Click **Add another Path, Port, Variable, Label or Device** again. Set **Config Type** to **Path**, fill these in, then click **Add**:
+   - **Name:** `Data`
+   - **Container Path:**
+
+     ```text
+     /data
+     ```
+
+   - **Host Path** (where the budget is kept; `appdata` is Unraid's usual place for app data):
+
+     ```text
+     /mnt/user/appdata/household-budget
+     ```
+
+   - **Access Mode:** **Read/Write**
+6. **Add your timezone.**
+   One more time: **Add another Path, Port, Variable, Label or Device**, **Config Type** **Variable**, then **Add**:
+   - **Name:** `Timezone`
+   - **Key:**
+
+     ```text
+     TZ
+     ```
+
+   - **Value** (your timezone, like `America/Vancouver`, `America/Regina`, `America/Toronto` or `Europe/London`; the full list is on [Wikipedia](https://en.wikipedia.org/wiki/List_of_tz_database_time_zones)):
+
+     ```text
+     America/Toronto
+     ```
+
+7. **Click Apply.**
+   Unraid downloads the app and starts it. Click **Done** when it finishes. The app shows as **started** on the Docker tab.
+
+<FirstRun
+  logs={<>On the <strong>Docker</strong> tab, click the household-budget icon and choose <strong>Logs</strong>.</>}
+  address={<>Not sure of the address? It's the one in your browser's address bar when you use the Unraid screens, like <code>192.168.1.20</code>.</>}
+/>
+
+<Phones />
+
+<Away nas={<>On Unraid: install the <strong>Tailscale</strong> plugin from the <strong>Apps</strong> tab (Community Applications), then sign in from its settings page.</>} />
+
+## Backups
+
+Back up `/mnt/user/appdata/household-budget`. The **Appdata Backup** plugin from the **Apps** tab can do this on a schedule.
+
+<Backups />
+
+## Updating
+
+On the **Docker** tab, click **Check for Updates** at the bottom. If household-budget says an update is ready, click **apply update** next to it. Your data stays in the appdata folder.
+
+<Trouble />

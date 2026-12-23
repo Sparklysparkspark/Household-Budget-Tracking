@@ -1,0 +1,7 @@
+## If something isn't working
+
+- **The page doesn't open.** Check the address starts with `http://` (not https) and ends with `:30080`. Give it a minute after starting.
+- **"exec format error" in the logs.** The NAS has a 32-bit ARM processor, which isn't supported. Intel, AMD and 64-bit ARM all work.
+- **Port 30080 is already in use.** Change only the first number, for example `30081:8080`, and use that number in the address.
+- **Lost the setup code?** It's printed again each time the app starts, until the first account exists. Restart the app and look at the logs again.
+- **Want receipts in a folder you can browse?** See [Where receipt and document files are kept](../your-data/files.md).

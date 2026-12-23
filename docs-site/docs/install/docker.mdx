@@ -1,0 +1,184 @@
+---
+title: Install anywhere with Docker
+sidebar_label: Any Docker
+description: "Install Household Budget with Docker Compose: OpenMediaVault, Portainer, a Raspberry Pi or any Linux computer."
+---
+
+import FirstRun from './_first-run.mdx';
+import Phones from './_phones.mdx';
+import Away from './_away.mdx';
+import Backups from './_backups.mdx';
+import Trouble from './_trouble.mdx';
+
+If it runs Docker Compose, it can run your budget: an OpenMediaVault NAS, anything managed with Portainer, a Raspberry Pi with a 64-bit system, or an old computer running Linux. Pick the section that matches yours, then carry on from [Open it and create your account](#open-it-and-create-your-account).
+
+:::tip No permissions to set up
+You don't need to set a user or change any folder permissions. The app sets up its own folder the first time it starts.
+:::
+
+## A Linux computer or Raspberry Pi
+
+You'll type a few commands in a terminal. Install Docker first if you haven't: [Docker's install guide](https://docs.docker.com/engine/install/) covers every common system. On a Raspberry Pi, use the 64-bit Raspberry Pi OS.
+
+1. **Make a folder and go into it.**
+
+   ```bash
+   mkdir -p ~/household-budget && cd ~/household-budget
+   ```
+
+2. **Save the compose file.**
+   Create a file called `compose.yaml` in that folder (for example with `nano compose.yaml`) and paste this in. Change the timezone if you're not on Eastern time.
+
+   ```yaml title="compose.yaml"
+   services:
+     household-budget:
+       image: ghcr.io/sparklysparkspark/household-budget-tracking:latest
+       pull_policy: always          # each restart picks up the newest version
+       container_name: household-budget
+       restart: unless-stopped
+       ports:
+         - "30080:8080"
+       environment:
+         # change-next-line
+         TZ: America/Toronto
+       volumes:
+         # change-next-line
+         - ./data:/data
+       read_only: true
+       tmpfs:
+         - /tmp
+       cap_drop:
+         - ALL
+       cap_add:                     # only what's needed to hand the data folder to the app's own user
+         - CHOWN
+         - SETUID
+         - SETGID
+       security_opt:
+         - no-new-privileges:true
+   ```
+
+   - **`America/Toronto`**: your timezone, so dates and reminders match your clock. Examples: `America/Vancouver`, `America/Regina`, `America/Toronto`, `America/Halifax`, `Europe/London`. The full list is on [Wikipedia](https://en.wikipedia.org/wiki/List_of_tz_database_time_zones) (the "TZ identifier" column).
+   - **`./data`** keeps the budget in a `data` folder next to the file. You can leave it as it is.
+3. **Start it.**
+
+   ```bash
+   docker compose up -d
+   ```
+
+   The first time, it downloads the app. `-d` means it keeps running in the background, and it starts again by itself after a reboot.
+4. **Get the setup code** (used below):
+
+   ```bash
+   docker compose logs household-budget | grep -i "setup code"
+   ```
+
+**Updating:** in the same folder, run:
+
+```bash
+docker compose pull && docker compose up -d
+```
+
+**Backups:** copy the `data` folder somewhere safe.
+
+## OpenMediaVault
+
+This uses the **compose** plugin from omv-extras. If you don't have it yet, install omv-extras, add **openmediavault-compose** under **System** > **Plugins**, and set its folders once under **Services** > **Compose** > **Settings**.
+
+1. **Make a shared folder for the budget.**
+   **Storage** > **Shared Folders** > **Create**, named `household-budget`. Note its full path; it starts with `/srv/`.
+2. **Add the compose file.**
+   **Services** > **Compose** > **Files**, then **Create** (the + button). Name it `household-budget` and paste this into the file box:
+
+   ```yaml title="Compose file"
+   services:
+     household-budget:
+       image: ghcr.io/sparklysparkspark/household-budget-tracking:latest
+       pull_policy: always          # each restart picks up the newest version
+       container_name: household-budget
+       restart: unless-stopped
+       ports:
+         - "30080:8080"
+       environment:
+         # change-next-line
+         TZ: America/Toronto
+       volumes:
+         # change-next-line
+         - /srv/YOUR-DISK/household-budget:/data
+       read_only: true
+       tmpfs:
+         - /tmp
+       cap_drop:
+         - ALL
+       cap_add:                     # only what's needed to hand the data folder to the app's own user
+         - CHOWN
+         - SETUID
+         - SETGID
+       security_opt:
+         - no-new-privileges:true
+   ```
+
+   - **`America/Toronto`**: your timezone, so dates and reminders match your clock. Examples: `America/Vancouver`, `America/Regina`, `America/Toronto`, `America/Halifax`, `Europe/London`. The full list is on [Wikipedia](https://en.wikipedia.org/wiki/List_of_tz_database_time_zones) (the "TZ identifier" column).
+   - **`/srv/YOUR-DISK/household-budget`**: the full path of the shared folder you just made. Keep the `:/data` after it.
+
+   Click **Save**.
+3. **Start it.** Select the file in the list and click **Up**.
+4. **Get the setup code** (used below): with the file selected, click **Logs**.
+
+**Updating:** select the file, click **Pull**, then **Up**. **Backups:** back up the shared folder, for example with OpenMediaVault's rsync or backup features.
+
+## Portainer
+
+Portainer is a web page for managing Docker. It calls a compose file a **stack**.
+
+1. **Open Stacks > Add stack.** Name it `household-budget` and choose **Web editor**.
+2. **Paste this, then change the highlighted lines.**
+
+   ```yaml title="Web editor"
+   services:
+     household-budget:
+       image: ghcr.io/sparklysparkspark/household-budget-tracking:latest
+       pull_policy: always          # each restart picks up the newest version
+       container_name: household-budget
+       restart: unless-stopped
+       ports:
+         - "30080:8080"
+       environment:
+         # change-next-line
+         TZ: America/Toronto
+       volumes:
+         # change-next-line
+         - /path/to/household-budget:/data
+       read_only: true
+       tmpfs:
+         - /tmp
+       cap_drop:
+         - ALL
+       cap_add:                     # only what's needed to hand the data folder to the app's own user
+         - CHOWN
+         - SETUID
+         - SETGID
+       security_opt:
+         - no-new-privileges:true
+   ```
+
+   - **`America/Toronto`**: your timezone, so dates and reminders match your clock. Examples: `America/Vancouver`, `America/Regina`, `America/Toronto`, `America/Halifax`, `Europe/London`. The full list is on [Wikipedia](https://en.wikipedia.org/wiki/List_of_tz_database_time_zones) (the "TZ identifier" column).
+   - **`/path/to/household-budget`**: a folder on the machine running Docker where the budget should be kept, like `/home/you/household-budget` or `/volume1/docker/household-budget`. Keep the `:/data` after it.
+3. **Click Deploy the stack.**
+4. **Get the setup code** (used below): **Containers** > **household-budget** > **Logs**.
+
+**Updating:** open the stack, go to **Editor**, click **Update the stack** and turn on **Re-pull image and redeploy**. **Backups:** back up the folder you chose.
+
+<FirstRun
+  logs={<>Each section above shows how to see them.</>}
+  address={<>Use the address of the machine running Docker. On Linux, <code>hostname -I</code> prints it.</>}
+/>
+
+<Phones />
+
+<Away nas={<>Tailscale has a one-line installer for Linux on <a href="https://tailscale.com/download">tailscale.com/download</a>, and a plugin for OpenMediaVault through omv-extras.</>} />
+
+## More on backups
+
+<Backups />
+
+<Trouble />

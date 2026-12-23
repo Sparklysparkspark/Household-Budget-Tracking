@@ -1,0 +1,112 @@
+---
+title: Install on TrueNAS SCALE
+sidebar_label: TrueNAS SCALE
+description: "Step by step: install Household Budget on TrueNAS SCALE as a custom app from YAML."
+---
+
+import FirstRun from './_first-run.mdx';
+import Phones from './_phones.mdx';
+import Away from './_away.mdx';
+import Backups from './_backups.mdx';
+import Trouble from './_trouble.mdx';
+
+Run your budget on your TrueNAS as a custom app, with snapshots as backups. Everyone at home opens it in their browser. It takes about 20 minutes, once.
+
+:::info
+Written for TrueNAS SCALE 24.10 and 25.04. Other versions may word a menu slightly differently. The app works on Intel and AMD machines (and 64-bit ARM), and downloads without any login.
+:::
+
+## 1. Make a folder for the budget
+
+TrueNAS calls a folder with its own settings a **dataset**. The budget gets one of its own.
+
+1. **Open Datasets** in the menu on the left. Click your pool (or your `apps` dataset if you have one), then **Add Dataset**.
+2. **Name it and choose the Apps preset.**
+   Type this as the name:
+
+   ```text
+   household-budget
+   ```
+
+   Set **Dataset Preset** to **Apps**, then click **Save**.
+3. **Give it to the apps user.**
+   Select the new dataset, then **Permissions** > **Edit**. Set both **Owner** and **Owner Group** to:
+
+   ```text
+   apps
+   ```
+
+   Tick **Apply Owner** and **Apply Group**, then **Save**. (The app runs as the TrueNAS apps user, so it needs to own its folder.)
+4. **Note the dataset's path.**
+   It's shown on the dataset's page and looks like `/mnt/tank/apps/household-budget`, where `tank` is your pool's name. You'll need it in a moment.
+
+## 2. Install the app
+
+1. **Open the YAML installer.**
+   Go to **Apps** > **Discover Apps**. Click the **⋮** menu at the top right and choose **Install via YAML**.
+2. **Name the app:**
+
+   ```text
+   household-budget
+   ```
+
+3. **Paste this, then change the two highlighted lines.**
+
+   ```yaml title="Paste into Install via YAML"
+   services:
+     household-budget:
+       image: ghcr.io/sparklysparkspark/household-budget-tracking:latest
+       pull_policy: always         # each restart picks up the newest version
+       container_name: household-budget
+       restart: unless-stopped
+       user: "568:568"             # TrueNAS "apps" user; owns the data folder
+       ports:
+         - "30080:8080"
+       environment:
+         # change-next-line
+         TZ: America/Toronto
+       volumes:
+         # change-next-line
+         - /mnt/POOL/apps/household-budget:/data
+       read_only: true
+       tmpfs:
+         - /tmp
+       cap_drop:
+         - ALL
+       security_opt:
+         - no-new-privileges:true
+
+   # Gives the app a "Web UI" button in TrueNAS
+   x-portals:
+     - name: Web UI
+       scheme: http
+       host: 0.0.0.0
+       port: 30080
+       path: /
+   ```
+
+   - **`America/Toronto`**: your timezone, so dates and reminders match your clock. Examples: `America/Vancouver`, `America/Regina`, `America/Winnipeg`, `America/Toronto`, `America/Halifax`, `Europe/London`. The full list is on [Wikipedia](https://en.wikipedia.org/wiki/List_of_tz_database_time_zones) (the "TZ identifier" column).
+   - **`/mnt/POOL/apps/household-budget`**: your dataset's path from part 1. Keep the `:/data` after it.
+4. **Click Save.**
+   TrueNAS downloads the app. After a minute or so, **Apps** > **Installed** shows **household-budget** as **Running**.
+
+<FirstRun
+  logs={<>In TrueNAS, go to <strong>Apps</strong> &gt; <strong>Installed</strong> &gt; <strong>household-budget</strong>. In the <strong>Workloads</strong> box, click the <strong>Logs</strong> icon next to the container.</>}
+  address={<>Not sure of the address? It's the one in your browser's address bar when you use the TrueNAS screens, like <code>192.168.1.20</code>. Or click <strong>Web UI</strong> on the app's page.</>}
+/>
+
+<Phones />
+
+<Away nas={<>In TrueNAS: <strong>Apps</strong> &gt; <strong>Discover Apps</strong>, search for <strong>Tailscale</strong>, then <strong>Install</strong>. It asks for an auth key: make one in Tailscale's admin page under <strong>Settings</strong> &gt; <strong>Keys</strong> &gt; <strong>Generate auth key</strong>, and paste it in. Set the hostname to <code>nas</code> and save.</>} />
+
+## Backups
+
+**Snapshots** are TrueNAS's built-in backups. Go to **Data Protection** > **Periodic Snapshot Tasks** > **Add**, pick the `household-budget` dataset, and choose daily, kept for 30 days.
+
+<Backups />
+
+## Updating
+
+Go to **Apps** > **Installed** > **household-budget** > **Edit**, and click **Save** without changing anything. Saving downloads the newest version (the YAML asks for it with `pull_policy: always`) and restarts the app. Your data stays in the dataset. The app's **Settings** page shows which version you're on.
+
+<Trouble />

@@ -1,0 +1,99 @@
+---
+title: Install on QNAP
+sidebar_label: QNAP
+description: "Step by step: install Household Budget on a QNAP NAS with Container Station 3."
+---
+
+import FirstRun from './_first-run.mdx';
+import Phones from './_phones.mdx';
+import Away from './_away.mdx';
+import Backups from './_backups.mdx';
+import Trouble from './_trouble.mdx';
+
+Run your budget on a QNAP NAS with Container Station. Everyone at home opens it in their browser. It takes about 15 minutes.
+
+:::info
+Written for Container Station 3. Your QNAP needs an Intel, AMD or 64-bit ARM processor. Older 32-bit ARM models can't run it.
+:::
+
+## 1. Get ready
+
+1. **Install Container Station.**
+   Open **App Center**, search for **Container Station** and install it. Open it once so it finishes setting up; it creates a shared folder called `Container`.
+2. **Make a folder for the budget.**
+   Open **File Station**. Inside the `Container` folder, create a folder called:
+
+   ```text
+   household-budget
+   ```
+
+## 2. Create the application
+
+Container Station calls a compose file (a short text file that describes the app) an **application**.
+
+1. **Open Container Station > Applications > Create.**
+2. **Name it.** In **Application name**, type:
+
+   ```text
+   household-budget
+   ```
+
+3. **Paste this into the YAML box, then check the two highlighted lines.**
+
+   ```yaml title="Paste into the YAML box"
+   services:
+     household-budget:
+       image: ghcr.io/sparklysparkspark/household-budget-tracking:latest
+       pull_policy: always          # each restart picks up the newest version
+       container_name: household-budget
+       restart: unless-stopped
+       ports:
+         - "30080:8080"
+       environment:
+         # change-next-line
+         TZ: America/Toronto
+       volumes:
+         # change-next-line
+         - /share/Container/household-budget:/data
+       read_only: true
+       tmpfs:
+         - /tmp
+       cap_drop:
+         - ALL
+       cap_add:                     # only what's needed to hand the data folder to the app's own user
+         - CHOWN
+         - SETUID
+         - SETGID
+       security_opt:
+         - no-new-privileges:true
+   ```
+
+   - **`America/Toronto`**: your timezone, so dates and reminders match your clock. Examples: `America/Vancouver`, `America/Regina`, `America/Toronto`, `America/Halifax`, `Europe/London`. The full list is on [Wikipedia](https://en.wikipedia.org/wiki/List_of_tz_database_time_zones) (the "TZ identifier" column).
+   - **`/share/Container/household-budget`**: the folder you made. If you used a different shared folder, the path is `/share/`, then the shared folder's name, then your folder. Keep the `:/data` after it.
+4. **Click Validate, then Create.**
+   Validate checks the text pasted correctly. After a minute the application shows as running.
+
+:::tip No permissions to set up
+You don't need to set a user or change any folder permissions. The app sets up its own folder the first time it starts.
+:::
+
+<FirstRun
+  logs={<>In Container Station, go to <strong>Containers</strong>, click <strong>household-budget</strong>, and open the <strong>Logs</strong> tab.</>}
+  address={<>Not sure of the address? Qfinder Pro shows it, or use the one in your browser's address bar when you use the QNAP screens, like <code>192.168.1.20</code>.</>}
+/>
+
+<Phones />
+
+<Away nas={<>On QNAP: install <strong>Tailscale</strong> from <strong>App Center</strong> and sign in when it asks.</>} />
+
+## Backups
+
+Back up `/share/Container/household-budget` with **Hybrid Backup Sync**, or take snapshots of the volume if your QNAP supports them.
+
+<Backups />
+
+## Updating
+
+In **Container Station** > **Applications**, click **household-budget**. Open the menu next to **Edit**, choose **Recreate**, and click **Update** without changing the text. Recreating downloads the newest version (the file asks for it with `pull_policy: always`). Your data stays in your folder.
+
+<Trouble />

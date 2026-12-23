@@ -16,3 +16,8 @@ ios/Local.xcconfig
 cloud/node_modules/
 cloud/.wrangler/
 .dev.vars
+
+# docs website (Docusaurus)
+docs-site/node_modules
+docs-site/build
+docs-site/.docusaurus

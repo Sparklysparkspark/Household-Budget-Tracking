@@ -476,3 +476,6 @@ input:focus { outline: none; border-color: var(--blue); box-shadow: 0 0 0 3px co
 .lost .num span { color: var(--orange); }
 .lost p { color: var(--ink-2); margin: 16px auto 28px; max-width: 30em; }
 .lost .btn-row { justify-content: center; }
+
+/* small phones: the sign-in link moves to the footer so the brand, Docs and Download fit */
+@media (max-width: 430px) { .nav .hide-xs { display: none; } }

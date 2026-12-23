@@ -1,0 +1,1 @@
+"use strict";(Array.isArray(globalThis.webpackChunkhousehold_budget_docs)?globalThis.webpackChunkhousehold_budget_docs:globalThis.webpackChunkhousehold_budget_docs=[]).push([[742],{7093(s){s.exports=JSON.parse('{"name":"docusaurus-plugin-content-docs","id":"default"}')}}]);

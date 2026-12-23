@@ -1,0 +1,43 @@
+# Household Budget hosted sync service (Cloudflare Worker).
+# Setup and deploy steps: README.md. No account ids or real domains belong in this file:
+# the D1 database_id below is a placeholder you replace after `wrangler d1 create`.
+
+name = "household-budget-cloud"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+
+# The website (cloud/site) is served as static files. Requests to /v1/* always go to the Worker.
+[assets]
+directory = "./site"
+binding = "ASSETS"
+run_worker_first = ["/v1/*"]
+not_found_handling = "404-page"
+
+# Accounts, sessions, households and the entry index.
+[[d1_databases]]
+binding = "DB"
+database_name = "household-budget"
+database_id = "00000000-0000-0000-0000-000000000000" # replace with the id printed by `wrangler d1 create`
+
+# Encrypted entry and file bytes.
+[[r2_buckets]]
+binding = "FILES"
+bucket_name = "household-budget-files"
+
+[vars]
+# Sender for account emails. Must be an address on a domain you verified with the email service (Resend).
+EMAIL_FROM = "Household Budget <no-reply@example.com>"
+# Public address of the site, used in email links. Leave unset to use the address the request came in on.
+# SITE_URL = "https://budget.example.com"
+
+# Secrets (never put them here). Set with `npx wrangler secret put NAME`:
+#   KEY_WRAP_SECRET  long random string; wraps Recoverable household keys. Never change or lose it.
+#   EMAIL_API_KEY    Resend API key. Without it, emails are only written to the log.
+# For local development put them in cloud/.dev.vars (ignored by git).
+
+# Daily cleanup: finishes interrupted household deletions and drops expired rows.
+[triggers]
+crons = ["17 3 * * *"]
+
+[observability]
+enabled = true

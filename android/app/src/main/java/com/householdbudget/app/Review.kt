@@ -87,6 +87,18 @@ private fun parseAmount(s: String): Double? {
     return (if ('.' in t) t.replace(",", "") else t.replace(",", ".")).toDoubleOrNull()
 }
 
+/** Currencies to choose from: the budget's, this person's usual one, then every other in code order, no repeats. */
+fun currencyChoices(home: String, mine: String): List<String> =
+    (listOf(home, mine) + java.util.Currency.getAvailableCurrencies().map { it.currencyCode }.sorted()).distinct()
+
+/** "EUR · Euro" */
+private fun currencyLabel(code: String) = runCatching { "$code · ${java.util.Currency.getInstance(code).displayName}" }.getOrDefault(code)
+
+/** An amount written in the receipt's own currency. */
+private fun amountIn(v: Double, code: String): String = runCatching {
+    java.text.NumberFormat.getCurrencyInstance().apply { currency = java.util.Currency.getInstance(code) }.format(v)
+}.getOrDefault("%.2f %s".format(v, code))
+
 /** One item while it's being checked: text fields keep exactly what's typed. */
 private data class EditItem(
     val id: String, val name: String, val amountText: String, val code: String?,
@@ -107,6 +119,10 @@ fun ReviewScreen(api: Api, scan: Scan, onDone: () -> Unit, onClose: () -> Unit) 
             EditItem(it.id, it.name, "%.2f".format(java.util.Locale.US, it.amount), it.code, it.bucket, it.chosen, it.categoryId, it.categoryName)
         }.toTypedArray())
     }
+    // the receipt's currency: the one this person usually pays in, unless changed here
+    var currency by remember { mutableStateOf(api.myCurrency) }
+    var currencyOpen by remember { mutableStateOf(false) }
+    val currencies = remember { currencyChoices(api.homeCurrency, api.myCurrency) }
     var saving by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     // items whose amount can't be read: marked, and the receipt isn't saved until they're fixed
@@ -133,6 +149,7 @@ fun ReviewScreen(api: Api, scan: Scan, onDone: () -> Unit, onClose: () -> Unit) 
             items = items.filter { it.name.isNotBlank() }.mapNotNull { e ->
                 parseAmount(e.amountText)?.let { ParsedItem(e.name.trim(), it, e.code, e.bucket, e.chosen, e.categoryId, e.categoryName) }
             }.toMutableList(),
+            currency = currency,
         )
         scope.launch {
             try {
@@ -168,6 +185,16 @@ fun ReviewScreen(api: Api, scan: Scan, onDone: () -> Unit, onClose: () -> Unit) 
             item {
                 OutlinedTextField(totalText, { totalText = it }, label = { Text("Total") }, singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
+            }
+            item {
+                Box {
+                    OutlinedButton(onClick = { currencyOpen = true }) { Text("Currency: ${currencyLabel(currency)}") }
+                    DropdownMenu(currencyOpen, { currencyOpen = false }) {
+                        for (c in currencies) DropdownMenuItem(text = { Text(currencyLabel(c)) }, onClick = { currency = c; currencyOpen = false })
+                    }
+                }
+                if (currency != api.homeCurrency) Text("Converted to ${api.homeCurrency} when it reaches your budget, at that day's rate.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             item { SectionTitle("Items (${items.size})") }
             items(items, key = { it.id }) { item ->
@@ -210,7 +237,7 @@ fun ReviewScreen(api: Api, scan: Scan, onDone: () -> Unit, onClose: () -> Unit) 
             item {
                 TextButton(onClick = { items.add(EditItem(java.util.UUID.randomUUID().toString(), "", "0.00", null, null, false, null, null)) }) { Text("Add item") }
                 parseAmount(totalText)?.let { t ->
-                    Text("Items add up to ${money(itemsSum)}. The rest of the ${money(t)} total is usually tax.",
+                    Text("Items add up to ${amountIn(itemsSum, currency)}. The rest of the ${amountIn(t, currency)} total is usually tax.",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }

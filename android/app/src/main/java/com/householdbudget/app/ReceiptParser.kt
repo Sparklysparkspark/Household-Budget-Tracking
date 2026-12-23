@@ -11,6 +11,8 @@ data class ParsedReceipt(
     var date: LocalDate? = null,
     var total: Double? = null,
     var items: MutableList<ParsedItem> = mutableListOf(),
+    /** The receipt's currency (ISO code), picked on the review; null means the budget's own. */
+    var currency: String? = null,
 )
 
 class ParsedItem(

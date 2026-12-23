@@ -63,7 +63,7 @@ fun BudgetScreen(api: Api) {
 
     Scaffold(topBar = {
         TopAppBar(title = { Text("Budget") }, actions = {
-            IconButton(onClick = {
+            if (!api.hosted) IconButton(onClick = {
                 // reloading also asks the server, so a page stuck on a silent address gives way to the saved copy within seconds
                 if (api.link == Link.Online) { reloadToken++; api.recheck() } else api.retry()
             }) { Icon(Icons.Default.Refresh, "Reload") }
@@ -74,6 +74,12 @@ fun BudgetScreen(api: Api) {
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                 val base = api.base
                 when {
+                    // the hosted service keeps no readable budget: the household's computer has it
+                    api.hosted -> Column(Modifier.padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("Your budget is on your computer", style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
+                        Text("With the hosted service, this phone sends receipts to your household's computer, which keeps the budget. Open the app there to see it.",
+                            textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                     base == null -> Text("No server address set.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     api.link == Link.Online -> key("live", base) {
                         WebPage(api, base + "/", reloadToken, saved = false, onLoaded = { scope -> scope.launch { api.saveBudgetForOffline() } })

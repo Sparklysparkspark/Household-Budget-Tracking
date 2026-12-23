@@ -119,7 +119,10 @@ class MainActivity : ComponentActivity() {
             while (true) {
                 delay(15_000); n++
                 if (api.userName == null) continue
-                if (api.link != Link.Online) api.probe()
+                if (api.hosted) {
+                    // no server to look for: send what's waiting and notice a sign-in that ended, once a minute
+                    if (n % 4 == 0) { api.sendPending(); api.checkHosted() }
+                } else if (api.link != Link.Online) api.probe()
                 // ones that couldn't get through, once a minute (ones the server refused wait for Send now)
                 else if (api.pending.isNotEmpty() && n % 4 == 0) api.sendPending()
             }
@@ -190,13 +193,16 @@ fun deviceName(): String {
 fun SignInScreen(api: Api) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    var mode by rememberSaveable { mutableStateOf("pair") } // pair, typed, password
+    var mode by rememberSaveable { mutableStateOf("pair") } // pair, typed, password, hosted
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var code by rememberSaveable { mutableStateOf("") }
     var address by rememberSaveable { mutableStateOf(api.serverURL.removePrefix("http://")) }
     var username by rememberSaveable { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
+    val prefs = remember { ctx.getSharedPreferences("budget", Context.MODE_PRIVATE) }
+    var service by rememberSaveable { mutableStateOf(prefs.getString("hostedService", "") ?: "") }
+    var email by rememberSaveable { mutableStateOf("") }
 
     fun pairWith(p: PairingCode) {
         busy = true; error = null
@@ -247,6 +253,28 @@ fun SignInScreen(api: Api) {
                 }
                 TextButton(onClick = { mode = "pair"; error = null }, enabled = !busy) { Text("Scan the code instead") }
             }
+            "hosted" -> {
+                Text("Sign in with the account your household's budget is shared through. Receipts you scan are locked on this phone and sent to your computer through the service.")
+                OutlinedTextField(service, { service = it }, label = { Text("Service address") }, singleLine = true,
+                    supportingText = { Text("The website you made your account on.") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri), modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(email, { email = it }, label = { Text("Email") }, singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email), modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(password, { password = it }, label = { Text("Password") }, singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), modifier = Modifier.fillMaxWidth())
+                Button(onClick = {
+                    busy = true; error = null
+                    prefs.edit().putString("hostedService", service).apply()
+                    scope.launch {
+                        try { api.signInHosted(service, email, password) }
+                        catch (e: Exception) { error = if (api.isUnreachable(e)) "Couldn't reach the service. Check the address and your connection." else e.message }
+                        busy = false
+                    }
+                }, enabled = !busy && service.isNotBlank() && email.isNotBlank() && password.isNotEmpty(), modifier = Modifier.fillMaxWidth()) {
+                    Text(if (busy) "Signing in…" else "Sign in")
+                }
+            }
             else -> {
                 Text("Sign in with the address you open Household Budget at in a browser. At home that's the server's IP with :30080; with Tailscale it's its Tailscale name, which also works away from home.")
                 OutlinedTextField(address, { address = it }, label = { Text("Server address") }, singleLine = true,
@@ -267,12 +295,17 @@ fun SignInScreen(api: Api) {
                 }
             }
         }
-        if (busy) Row(verticalAlignment = Alignment.CenterVertically) { CircularProgressIndicator(Modifier.size(20.dp)); Spacer(Modifier.size(8.dp)); Text("Looking for your budget…") }
+        if (busy && mode != "hosted") Row(verticalAlignment = Alignment.CenterVertically) { CircularProgressIndicator(Modifier.size(20.dp)); Spacer(Modifier.size(8.dp)); Text("Looking for your budget…") }
         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         Spacer(Modifier.height(24.dp))
         if (mode != "password") TextButton(onClick = { mode = "password"; error = null }, enabled = !busy) { Text("Sign in with a password instead") }
-        else TextButton(onClick = { mode = "pair"; error = null }, enabled = !busy) { Text("Pair with a QR code instead") }
-        Text("Nothing leaves your phone except to your own budget.", style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Start)
+        if (mode == "password" || mode == "hosted") TextButton(onClick = { mode = "pair"; error = null }, enabled = !busy) { Text("Pair with a QR code instead") }
+        if (mode != "hosted") {
+            Spacer(Modifier.height(8.dp))
+            Text("No server of your own?", style = MaterialTheme.typography.titleSmall)
+            TextButton(onClick = { mode = "hosted"; error = null }, enabled = !busy) { Text("Sign in to the hosted service") }
+            Text("Nothing leaves your phone except to your own budget.", style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Start)
+        }
     }
 }

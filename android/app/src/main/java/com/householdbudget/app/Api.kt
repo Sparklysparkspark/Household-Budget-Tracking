@@ -66,7 +66,7 @@ import java.util.concurrent.TimeUnit
 )
 @Serializable data class UploadResult(val receipt: Receipt, val candidates: List<Candidate> = emptyList(), val autoLinked: Boolean = false)
 @Serializable data class AddressList(val addresses: List<String> = emptyList())
-@Serializable data class SessionInfo(val user: User? = null) { @Serializable data class User(val display_name: String) }
+@Serializable data class SessionInfo(val user: User? = null, val currency: String? = null, val myCurrency: String? = null) { @Serializable data class User(val display_name: String) }
 
 sealed class ApiException(message: String) : Exception(message) {
     class Server(message: String) : ApiException(message)
@@ -113,6 +113,13 @@ class Api private constructor(context: Context) {
     var sentCount by mutableIntStateOf(0)
         private set
     var pending by mutableStateOf(store.pending())
+    /** The hosted service's sign-in, kept locked on the phone. */
+    private val hostedService = HostedService(context)
+    /** Signed in to the hosted service rather than your own server: receipts go to the household's main computer. */
+    var hosted by mutableStateOf(hostedService.session != null)
+        private set
+    /** The service's website, for the account page; null when not using it. */
+    val hostedSite: String? get() = if (hosted) hostedService.session?.service else null
 
     /** Work that outlives a screen: probing, sending waiting receipts, refreshing the saved copy. */
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -240,6 +247,7 @@ class Api private constructor(context: Context) {
      * the first to answer becomes the main one. Calls made while one is under way share its answer.
      */
     suspend fun probe(): Boolean = withContext(Dispatchers.Main.immediate) {
+        if (hosted) { link = Link.Online; return@withContext true } // no server of its own to look for
         val running = probing?.takeIf { it.isActive } ?: scope.async { findServer() }.also { probing = it }
         running.await()
     }
@@ -296,12 +304,14 @@ class Api private constructor(context: Context) {
      * False only when there is a session but no saved name, so it has to be asked for.
      */
     fun restoreUser(): Boolean {
+        if (hosted) { userName = prefs.getString("userName", null) ?: hostedService.session?.name; link = Link.Online; return true }
         if (base == null || sessionToken == null) return true
         if (userName == null) userName = prefs.getString("userName", null)
         return userName != null
     }
 
     suspend fun checkSession() {
+        if (hosted) { restoreUser(); return }
         if (base == null) return
         if (sessionToken == null) { userName = null; return }
         if (userName == null) userName = prefs.getString("userName", null)
@@ -318,6 +328,7 @@ class Api private constructor(context: Context) {
             val s = json.decodeFromString(SessionInfo.serializer(), request("/api/session"))
             userName = s.user?.display_name
             sessionChecked = true
+            if (s.user != null) rememberCurrencies(s)
             if (userName == null) signedOut() else { prefs.edit().putString("userName", userName).apply(); scope.launch { learnAddresses() } }
         } catch (e: ApiException.NotSignedIn) {
         } catch (e: Exception) {
@@ -336,6 +347,46 @@ class Api private constructor(context: Context) {
         val reported = runCatching { json.decodeFromString(AddressList.serializer(), text).addresses }.getOrNull() ?: return
         val merged = Probe.merge(main, fallbacks, reported)
         if (merged != fallbacks) setServer(main, merged)
+    }
+
+    /** The budget's currency, and the one this person usually pays in (both learned from the server at sign-in). */
+    val homeCurrency: String get() = prefs.getString("homeCurrency", null) ?: "CAD"
+    val myCurrency: String get() = prefs.getString("myCurrency", null) ?: homeCurrency
+
+    private fun rememberCurrencies(s: SessionInfo) {
+        val c = s.currency ?: return // an older server: keep what's saved
+        prefs.edit().putString("homeCurrency", c).apply {
+            if (s.myCurrency != null) putString("myCurrency", s.myCurrency) else remove("myCurrency")
+        }.apply()
+    }
+
+    /** Sign in to the hosted service (the account made on its website, already in a household). */
+    suspend fun signInHosted(service: String, email: String, password: String) {
+        val s = hostedService.signIn(service, email, password, deviceName())
+        // the phone can't see the budget's currency here: receipts always say theirs, and the computer converts
+        if (prefs.getString("myCurrency", null) == null) {
+            runCatching { java.util.Currency.getInstance(java.util.Locale.getDefault()).currencyCode }.getOrNull()
+                ?.let { prefs.edit().putString("myCurrency", it).apply() }
+        }
+        hosted = true
+        userName = s.name
+        prefs.edit().putString("userName", s.name).apply()
+        sessionChecked = true
+        link = Link.Online
+        scope.launch { sendPending() } // receipts kept from a sign-in that ended
+    }
+
+    /** The hosted sign-in stopped working on the service's side. Waiting receipts are kept for the next sign-in. */
+    private fun hostedEnded() {
+        hostedService.session = null
+        hosted = false
+        userName = null
+        prefs.edit().remove("userName").apply()
+    }
+
+    /** Is the hosted sign-in still good? Signs the phone out when the service says it ended. */
+    suspend fun checkHosted() {
+        if (hosted && hostedService.check() == false) hostedEnded()
     }
 
     suspend fun login(server: String, username: String, password: String) {
@@ -360,7 +411,9 @@ class Api private constructor(context: Context) {
             val text = try {
                 request("/api/pair", "POST", body, at = addr)
             } catch (e: IOException) { continue } // dropped right after answering: try the next address
-            val name = runCatching { json.decodeFromString(SessionInfo.serializer(), text).user?.display_name }.getOrNull()
+            val info = runCatching { json.decodeFromString(SessionInfo.serializer(), text) }.getOrNull()
+            info?.let { rememberCurrencies(it) }
+            val name = info?.user?.display_name
             setServer(addr, p.addresses.filter { it != addr })
             userName = name ?: "you"
             prefs.edit().putString("userName", userName).apply()
@@ -392,6 +445,16 @@ class Api private constructor(context: Context) {
      * seconds: when it can't be reached, signing out mustn't hang (the sign-in is gone from the phone anyway).
      */
     suspend fun logout() {
+        if (hosted) {
+            hosted = false
+            signedOut()
+            // waiting receipts belong to whoever scanned them: never send them as the next person
+            store.clearOutbox()
+            pending = store.pending()
+            sessionChecked = false
+            scope.launch { hostedService.signOut() } // forgotten on the phone at once; the service is told in the background
+            return
+        }
         val token = sessionToken
         val root = base
         signedOut()
@@ -488,6 +551,9 @@ class Api private constructor(context: Context) {
                 put("client_id", UUID.randomUUID().toString()) // the same id on a retry, so a scan whose reply got lost isn't saved twice
                 parsed.date?.let { put("date", it.toString()) }
                 parsed.total?.let { put("total", it) }
+                // another currency: converted on the server (or the household's computer, which always wants to know)
+                parsed.currency?.let { if (hosted || it != homeCurrency) put("currency", it) }
+                hostedService.session?.takeIf { hosted }?.let { put("hosted_id", Hosted.newId(it.slot)) } // kept on a retry
                 image?.let { put("image", Base64.encodeToString(it, Base64.NO_WRAP)) }
             }
             store.addPending(body.toString(), parsed.store, parsed.total, parsed.date?.toString())
@@ -508,11 +574,11 @@ class Api private constructor(context: Context) {
      * One the server refused (e.g. "already saved") is only tried again when asked (`retryRefused`, the Send now button).
      */
     suspend fun sendPending(retryRefused: Boolean = false) {
-        if (sending || base == null || userName == null || store.pending().isEmpty()) return
+        if (sending || (base == null && !hosted) || userName == null || store.pending().isEmpty()) return
         sending = true
         var sent = 0
         try {
-            if (link != Link.Online && !probe()) return
+            if (!hosted && link != Link.Online && !probe()) return
             // read the list again each time, so a receipt saved while these are sending goes too
             val tried = HashSet<String>()
             while (true) {
@@ -521,6 +587,16 @@ class Api private constructor(context: Context) {
                 val body = store.body(p)
                 if (body == null) { store.remove(p); continue }
                 sendingId = p.id
+                if (hosted) {
+                    try { hostedService.sendReceipt(body); store.remove(p); sent++ }
+                    catch (e: IOException) { return } // couldn't reach the service: kept for later
+                    catch (e: Exception) {
+                        if (hostedService.session == null) { hostedEnded(); return } // signed out there: kept for the next sign-in
+                        store.note(p, e.message ?: "The service refused it.")
+                    }
+                    pending = store.pending()
+                    continue
+                }
                 try { request("/api/receipts", "POST", body); store.remove(p); sent++ }
                 catch (e: IOException) { return }
                 catch (e: ApiException.NotSignedIn) { return }

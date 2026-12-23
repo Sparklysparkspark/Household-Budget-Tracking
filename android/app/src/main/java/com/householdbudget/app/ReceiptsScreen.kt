@@ -57,6 +57,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions
@@ -78,6 +79,7 @@ fun money(v: Double, hide: Boolean = false) = if (hide) "$•••" else cad.fo
 @Composable
 fun ReceiptsScreen(api: Api) {
     val ctx = LocalContext.current
+    val uri = LocalUriHandler.current
     val scope = rememberCoroutineScope()
     var receipts by remember { mutableStateOf(api.savedReceipts()) } // the last list straight away, then the live one
     var refreshing by remember { mutableStateOf(false) }
@@ -95,6 +97,7 @@ fun ReceiptsScreen(api: Api) {
     var confirmSignOut by remember { mutableStateOf(false) }
 
     suspend fun load() {
+        if (api.hosted) return // the household's computer keeps the receipts; the service can't show them
         try { receipts = api.receipts(); error = null }
         catch (e: Exception) { if (!api.isUnreachable(e)) error = e.message } // offline: the banner says so; keep the last list
     }
@@ -152,12 +155,19 @@ fun ReceiptsScreen(api: Api) {
             title = { Text("Receipts") },
             actions = {
                 TextButton(onClick = { hide = !hide; api.hideAmounts = hide }) { Text(if (hide) "Show $" else "Hide $") }
-                IconButton(onClick = { addingExpense = true }) { Icon(Icons.Default.Add, "Add an expense") }
+                // adding an expense needs a budget server to answer; the hosted service only carries receipts
+                if (!api.hosted) IconButton(onClick = { addingExpense = true }) { Icon(Icons.Default.Add, "Add an expense") }
                 Box {
                     IconButton(onClick = { accountMenu = true }) { Icon(Icons.Default.AccountCircle, "Account") }
                     DropdownMenu(accountMenu, { accountMenu = false }) {
-                        DropdownMenuItem(text = { Text("Signed in as ${api.userName ?: ""}") }, onClick = {}, enabled = false)
-                        DropdownMenuItem(text = { Text("Server addresses") }, onClick = { accountMenu = false; addresses = true })
+                        DropdownMenuItem(text = { Text(if (api.hosted) "${api.userName ?: ""} · hosted service" else "Signed in as ${api.userName ?: ""}") }, onClick = {}, enabled = false)
+                        if (!api.hosted) DropdownMenuItem(text = { Text("Server addresses") }, onClick = { accountMenu = false; addresses = true })
+                        // the account page on the service's website: deleting there asks for the password again
+                        api.hostedSite?.let { site ->
+                            DropdownMenuItem(text = { Text("Manage or delete account") }, onClick = {
+                                accountMenu = false; runCatching { uri.openUri("$site/account.html#delete") }
+                            })
+                        }
                         DropdownMenuItem(text = { Text("Sign out", color = MaterialTheme.colorScheme.error) }, onClick = {
                             accountMenu = false
                             // receipts still waiting are deleted by signing out: ask first

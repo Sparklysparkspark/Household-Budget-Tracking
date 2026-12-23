@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sign in: Household Budget</title>
+  <meta name="description" content="Sign in to your Household Budget account.">
+  <meta name="robots" content="noindex">
+  <meta name="theme-color" content="#f4f0e6" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#15171b" media="(prefers-color-scheme: dark)">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="site.css">
+  <script src="site.js" defer></script>
+</head>
+<body data-page="signin">
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="site-header">
+    <div class="wrap">
+      <a class="brand" href="./"><img src="favicon.svg" alt="" width="32" height="32"><span>Household Budget</span></a>
+      <nav class="nav" aria-label="Main">
+        <a class="hide-sm" href="./#features">Features</a>
+        <a class="hide-sm" href="privacy.html">Privacy</a>
+        <a href="signin.html" data-account-link aria-current="page">Sign in</a>
+        <a class="btn" href="download.html">Download</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <div class="auth-page">
+      <svg class="ring" viewBox="0 0 200 200" aria-hidden="true">
+        <g fill="none" stroke-width="26" transform="rotate(-90 100 100)">
+          <circle class="seg" cx="100" cy="100" r="80" stroke="var(--blue-fill)" stroke-dasharray="270 999"/>
+          <circle class="seg" cx="100" cy="100" r="80" stroke="var(--orange-fill)" stroke-dasharray="120 999" stroke-dashoffset="-278"/>
+          <circle class="seg" cx="100" cy="100" r="80" stroke="var(--aqua-fill)" stroke-dasharray="60 999" stroke-dashoffset="-406"/>
+        </g>
+      </svg>
+      <div class="panel">
+        <h1>Sign in</h1>
+        <p class="sub">To manage your hosted household account.</p>
+        <form id="signinForm">
+          <p class="msg" aria-live="polite"></p>
+          <label class="field">Email
+            <input type="email" name="email" autocomplete="email" autocapitalize="none" spellcheck="false" required>
+          </label>
+          <label class="field">
+            <span class="field-row"><span>Password</span><a href="forgot.html">Forgot it?</a></span>
+            <input type="password" name="password" autocomplete="current-password" required>
+          </label>
+          <button class="btn" type="submit" data-busy="Signing in...">Sign in</button>
+        </form>
+        <p class="alt">New here? <a href="signup.html" data-signup-link>Create a household account</a></p>
+      </div>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap">
+      <div>
+        <a class="brand" href="./"><img src="favicon.svg" alt="" width="28" height="28"><span>Household Budget</span></a>
+        <p>A budget you keep yourself.</p>
+      </div>
+      <nav aria-label="Footer">
+        <a href="download.html">Download</a>
+        <a href="signin.html">Sign in</a>
+        <a href="privacy.html">Privacy</a>
+        <a href="terms.html">Terms</a>
+        <a href="https://github.com/Sparklysparkspark/Household-Budget-Tracking">Source code</a>
+      </nav>
+    </div>
+  </footer>
+</body>
+</html>

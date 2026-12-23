@@ -15,6 +15,7 @@ const R = require('./lib/receipts');
 const DOC = require('./lib/documents');
 const FX = require('./lib/fx');
 const EXPORT = require('./lib/export');
+const SYNC = require('./lib/sync');
 const PROVINCE_CODES = ['AB', 'BC', 'MB', 'NB', 'NL', 'NS', 'NT', 'NU', 'ON', 'PE', 'QC', 'SK', 'YT'];
 const { bad } = D;
 
@@ -27,6 +28,26 @@ const db = D.open(DATA_DIR);
 const VERSION = [require('./package.json').version, (process.env.BUILD_DATE || '').slice(0, 10), (process.env.BUILD_SHA || '').slice(0, 7)].filter(Boolean).join(' · ');
 const RECEIPT_DIR = R.init(db, DATA_DIR);
 const DOC_DIR = DOC.init(db, DATA_DIR);
+
+// Hosted sync (lib/sync.js): off until someone signs in to the service in Settings. The main computer saves
+// receipts that phones send through the service.
+SYNC.init(db);
+const sync = SYNC.engine(db, {
+  docDir: DOC_DIR, receiptDir: RECEIPT_DIR, log: (m) => console.log(m),
+  onAction: async (a) => {
+    if (a.type !== 'receipt' || !a.body || !Number.isSafeInteger(a.id)) return;
+    if (db.prepare('SELECT 1 FROM receipts WHERE id = ?').get(a.id)) return; // already saved
+    const b = { ...a.body, id: a.id };
+    if (a.image) b.image = (await sync.blob(a.image)).toString('base64');
+    await convertReceipt(b);
+    const who = a.account ? db.prepare('SELECT id FROM users WHERE cloud_account = ?').get(String(a.account))?.id ?? null : null;
+    R.create(db, RECEIPT_DIR, b, who);
+  },
+});
+let syncTimer = null;
+// soon after a change here, and every 30 seconds anyway
+const kickSync = () => { if (!SYNC.meta(db, 'slot')) return; clearTimeout(syncTimer); syncTimer = setTimeout(() => sync.sync(), 2000); };
+setInterval(() => sync.sync(), 30000).unref();
 
 // First-run code: needed to create the first account, shown in the app's logs.
 let setupCode = null;
@@ -239,6 +260,20 @@ function loadAll(user) {
   };
 }
 
+// A receipt from abroad: amounts are converted to the budget's currency, and the originals kept in b.fx.
+async function convertReceipt(b) {
+  const home = D.getSettings(db).currency;
+  if (!b.currency || b.currency === home) { delete b.fx; return; }
+  if (!FX.isCode(b.currency)) throw bad('Currencies are three-letter codes, like CAD or EGP');
+  let rate = Number(b.fx_rate);
+  if (!(rate > 0)) rate = (await FX.rate({ from: b.currency, to: home, get: () => D.getSettings(db).fxRates || null, set: (v) => D.setSetting(db, 'fxRates', v) })).rate;
+  const conv = (n) => (n == null || n === '' || !Number.isFinite(Number(n)) ? n : Math.round(Number(n) * rate * 100) / 100);
+  const orig = b.total == null || b.total === '' ? null : Math.round(Number(b.total) * 100) / 100;
+  b.fx = { currency: b.currency, orig_total: Number.isFinite(orig) ? orig : null, rate };
+  b.total = conv(b.total);
+  if (Array.isArray(b.items)) b.items = b.items.map((i) => ({ ...i, amount: conv(i.amount) }));
+}
+
 function cleanTx(b, partial) {
   const t = {};
   if (!partial || 'date' in b) { if (!/^\d{4}-\d{2}-\d{2}$/.test(b.date || '')) throw bad('Date must be YYYY-MM-DD'); t.date = b.date; }
@@ -299,7 +334,7 @@ async function importWorkbook(buf, filename, user) {
     D.ensureCategory(db, 'Tithe', 'expense', 'giving');
     for (const [name, b] of Object.entries(wb.budgets)) db.prepare('UPDATE categories SET budget = ? WHERE name = ? AND kind = ? AND budget IS NULL').run(b, name, 'expense');
 
-    const imp = Number(db.prepare('INSERT INTO imports (filename, kind, added, skipped, by_user, at) VALUES (?, ?, 0, 0, ?, ?)').run(filename, 'workbook', user.id, D.now()).lastInsertRowid);
+    const imp = Number(db.prepare('INSERT INTO imports (id, filename, kind, added, skipped, by_user, at) VALUES (?, ?, ?, 0, 0, ?, ?)').run(D.newId(db), filename, 'workbook', user.id, D.now()).lastInsertRowid);
     let added = 0, skipped = 0, flagged = 0, suggested = 0;
     const rows = withOccurrence([...wb.expenses, ...wb.income]);
     const people = new Set();
@@ -355,7 +390,7 @@ function csvCommit(body, user) {
       const { headers, ...m } = body.mapping;
       db.prepare('INSERT INTO csv_mappings (signature, mapping) VALUES (?, ?) ON CONFLICT(signature) DO UPDATE SET mapping = excluded.mapping').run(String(body.signature), JSON.stringify(m));
     }
-    const imp = Number(db.prepare('INSERT INTO imports (filename, account, kind, added, skipped, by_user, at) VALUES (?, ?, ?, 0, 0, ?, ?)').run(String(body.filename || 'bank.csv').slice(0, 200), account, 'csv', user.id, D.now()).lastInsertRowid);
+    const imp = Number(db.prepare('INSERT INTO imports (id, filename, account, kind, added, skipped, by_user, at) VALUES (?, ?, ?, ?, 0, 0, ?, ?)').run(D.newId(db), String(body.filename || 'bank.csv').slice(0, 200), account, 'csv', user.id, D.now()).lastInsertRowid);
     let added = 0, skipped = 0;
     for (const r of rows) {
       const t = cleanTx({ ...r, account: (typeof r.account === 'string' && r.account) || account }, false);
@@ -587,7 +622,7 @@ async function api(req, res, p, user) {
     if (db.prepare('SELECT 1 FROM biz_entities WHERE name = ?').get(name)) throw bad('There is already one with that name');
     const owner = b.owner ? Number(b.owner) : user.id;
     if (!db.prepare('SELECT 1 FROM users WHERE id = ?').get(owner)) throw bad('Whose business is it?');
-    const id = Number(db.prepare('INSERT INTO biz_entities (name, owner, sort) VALUES (?, ?, (SELECT COALESCE(MAX(sort), 0) + 1 FROM biz_entities))').run(name, owner).lastInsertRowid);
+    const id = Number(db.prepare('INSERT INTO biz_entities (id, name, owner, sort) VALUES (?, ?, ?, (SELECT COALESCE(MAX(sort), 0) + 1 FROM biz_entities))').run(D.newId(db), name, owner).lastInsertRowid);
     // an income category with the business's name (pay from a client called "RESTO") is its business income
     const linked = db.prepare("UPDATE categories SET entity = ?, business = 1 WHERE kind = 'income' AND entity IS NULL AND lower(trim(name)) = lower(?)").run(id, name).changes;
     D.audit(db, user.id, 'entity add', { id, linked });
@@ -649,7 +684,7 @@ async function api(req, res, p, user) {
     const overlaps = (s) => (s.from_date || '0000') <= (to || '9999') && (from || '0000') <= (s.to_date || '9999');
     if (!exact && same.some(overlaps)) throw bad('That category already has a share for some of those dates. Set an end date on the old one first, or remove it.');
     if (exact) db.prepare('UPDATE biz_shares SET pct = ?, line = ? WHERE id = ?').run(pct, String(b.line), exact.id);
-    else db.prepare('INSERT INTO biz_shares (entity, category_id, pct, line, from_date, to_date) VALUES (?, ?, ?, ?, ?, ?)').run(entity, cat, pct, String(b.line), from, to);
+    else db.prepare('INSERT INTO biz_shares (id, entity, category_id, pct, line, from_date, to_date) VALUES (?, ?, ?, ?, ?, ?, ?)').run(D.newId(db), entity, cat, pct, String(b.line), from, to);
     D.audit(db, user.id, 'share set', { entity, cat, pct });
     return send(res, 200, { ok: true });
   }
@@ -659,8 +694,8 @@ async function api(req, res, p, user) {
   // the equipment list: capital purchases entered directly, with the first year CCA is claimed on each
   if (p === '/api/assets' && m === 'POST') {
     const a = cleanAsset(await json(req));
-    const r = db.prepare('INSERT INTO biz_assets (entity, name, date, cost, pct, cls, months, gst, reg_value, claim_from, doc_id, note, updated_by, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(a.entity, a.name, a.date, a.cost, a.pct, a.cls, a.months, a.gst, a.reg_value, a.claim_from, a.doc_id, a.note, user.id, new Date().toISOString());
+    const r = db.prepare('INSERT INTO biz_assets (id, entity, name, date, cost, pct, cls, months, gst, reg_value, claim_from, doc_id, note, updated_by, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(D.newId(db), a.entity, a.name, a.date, a.cost, a.pct, a.cls, a.months, a.gst, a.reg_value, a.claim_from, a.doc_id, a.note, user.id, new Date().toISOString());
     D.audit(db, user.id, 'asset add', { id: Number(r.lastInsertRowid), name: a.name });
     return send(res, 200, db.prepare('SELECT * FROM biz_assets WHERE id = ?').get(r.lastInsertRowid));
   }
@@ -689,8 +724,8 @@ async function api(req, res, p, user) {
     const stamp = new Date().toISOString();
     D.tx(db, () => {
       db.prepare('DELETE FROM income_history WHERE category_id = ? AND source = ?').run(cat.id, source);
-      const ins = db.prepare('INSERT INTO income_history (category_id, month, amount, source, updated_by, updated_at) VALUES (?, ?, ?, ?, ?, ?)');
-      for (const r of rows) ins.run(cat.id, r.month, Math.round(Number(r.amount) * 100) / 100, source, user.id, stamp);
+      const ins = db.prepare('INSERT INTO income_history (id, category_id, month, amount, source, updated_by, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)');
+      for (const r of rows) ins.run(D.newId(db), cat.id, r.month, Math.round(Number(r.amount) * 100) / 100, source, user.id, stamp);
     });
     D.audit(db, user.id, 'income history', { category_id: cat.id, source, months: rows.length });
     return send(res, 200, { saved: rows.length });
@@ -714,8 +749,8 @@ async function api(req, res, p, user) {
   }
   if (p === '/api/loans' && m === 'POST') {
     const l = cleanLoan({ owner: user.id, ...(await json(req)) });
-    const r = db.prepare('INSERT INTO loans (name, balance, as_of, rate, floating, payment, match, original, note, closed, owner, student, updated_by, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(l.name, l.balance, l.as_of, l.rate, l.floating, l.payment, l.match, l.original, l.note, l.closed, l.owner, l.student, user.id, D.now());
+    const r = db.prepare('INSERT INTO loans (id, name, balance, as_of, rate, floating, payment, match, original, note, closed, owner, student, updated_by, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(D.newId(db), l.name, l.balance, l.as_of, l.rate, l.floating, l.payment, l.match, l.original, l.note, l.closed, l.owner, l.student, user.id, D.now());
     D.audit(db, user.id, 'loan add', l.name);
     return send(res, 200, db.prepare('SELECT * FROM loans WHERE id = ?').get(r.lastInsertRowid));
   }
@@ -747,8 +782,8 @@ async function api(req, res, p, user) {
   }
   if (p === '/api/tax-items' && m === 'POST') {
     const t = cleanTaxItem({ person: user.id, ...(await json(req)) });
-    const r = db.prepare('INSERT INTO tax_items (person, year, kind, amount, date, province, km, rate, tx_id, doc_id, note, updated_by, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(t.person, t.year, t.kind, t.amount, t.date, t.province, t.km, t.rate, t.tx_id, t.doc_id, t.note, user.id, new Date().toISOString());
+    const r = db.prepare('INSERT INTO tax_items (id, person, year, kind, amount, date, province, km, rate, tx_id, doc_id, note, updated_by, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(D.newId(db), t.person, t.year, t.kind, t.amount, t.date, t.province, t.km, t.rate, t.tx_id, t.doc_id, t.note, user.id, new Date().toISOString());
     D.audit(db, user.id, 'tax item add', { id: Number(r.lastInsertRowid), kind: t.kind });
     return send(res, 200, db.prepare('SELECT * FROM tax_items WHERE id = ?').get(r.lastInsertRowid));
   }
@@ -784,21 +819,8 @@ async function api(req, res, p, user) {
   if (p === '/api/receipts' && m === 'GET') return send(res, 200, R.list(db).slice(0, 100));
   if (p === '/api/receipts' && m === 'POST') {
     const b = await json(req, 25e6);
-    // a receipt from abroad: amounts are converted to the budget's currency here, and the originals kept
-    const home = D.getSettings(db).currency;
-    if (b.currency && b.currency !== home) {
-      if (!FX.isCode(b.currency)) throw bad('Currencies are three-letter codes, like CAD or EGP');
-      let rate = Number(b.fx_rate);
-      if (!(rate > 0)) {
-        try { rate = (await FX.rate({ from: b.currency, to: home, get: () => D.getSettings(db).fxRates || null, set: (v) => D.setSetting(db, 'fxRates', v) })).rate; }
-        catch (e) { return send(res, e.status || 503, { error: e.message }); }
-      }
-      const conv = (n) => (n == null || n === '' || !Number.isFinite(Number(n)) ? n : Math.round(Number(n) * rate * 100) / 100);
-      const orig = b.total == null || b.total === '' ? null : Math.round(Number(b.total) * 100) / 100;
-      b.fx = { currency: b.currency, orig_total: Number.isFinite(orig) ? orig : null, rate };
-      b.total = conv(b.total);
-      if (Array.isArray(b.items)) b.items = b.items.map((i) => ({ ...i, amount: conv(i.amount) }));
-    } else delete b.fx;
+    delete b.id; // ids are only chosen ahead for receipts sent by phones through the hosted service
+    try { await convertReceipt(b); } catch (e) { return send(res, e.status || 503, { error: e.message }); }
     return send(res, 200, R.create(db, RECEIPT_DIR, b, user.id));
   }
   if (p === '/api/receipts/resort' && m === 'POST') return send(res, 200, R.resortOther(db, user.id));
@@ -838,6 +860,37 @@ async function api(req, res, p, user) {
     return send(res, 200, z.data, 'application/zip', { 'Content-Disposition': `attachment; filename="${z.name}"` });
   }
   if (p === '/api/export.csv' && m === 'GET') return send(res, 200, exportCSV(), 'text/csv; charset=utf-8', { 'Content-Disposition': 'attachment; filename="household-finance-export.csv"' });
+  // ---------- hosted sync ----------
+  if (p === '/api/sync' && m === 'GET') return send(res, 200, sync.info());
+  if (p === '/api/sync/login' && m === 'POST') {
+    const b = await json(req);
+    const r = await sync.signIn({ service: String(b.service || ''), email: String(b.email || ''), password: String(b.password || ''), deviceName: os.hostname() });
+    D.audit(db, user.id, 'sync-sign-in', { email: r.account.email });
+    return send(res, 200, sync.info());
+  }
+  if (p === '/api/sync/create' && m === 'POST') {
+    const b = await json(req);
+    await sync.create({ name: b.name, userId: user.id });
+    D.audit(db, user.id, 'sync-create', {});
+    return send(res, 200, sync.info());
+  }
+  // joining replaces this budget with the household's: a copy of this one is kept first
+  if (p === '/api/sync/join' && m === 'POST') {
+    const me = db.prepare('SELECT username, display_name, pw_hash FROM users WHERE id = ?').get(user.id);
+    db.exec(`VACUUM INTO '${path.join(DATA_DIR, `finance.before-join-${new Date().toISOString().replace(/[:.]/g, '-')}.db`).replace(/'/g, "''")}'`);
+    await sync.join({ me });
+    hooks.devicesChanged();
+    return send(res, 200, sync.info());
+  }
+  if (p === '/api/sync/now' && m === 'POST') { await sync.sync(); return send(res, 200, sync.info()); }
+  if (p === '/api/sync/invite' && m === 'POST') {
+    const b = await json(req);
+    await sync.call('/v1/invites', { method: 'POST', json: { email: String(b.email || '').trim() } });
+    return send(res, 200, { ok: true });
+  }
+  if (p === '/api/sync/main' && m === 'POST') { SYNC.setMeta(db, 'main', 1); return send(res, 200, sync.info()); }
+  if (p === '/api/sync/signout' && m === 'POST') { await sync.signOut(); D.audit(db, user.id, 'sync-sign-out', {}); return send(res, 200, sync.info()); }
+
   // everything in one zip: spreadsheets, every document and receipt photo, and a file another copy can import
   if (p === '/api/export.zip' && m === 'GET') {
     const zip = await EXPORT.build(db, { docDir: DOC_DIR, receiptDir: RECEIPT_DIR, version: VERSION, ExcelJS: require('exceljs') });
@@ -861,7 +914,7 @@ async function api(req, res, p, user) {
     if (!/^[a-z0-9._-]{2,40}$/.test(username)) throw bad('Username: 2 to 40 letters, numbers, dots, dashes');
     if (!validPassword(b.password)) throw bad('Password must be at least 10 characters');
     try {
-      db.prepare('INSERT INTO users (username, display_name, pw_hash, created_at) VALUES (?, ?, ?, ?)').run(username, String(b.displayName || username).slice(0, 60), D.hashPassword(b.password), D.now());
+      db.prepare('INSERT INTO users (id, username, display_name, pw_hash, created_at) VALUES (?, ?, ?, ?, ?)').run(D.newId(db), username, String(b.displayName || username).slice(0, 60), D.hashPassword(b.password), D.now());
     } catch { throw bad('That username is taken'); }
     D.audit(db, user.id, 'add-user', username);
     return send(res, 200, { ok: true });
@@ -927,7 +980,7 @@ const server = http.createServer(async (req, res) => {
       const username = String(b.username || '').trim().toLowerCase();
       if (!/^[a-z0-9._-]{2,40}$/.test(username)) throw bad('Username: 2 to 40 letters, numbers, dots, dashes');
       if (!validPassword(b.password)) throw bad('Password must be at least 10 characters');
-      const id = Number(db.prepare('INSERT INTO users (username, display_name, pw_hash, created_at) VALUES (?, ?, ?, ?)').run(username, String(b.displayName || username).slice(0, 60), D.hashPassword(b.password), D.now()).lastInsertRowid);
+      const id = Number(db.prepare('INSERT INTO users (id, username, display_name, pw_hash, created_at) VALUES (?, ?, ?, ?, ?)').run(D.newId(db), username, String(b.displayName || username).slice(0, 60), D.hashPassword(b.password), D.now()).lastInsertRowid);
       setupCode = null;
       D.audit(db, id, 'setup', username);
       return send(res, 200, { ok: true }, 'application/json', { 'Set-Cookie': sessionCookie(req, D.createSession(db, id), 30 * 86400) });
@@ -974,7 +1027,9 @@ const server = http.createServer(async (req, res) => {
     if (!user) return send(res, 401, { error: 'Please sign in' });
     noteDeviceSeen(token);
     noteAddress(req);
-    return await api(req, res, p, user);
+    const out = await api(req, res, p, user);
+    if (req.method !== 'GET') kickSync();
+    return out;
   } catch (e) {
     const status = e.status || 500;
     if (status === 500) console.error(e);

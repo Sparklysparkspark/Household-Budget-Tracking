@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Forgot password: Household Budget</title>
+  <meta name="description" content="Reset your Household Budget password.">
+  <meta name="robots" content="noindex">
+  <meta name="theme-color" content="#f4f0e6" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#15171b" media="(prefers-color-scheme: dark)">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="site.css">
+  <script src="site.js" defer></script>
+</head>
+<body data-page="forgot">
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="site-header">
+    <div class="wrap">
+      <a class="brand" href="./"><img src="favicon.svg" alt="" width="32" height="32"><span>Household Budget</span></a>
+      <nav class="nav" aria-label="Main">
+        <a class="hide-sm" href="./#features">Features</a>
+        <a class="hide-sm" href="privacy.html">Privacy</a>
+        <a href="signin.html" data-account-link>Sign in</a>
+        <a class="btn" href="download.html">Download</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <div class="auth-page">
+      <svg class="ring" viewBox="0 0 200 200" aria-hidden="true">
+        <g fill="none" stroke-width="26" transform="rotate(-90 100 100)">
+          <circle class="seg" cx="100" cy="100" r="80" stroke="var(--blue-fill)" stroke-dasharray="270 999"/>
+          <circle class="seg" cx="100" cy="100" r="80" stroke="var(--orange-fill)" stroke-dasharray="120 999" stroke-dashoffset="-278"/>
+          <circle class="seg" cx="100" cy="100" r="80" stroke="var(--aqua-fill)" stroke-dasharray="60 999" stroke-dashoffset="-406"/>
+        </g>
+      </svg>
+      <div class="panel">
+        <form id="forgotForm">
+          <div>
+            <h1>Forgot your password?</h1>
+            <p class="sub">Enter your email and we'll send you a link to choose a new one.</p>
+          </div>
+          <p class="msg" aria-live="polite"></p>
+          <label class="field">Email
+            <input type="email" name="email" autocomplete="email" autocapitalize="none" spellcheck="false" required>
+          </label>
+          <button class="btn" type="submit" data-busy="Sending...">Send reset link</button>
+        </form>
+        <div id="forgotDone" hidden>
+          <div class="big-icon" aria-hidden="true"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3.5 6.5 8.5 6.5 8.5-6.5"/></svg></div>
+          <h1 tabindex="-1">Check your email</h1>
+          <p class="sub">If there's an account for <strong data-sent-to></strong>, a reset link is on its way. It can take a minute or two, and it may land in spam.</p>
+          <p class="sub muted small">Private mode households: a reset gets you signed in again, and your devices or recovery key unlock the budget.</p>
+        </div>
+        <p class="alt"><a href="signin.html">Back to sign in</a></p>
+      </div>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap">
+      <div>
+        <a class="brand" href="./"><img src="favicon.svg" alt="" width="28" height="28"><span>Household Budget</span></a>
+        <p>A budget you keep yourself.</p>
+      </div>
+      <nav aria-label="Footer">
+        <a href="download.html">Download</a>
+        <a href="signin.html">Sign in</a>
+        <a href="privacy.html">Privacy</a>
+        <a href="terms.html">Terms</a>
+        <a href="https://github.com/Sparklysparkspark/Household-Budget-Tracking">Source code</a>
+      </nav>
+    </div>
+  </footer>
+</body>
+</html>

@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Confirm email: Household Budget</title>
+  <meta name="description" content="Confirm your email address.">
+  <meta name="robots" content="noindex">
+  <meta name="theme-color" content="#f4f0e6" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#15171b" media="(prefers-color-scheme: dark)">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="site.css">
+  <script src="site.js" defer></script>
+</head>
+<body data-page="verify">
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="site-header">
+    <div class="wrap">
+      <a class="brand" href="./"><img src="favicon.svg" alt="" width="32" height="32"><span>Household Budget</span></a>
+      <nav class="nav" aria-label="Main">
+        <a class="hide-sm" href="./#features">Features</a>
+        <a class="hide-sm" href="privacy.html">Privacy</a>
+        <a href="signin.html" data-account-link>Sign in</a>
+        <a class="btn" href="download.html">Download</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <div class="auth-page">
+      <svg class="ring" viewBox="0 0 200 200" aria-hidden="true">
+        <g fill="none" stroke-width="26" transform="rotate(-90 100 100)">
+          <circle class="seg" cx="100" cy="100" r="80" stroke="var(--blue-fill)" stroke-dasharray="270 999"/>
+          <circle class="seg" cx="100" cy="100" r="80" stroke="var(--orange-fill)" stroke-dasharray="120 999" stroke-dashoffset="-278"/>
+          <circle class="seg" cx="100" cy="100" r="80" stroke="var(--aqua-fill)" stroke-dasharray="60 999" stroke-dashoffset="-406"/>
+        </g>
+      </svg>
+      <div class="panel">
+        <div data-state="working" hidden>
+          <h1>Confirming your email</h1>
+          <p class="sub" role="status"><span class="spinner" aria-hidden="true"></span> One moment...</p>
+        </div>
+        <div data-state="done" hidden>
+          <div class="big-icon" aria-hidden="true"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg></div>
+          <h1>Email confirmed</h1>
+          <p class="sub">Thanks. You can sign in now, here or in the app.</p>
+          <p class="alt"><a class="btn" href="signin.html">Sign in</a></p>
+        </div>
+        <div data-state="failed" hidden>
+          <h1>That didn't work</h1>
+          <p class="msg error" role="alert" data-verify-error></p>
+          <p class="sub" style="margin-top:14px">The link may have expired or already been used. If you've confirmed before, just sign in.</p>
+          <p class="alt"><a href="signin.html">Go to sign in</a></p>
+        </div>
+        <div data-state="missing" hidden>
+          <h1>This link isn't complete</h1>
+          <p class="sub">Open the link from your email again. If you copied it, make sure you got all of it.</p>
+        </div>
+        <noscript><p class="msg error">This page needs JavaScript to confirm your email.</p></noscript>
+      </div>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap">
+      <div>
+        <a class="brand" href="./"><img src="favicon.svg" alt="" width="28" height="28"><span>Household Budget</span></a>
+        <p>A budget you keep yourself.</p>
+      </div>
+      <nav aria-label="Footer">
+        <a href="download.html">Download</a>
+        <a href="signin.html">Sign in</a>
+        <a href="privacy.html">Privacy</a>
+        <a href="terms.html">Terms</a>
+        <a href="https://github.com/Sparklysparkspark/Household-Budget-Tracking">Source code</a>
+      </nav>
+    </div>
+  </footer>
+</body>
+</html>

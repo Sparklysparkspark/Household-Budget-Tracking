@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Your account: Household Budget</title>
+  <meta name="description" content="Your Household Budget account, members and devices.">
+  <meta name="robots" content="noindex">
+  <meta name="theme-color" content="#f4f0e6" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#15171b" media="(prefers-color-scheme: dark)">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="site.css">
+  <script src="site.js" defer></script>
+</head>
+<body data-page="account">
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="site-header">
+    <div class="wrap">
+      <a class="brand" href="./"><img src="favicon.svg" alt="" width="32" height="32"><span>Household Budget</span></a>
+      <nav class="nav" aria-label="Main">
+        <a class="hide-sm" href="./#features">Features</a>
+        <a class="hide-sm" href="privacy.html">Privacy</a>
+        <a href="signin.html" data-account-link>Sign in</a>
+        <a class="btn" href="download.html">Download</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <div class="auth-page">
+      <svg class="ring" viewBox="0 0 200 200" aria-hidden="true">
+        <g fill="none" stroke-width="26" transform="rotate(-90 100 100)">
+          <circle class="seg" cx="100" cy="100" r="80" stroke="var(--blue-fill)" stroke-dasharray="270 999"/>
+          <circle class="seg" cx="100" cy="100" r="80" stroke="var(--orange-fill)" stroke-dasharray="120 999" stroke-dashoffset="-278"/>
+          <circle class="seg" cx="100" cy="100" r="80" stroke="var(--aqua-fill)" stroke-dasharray="60 999" stroke-dashoffset="-406"/>
+        </g>
+      </svg>
+      <div class="panel wide">
+        <div id="acctStatus" role="status"><p class="muted"><span class="spinner" aria-hidden="true"></span> Loading your account...</p></div>
+        <div class="acct" id="acct" hidden>
+          <div class="acct-head">
+            <div>
+              <p class="eyebrow">Your account</p>
+              <h1 data-acct-name style="margin-top:10px">Your account</h1>
+            </div>
+            <button class="btn ghost small" type="button" id="signOut">Sign out</button>
+          </div>
+          <dl class="facts" id="acctFacts"></dl>
+
+          <div class="app-note" role="note">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="5" width="16" height="11" rx="1.5"/><path d="M2 19h20"/></svg>
+            <p>Your budget itself is managed in the computer app, not on this website. This page is for your account, your household's members and your signed-in devices. To invite someone, use Settings in the app.</p>
+          </div>
+
+          <section class="box" id="household" aria-labelledby="h-household">
+            <h2 id="h-household">Household</h2>
+            <p data-household-empty hidden>You're not in a household yet. Open the computer app and choose to sync with a hosted household to create one, or accept an invite someone sent you.</p>
+            <dl class="facts" id="householdFacts"></dl>
+          </section>
+
+          <section class="box" id="membersBox" aria-labelledby="h-members" hidden>
+            <h2 id="h-members">Members</h2>
+            <p>Everyone who shares this household's budget.</p>
+            <p class="muted small" data-members-empty hidden>No members to show.</p>
+            <ul class="rows" id="members"></ul>
+          </section>
+
+          <section class="box" aria-labelledby="h-devices">
+            <h2 id="h-devices">Signed-in devices</h2>
+            <p>Computers, phones and browsers signed in to your account. Signing one out stops it syncing until it signs in again. Its own copy of the budget stays on it.</p>
+            <p class="msg" id="devicesMsg" aria-live="polite"></p>
+            <p class="muted small" data-devices-empty hidden>No devices are signed in.</p>
+            <ul class="rows" id="devices"></ul>
+          </section>
+
+          <section class="box danger-zone" aria-labelledby="h-delete">
+            <h2 id="h-delete">Delete account</h2>
+            <p>This can't be undone. Before you go, use "Download everything" in the computer app if you want a copy.</p>
+            <ul>
+              <li>Your account, sign-in details and devices are deleted straight away.</li>
+              <li>You leave your household. Other members keep using it.</li>
+              <li>If you're the last member, the household and all its locked files on the service are deleted too.</li>
+              <li>Copies of the budget on your own computers aren't touched.</li>
+            </ul>
+            <form id="deleteForm">
+              <p class="msg" aria-live="polite"></p>
+              <label class="field">Your password
+                <input type="password" name="password" autocomplete="current-password" required>
+              </label>
+              <label style="display:flex;gap:10px;align-items:flex-start;font-size:.95rem">
+                <input type="checkbox" id="deleteConfirm" style="margin-top:5px;width:18px;height:18px;flex:none">
+                <span>I understand my account will be deleted for good.</span>
+              </label>
+              <button class="btn danger" type="submit" data-busy="Deleting...">Delete my account</button>
+            </form>
+          </section>
+        </div>
+        <div id="deleted" hidden>
+          <h1 tabindex="-1">Your account is deleted</h1>
+          <p class="sub">Thanks for using Household Budget. The copies on your own computers are still yours, and the app keeps working on them without an account.</p>
+          <p class="alt"><a href="./">Back to the home page</a></p>
+        </div>
+        <noscript><p class="msg error">This page needs JavaScript.</p></noscript>
+      </div>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap">
+      <div>
+        <a class="brand" href="./"><img src="favicon.svg" alt="" width="28" height="28"><span>Household Budget</span></a>
+        <p>A budget you keep yourself.</p>
+      </div>
+      <nav aria-label="Footer">
+        <a href="download.html">Download</a>
+        <a href="signin.html">Sign in</a>
+        <a href="privacy.html">Privacy</a>
+        <a href="terms.html">Terms</a>
+        <a href="https://github.com/Sparklysparkspark/Household-Budget-Tracking">Source code</a>
+      </nav>
+    </div>
+  </footer>
+</body>
+</html>

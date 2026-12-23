@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<!-- DRAFT: written for the owner to review before launch. Not legal advice. Check it matches how the service really runs, and add a contact address. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Privacy: Household Budget</title>
+  <meta name="description" content="What the Household Budget apps and hosted service store, in plain English.">
+  <meta name="theme-color" content="#f4f0e6" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#15171b" media="(prefers-color-scheme: dark)">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="site.css">
+  <script src="site.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="site-header">
+    <div class="wrap">
+      <a class="brand" href="./"><img src="favicon.svg" alt="" width="32" height="32"><span>Household Budget</span></a>
+      <nav class="nav" aria-label="Main">
+        <a class="hide-sm" href="./#features">Features</a>
+        <a class="hide-sm" href="privacy.html" aria-current="page">Privacy</a>
+        <a href="signin.html" data-account-link>Sign in</a>
+        <a class="btn" href="download.html">Download</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="page-head">
+      <div class="wrap prose">
+        <p class="eyebrow">Privacy</p>
+        <h1 style="margin-top:16px">Privacy, in plain English</h1>
+        <p class="lede">What we keep, what we can't see, and how to take everything with you or delete it.</p>
+        <p class="draft" role="note">Draft: still being reviewed</p>
+        <ul class="toc" aria-label="On this page">
+          <li><a href="#short">The short version</a></li>
+          <li><a href="#apps">The apps</a></li>
+          <li><a href="#hosted">Hosted sync</a></li>
+          <li><a href="#modes">Recoverable and Private</a></li>
+          <li><a href="#email">Email</a></li>
+          <li><a href="#leave">Export and delete</a></li>
+        </ul>
+      </div>
+    </section>
+    <section class="wrap" style="padding-bottom:clamp(56px,8vw,100px)">
+      <div class="prose">
+        <h2 id="short" style="margin-top:0">The short version</h2>
+        <ul>
+          <li><strong>No ads and no tracking.</strong> This website and the apps have no analytics, ad networks or tracking scripts.</li>
+          <li><strong>Your budget is yours.</strong> On your computer or your own server, nothing is sent to us at all.</li>
+          <li><strong>Hosted sync stores locked files.</strong> Your devices encrypt your budget before it's uploaded.</li>
+          <li><strong>You can leave any time.</strong> "Download everything" exports all of it, and deleting your account removes the hosted copy.</li>
+        </ul>
+
+        <h2 id="apps">The apps on your computer and phone</h2>
+        <p>If you keep your budget on your computer or on your own server, it stays there: one database file plus your receipt photos and documents. We never receive it.</p>
+        <p>The only thing the apps ask the internet for is whether a new version is available (from the place the downloads are published). Receipts are read on the phone itself, not sent off to be read.</p>
+
+        <h2 id="hosted">What hosted sync stores</h2>
+        <p>If you create a household on the hosted service, we store:</p>
+        <ul>
+          <li><strong>Your account:</strong> your name, email address and a scrambled (hashed) version of your password. We never store the password itself.</li>
+          <li><strong>Your household:</strong> its name, who's in it, and which key mode it uses.</li>
+          <li><strong>Your devices:</strong> the name and type of each signed-in computer or phone, so you can see them and sign them out.</li>
+          <li><strong>Locked files:</strong> your budget changes, receipt photos and documents, encrypted on your device before upload. We also see their size and when they were sent, so the service can pass them between your devices.</li>
+          <li><strong>Short-lived security records:</strong> such as recent sign-in attempts, used to slow down people guessing passwords.</li>
+        </ul>
+        <p>We don't sell or share any of it, and we don't use it for anything other than running the service.</p>
+
+        <h2 id="modes">Recoverable and Private</h2>
+        <p>Every household has one key that locks and unlocks its files. You choose who can hold it.</p>
+        <div class="table-scroll">
+          <table class="compare">
+            <thead><tr><th scope="col"></th><th scope="col">Recoverable (default)</th><th scope="col">Private</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">Who holds the key</th><td>Your devices, plus a locked copy kept by the service</td><td>Only your devices (and your recovery key)</td></tr>
+              <tr><th scope="row">Forgot your password</th><td>Reset it by email and everything comes back</td><td>Approve a new device from one you have, or use your recovery key</td></tr>
+              <tr><th scope="row">Lost every device</th><td>Sign in on a new one and everything comes back</td><td>Use your recovery key. Without it, the hosted copy is gone</td></tr>
+              <tr><th scope="row">Could the service read your data</th><td>Technically yes. We don't, but it's possible</td><td>No</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>Whichever you choose, each of your computers keeps its own full copy of the budget.</p>
+
+        <h2 id="email">Email</h2>
+        <p>We only email you to confirm your address, to reset your password, and when someone invites you to their household. No newsletters, no marketing. Emails are sent through an email delivery service, which sees your address and the message.</p>
+
+        <h2 id="leave">Taking your data with you, and deleting it</h2>
+        <h3>Download everything</h3>
+        <p>In the computer app, "Download everything" saves all your data as spreadsheets along with the original documents and receipt photos. You can open them anywhere, or import them into another copy of the app.</p>
+        <h3>Delete your account</h3>
+        <p>Sign in on this website, open <a href="account.html">Your account</a> and use "Delete account". We remove your account and your devices straight away. If you're the last person in your household, the household and all its locked files are deleted too. Copies on your own computers aren't touched: they're yours.</p>
+
+        <h2>Changes</h2>
+        <p>If this policy changes in a way that matters, we'll say so on this page and in the apps before it takes effect.</p>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap">
+      <div>
+        <a class="brand" href="./"><img src="favicon.svg" alt="" width="28" height="28"><span>Household Budget</span></a>
+        <p>A budget you keep yourself.</p>
+      </div>
+      <nav aria-label="Footer">
+        <a href="download.html">Download</a>
+        <a href="signin.html">Sign in</a>
+        <a href="privacy.html">Privacy</a>
+        <a href="terms.html">Terms</a>
+        <a href="https://github.com/Sparklysparkspark/Household-Budget-Tracking">Source code</a>
+      </nav>
+    </div>
+  </footer>
+</body>
+</html>

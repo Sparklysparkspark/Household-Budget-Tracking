@@ -2191,6 +2191,8 @@ function renderSettings() {
       <div id="phoneList" class="meta">Loading…</div>
       <p style="margin-top:10px"><button class="btn small" id="pairBtn">Pair a phone</button></p>
       <div id="pairBox" class="pair-box" hidden></div></div>
+    <div class="card" id="syncCard"><h2>Share with your other computers</h2><p>Keep one budget on several computers and phones through the hosted service. It only ever stores locked (encrypted) copies; each computer keeps its own full copy and does the work.</p>
+      <div id="syncBox" class="meta">Loading…</div></div>
     <div class="card"><h2>Your data</h2><p>App version ${esc(d.version || '')}. Everything is stored ${d.desktop ? 'on this computer' : 'on your server'} in one database file.</p>
       <p class="btn-row" style="margin-top:10px"><a class="btn primary" href="/api/export.zip" download>Download everything</a> <button type="button" class="btn" id="importAll">Import everything…</button><input type="file" id="importFile" accept=".zip,application/zip" hidden> <a class="btn ghost" href="/api/export.csv">Transactions only (CSV)</a></p>
       <p class="meta">One zip with a spreadsheet of every table, every document and receipt photo, and a file another copy of Household Budget can import. Use it to move to another computer, your own server or the hosted service, or to take your data elsewhere. Importing one replaces this whole budget; a copy of the old one is kept next to it.</p>
@@ -2292,6 +2294,7 @@ function renderSettings() {
   $('#addBucket').onclick = () => { const name = $('#newBucket').value.trim(); if (name) act(async () => { await post('/api/buckets', { name }); await reload(); }, 'Added'); };
   $('#addUser').onsubmit = (e) => { e.preventDefault(); act(async () => { await post('/api/users', Object.fromEntries(new FormData(e.target))); await reload(); }, 'Person added'); };
   $('#chPw').onsubmit = (e) => { e.preventDefault(); act(async () => { await post('/api/password', Object.fromEntries(new FormData(e.target))); e.target.reset(); }, 'Password changed'); };
+  loadSync().catch((e) => { const el = $('#syncBox'); if (el) el.textContent = `Couldn't load: ${e.message}`; });
   loadPhones().catch((e) => { const el = $('#phoneList'); if (el) el.textContent = `Couldn't load the phones: ${e.message}`; });
   $('#pairBtn').onclick = () => startPairing();
   api('/api/audit').then((rows) => { $('#auditList').innerHTML = rows.slice(0, 40).map((a) => `${fmtDate(stampDay(a.at))} · ${esc(a.who || 'system')} · ${esc(a.action)}`).join('<br>') || 'Nothing yet.'; })
@@ -2414,6 +2417,42 @@ function bindLoans(el) {
 // ---------- phones ----------
 let pairTimer = null;
 const ago = (t) => { if (!t) return 'never'; const m = Math.round((Date.now() - new Date(t)) / 60e3); return m < 2 ? 'just now' : m < 60 ? `${m} min ago` : m < 2880 ? `${Math.round(m / 60)} h ago` : fmtDate(stampDay(t)); };
+// Hosted sync, in three steps: sign in to the service; share this budget or join the household's; then it runs.
+async function loadSync() {
+  const el = $('#syncBox'); if (!el) return;
+  const S = await api('/api/sync');
+  const when = S.lastSync ? `last synced ${ago(S.lastSync)}` : 'not synced yet';
+  if (!S.signedIn) {
+    el.innerHTML = `<form id="syncLogin" class="form-grid">
+      <label class="field wide">Service address<input name="service" type="url" required placeholder="https://…" value="${esc(S.service || '')}"></label>
+      <label class="field">Email<input name="email" type="email" autocomplete="username" required value="${esc(S.email || '')}"></label>
+      <label class="field">Password<input name="password" type="password" autocomplete="current-password" required></label>
+      <p><button class="btn primary">Sign in</button> <span class="meta">No account yet? Make one on the service's website first.</span></p></form>`;
+    $('#syncLogin').onsubmit = (e) => { e.preventDefault(); const v = Object.fromEntries(new FormData(e.target)); act(async () => { await post('/api/sync/login', v); await loadSync(); }, 'Signed in'); };
+    return;
+  }
+  const out = `<button type="button" class="btn ghost small" id="syncOut">${S.syncing ? 'Stop syncing on this computer' : 'Sign out'}</button>`;
+  if (!S.syncing) {
+    el.innerHTML = `<p>Signed in as <b>${esc(S.email)}</b>.</p>
+      ${S.household ? `<p>Your account is in <b>${esc(S.household.name)}</b>. Joining replaces the budget on this computer with that household's (a copy of this one is kept). Then sign in with your username and password as usual.</p>
+        <p><button type="button" class="btn primary" id="syncJoin">Join ${esc(S.household.name)}</button> ${out}</p>`
+      : `<p>Share this budget: it becomes the household's, and you can invite others. This computer becomes the main one, which saves the receipts phones send.</p>
+        <p><input id="syncName" placeholder="Household name, e.g. Home" aria-label="Household name" maxlength="80"> <button type="button" class="btn primary" id="syncCreate">Share this budget</button> ${out}</p>
+        <p class="meta">Joining someone else's household instead? Accept their invite email, then come back here.</p>`}`;
+    if ($('#syncJoin')) $('#syncJoin').onclick = () => { if (confirm(`Replace the budget on this computer with ${S.household.name}'s? A copy of this one is kept.`)) act(async () => { await post('/api/sync/join', {}); location.reload(); }); };
+    if ($('#syncCreate')) $('#syncCreate').onclick = () => act(async () => { await post('/api/sync/create', { name: $('#syncName').value || 'Home' }); await loadSync(); }, 'Shared');
+  } else {
+    el.innerHTML = `<p><b>${esc(S.household?.name || 'Household')}</b> · ${esc(S.email)} · ${when}${S.pending ? ` · ${S.pending} change${S.pending === 1 ? '' : 's'} waiting to send` : ''}</p>
+      ${S.lastError ? `<p class="notice">Couldn't sync: ${esc(S.lastError)}</p>` : ''}
+      <p class="meta">${S.main ? 'This is the main computer: it saves the receipts phones send.' : 'Receipts from phones are saved by the main computer. <button type="button" class="btn small ghost" id="syncMain">Make this the main computer</button>'}</p>
+      <p class="btn-row"><button type="button" class="btn" id="syncNow">Sync now</button> <input id="syncInvite" type="email" placeholder="Their email" aria-label="Email to invite"> <button type="button" class="btn" id="syncInv">Invite</button> ${out}</p>`;
+    $('#syncNow').onclick = () => act(async () => { await post('/api/sync/now', {}); await reload(); }, 'Synced');
+    $('#syncInv').onclick = () => act(async () => { await post('/api/sync/invite', { email: $('#syncInvite').value }); $('#syncInvite').value = ''; }, 'Invite sent');
+    if ($('#syncMain')) $('#syncMain').onclick = () => act(async () => { await post('/api/sync/main', {}); await loadSync(); }, 'Saved');
+  }
+  $('#syncOut').onclick = () => { if (!S.syncing || confirm('Stop syncing on this computer? The budget stays here as it is now; changes from other devices stop arriving.')) act(async () => { await post('/api/sync/signout', {}); await loadSync(); }, 'Done'); };
+}
+
 async function loadPhones() {
   const el = $('#phoneList'); if (!el) return null;
   const r = await api('/api/devices');

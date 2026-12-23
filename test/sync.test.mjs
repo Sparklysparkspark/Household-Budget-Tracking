@@ -101,15 +101,22 @@ test('two computers and a phone share one budget; the service only ever holds lo
     await B.eng.sync(); await A.eng.sync();
     assert.equal(A.db.prepare('SELECT 1 FROM transactions WHERE id = ?').get(a2), undefined);
 
-    // a phone posts a receipt as an action; only the main computer (Alex's, which made the household) acts on it
+    // a phone posts a receipt as an action; any open computer acts on it
     const tokB = SYNC.meta(B.db, 'token');
     const key = Buffer.from(SYNC.meta(B.db, 'key'), 'base64');
     const box = SYNC.pack(key, { v: 1, device: 0, kind: 'changes', changes: [], actions: [{ type: 'receipt', id: 123 * 4096 + 9, body: { store: 'Bakery', total: 7 } }] });
     const r = await fetchImpl(`${SERVICE}/v1/entries`, { method: 'POST', headers: { Authorization: `Bearer ${tokB}`, 'X-Kind': 'changes' }, body: box });
     assert.equal(r.status, 200);
     await A.eng.sync(); await B.eng.sync();
-    assert.equal(A.actions.length, 1);
-    assert.equal(B.actions.length, 0);
+    assert.equal(A.actions.length, 1); // any computer that's open saves it (B posted it, so B doesn't see it as new)
+    // two computers saving the same phone receipt at once make the very same rows, so syncing doesn't double it
+    const phone = { id: 125 * 4096 + 9, from_phone: true, store: 'Market', total: 5, items: [{ name: 'Bread', amount: 2 }, { name: 'Milk', amount: 3 }] };
+    R.create(A.db, A.receiptDir, { ...phone }, null); R.create(B.db, B.receiptDir, { ...phone }, null);
+    const itemIds = (c) => c.db.prepare('SELECT id FROM receipt_items WHERE receipt_id = ? ORDER BY id').all(phone.id).map((i) => i.id);
+    assert.deepEqual(itemIds(A), itemIds(B));
+    assert.ok(itemIds(A).every((i) => i % 4096 === 4095));
+    await A.eng.sync(); await B.eng.sync(); await A.eng.sync();
+    assert.equal(itemIds(A).length, 2);
 
     // the iPhone's way: the JSON not gzipped, and the photo as a separate locked file named by its hash
     const photo = Buffer.from('fake jpeg bytes');

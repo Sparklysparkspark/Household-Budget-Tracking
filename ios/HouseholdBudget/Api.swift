@@ -73,7 +73,7 @@ final class Api: ObservableObject {
     @Published var sendingID: String?
     /// Trying the made-up demo budget instead of a real one.
     @Published var demo = UserDefaults.standard.bool(forKey: "demo")
-    /// Signed in to the hosted service rather than your own server: receipts go to the household's main computer.
+    /// Signed in to the hosted service rather than your own server: receipts go to the household's computers.
     @Published var hosted = Hosted.isOn
 
     func signInHosted(service: String, email: String, password: String) async throws {

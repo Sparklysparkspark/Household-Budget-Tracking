@@ -4,7 +4,7 @@ import Security
 import UIKit
 
 /// The hosted service (docs/hosted.md): instead of talking to your own server, the phone posts each receipt as an
-/// encrypted action that the household's main computer saves. The service only ever holds locked bytes.
+/// encrypted action that the household's computers saves. The service only ever holds locked bytes.
 /// The sign-in and the household key are kept in the iPhone's Keychain.
 enum Hosted {
     struct Session: Codable {
@@ -110,7 +110,7 @@ enum Hosted {
     }
 
     /// Send a receipt (the JSON the app would post to its own server): the photo as an encrypted blob, the rest as
-    /// an encrypted action for the main computer. Throws when the service can't be reached, so it stays queued.
+    /// an encrypted action for the household's computers. Throws when the service can't be reached, so it stays queued.
     static func sendReceipt(_ body: Data) async throws {
         guard let s = session, let key = Data(base64Encoded: s.key) else { throw Failure.message("Not signed in to the hosted service.") }
         guard var receipt = try JSONSerialization.jsonObject(with: body) as? [String: Any] else { return }

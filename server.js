@@ -29,7 +29,7 @@ const VERSION = [require('./package.json').version, (process.env.BUILD_DATE || '
 const RECEIPT_DIR = R.init(db, DATA_DIR);
 const DOC_DIR = DOC.init(db, DATA_DIR);
 
-// Hosted sync (lib/sync.js): off until someone signs in to the service in Settings. The main computer saves
+// Hosted sync (lib/sync.js): off until someone signs in to the service in Settings. Any computer that's open saves
 // receipts that phones send through the service.
 SYNC.init(db);
 const sync = SYNC.engine(db, {
@@ -37,7 +37,7 @@ const sync = SYNC.engine(db, {
   onAction: async (a) => {
     if (a.type !== 'receipt' || !a.body || !Number.isSafeInteger(a.id)) return;
     if (db.prepare('SELECT 1 FROM receipts WHERE id = ?').get(a.id)) return; // already saved
-    const b = { ...a.body, id: a.id };
+    const b = { ...a.body, id: a.id, from_phone: true };
     if (a.image) b.image = (await sync.blob(a.image)).toString('base64');
     await convertReceipt(b);
     const who = a.account ? db.prepare('SELECT id FROM users WHERE cloud_account = ?').get(String(a.account))?.id ?? null : null;
@@ -51,6 +51,14 @@ setInterval(() => sync.sync(), 30000).unref();
 
 // First-run code: needed to create the first account, shown in the app's logs.
 let setupCode = null;
+// First run: only someone with the setup code (printed in the logs; the desktop app fills it in) may set up the budget.
+function checkSetupCode(b, ip) {
+  if (!setupCode) throw bad('Setup is already done.', 403);
+  if (throttled(`ip:${ip}`)) throw bad('Too many tries. Wait 15 minutes.', 429);
+  const given = String(b.setupCode || '').trim().toUpperCase();
+  if (given.length !== setupCode.length || !crypto.timingSafeEqual(Buffer.from(given), Buffer.from(setupCode))) { noteFail(`ip:${ip}`); throw bad('Setup code is wrong. It is printed in the app\'s logs.', 403); }
+}
+
 function refreshSetupCode() {
   const users = db.prepare('SELECT COUNT(*) n FROM users').get().n;
   if (users === 0 && !setupCode) {
@@ -862,24 +870,10 @@ async function api(req, res, p, user) {
   if (p === '/api/export.csv' && m === 'GET') return send(res, 200, exportCSV(), 'text/csv; charset=utf-8', { 'Content-Disposition': 'attachment; filename="household-finance-export.csv"' });
   // ---------- hosted sync ----------
   if (p === '/api/sync' && m === 'GET') return send(res, 200, sync.info());
-  if (p === '/api/sync/login' && m === 'POST') {
+  if (p === '/api/sync/reconnect' && m === 'POST') {
     const b = await json(req);
-    const r = await sync.signIn({ service: String(b.service || ''), email: String(b.email || ''), password: String(b.password || ''), deviceName: os.hostname() });
-    D.audit(db, user.id, 'sync-sign-in', { email: r.account.email });
-    return send(res, 200, sync.info());
-  }
-  if (p === '/api/sync/create' && m === 'POST') {
-    const b = await json(req);
-    await sync.create({ name: b.name, userId: user.id });
-    D.audit(db, user.id, 'sync-create', {});
-    return send(res, 200, sync.info());
-  }
-  // joining replaces this budget with the household's: a copy of this one is kept first
-  if (p === '/api/sync/join' && m === 'POST') {
-    const me = db.prepare('SELECT username, display_name, pw_hash FROM users WHERE id = ?').get(user.id);
-    db.exec(`VACUUM INTO '${path.join(DATA_DIR, `finance.before-join-${new Date().toISOString().replace(/[:.]/g, '-')}.db`).replace(/'/g, "''")}'`);
-    await sync.join({ me });
-    hooks.devicesChanged();
+    if (throttled(`ip:${req.socket.remoteAddress}`)) throw bad('Too many tries. Wait 15 minutes.', 429);
+    if (!(await sync.reconnect(String(b.password || ''), os.hostname()))) { noteFail(`ip:${req.socket.remoteAddress}`); throw bad('That isn\'t your account password.'); }
     return send(res, 200, sync.info());
   }
   if (p === '/api/sync/now' && m === 'POST') { await sync.sync(); return send(res, 200, sync.info()); }
@@ -888,7 +882,6 @@ async function api(req, res, p, user) {
     await sync.call('/v1/invites', { method: 'POST', json: { email: String(b.email || '').trim() } });
     return send(res, 200, { ok: true });
   }
-  if (p === '/api/sync/main' && m === 'POST') { SYNC.setMeta(db, 'main', 1); return send(res, 200, sync.info()); }
   if (p === '/api/sync/signout' && m === 'POST') { await sync.signOut(); D.audit(db, user.id, 'sync-sign-out', {}); return send(res, 200, sync.info()); }
 
   // everything in one zip: spreadsheets, every document and receipt photo, and a file another copy can import
@@ -968,15 +961,12 @@ const server = http.createServer(async (req, res) => {
       const u = D.sessionUser(db, token);
       // the phones show amounts in the budget's currency and start receipts in the one this person usually pays in
       const money = u ? { currency: D.getSettings(db).currency, myCurrency: db.prepare('SELECT currency FROM users WHERE id = ?').get(u.id)?.currency || null } : {};
-      return send(res, 200, { user: u, needsSetup: !!setupCode, ...money, ...(local && setupCode ? { setupCode } : {}) });
+      return send(res, 200, { user: u, needsSetup: !!setupCode, defaultService: SYNC.DEFAULT_SERVICE, ...money, ...(local && setupCode ? { setupCode } : {}) });
     }
     if (p === '/api/setup' && req.method === 'POST') {
       refreshSetupCode();
       const b = await json(req);
-      if (!setupCode) throw bad('Setup is already done.', 403);
-      if (throttled(`ip:${ip}`)) throw bad('Too many tries. Wait 15 minutes.', 429);
-      const given = String(b.setupCode || '').trim().toUpperCase();
-      if (given.length !== setupCode.length || !crypto.timingSafeEqual(Buffer.from(given), Buffer.from(setupCode))) { noteFail(`ip:${ip}`); throw bad('Setup code is wrong. It is printed in the app\'s logs.', 403); }
+      checkSetupCode(b, ip);
       const username = String(b.username || '').trim().toLowerCase();
       if (!/^[a-z0-9._-]{2,40}$/.test(username)) throw bad('Username: 2 to 40 letters, numbers, dots, dashes');
       if (!validPassword(b.password)) throw bad('Password must be at least 10 characters');
@@ -990,10 +980,59 @@ const server = http.createServer(async (req, res) => {
       const username = String(b.username || '').trim().toLowerCase();
       if (throttled(`ip:${ip}`) || throttled(`u:${username}`)) throw bad('Too many tries. Wait 15 minutes.', 429);
       const u = db.prepare('SELECT * FROM users WHERE username = ?').get(username);
-      const ok = u ? D.checkPassword(String(b.password || ''), u.pw_hash) : (D.checkPassword('x', D.hashPassword('y')), false);
+      let ok = u ? D.checkPassword(String(b.password || ''), u.pw_hash) : (D.checkPassword('x', D.hashPassword('y')), false);
+      // with an account: the password may have been reset by email on another device. The service knows the new one.
+      const mineHere = u?.cloud_account && String(u.cloud_account) === SYNC.meta(db, 'account');
+      if (!ok && u?.cloud_account && SYNC.meta(db, 'slot') && !throttled(`u:${username}`)) {
+        // this computer's own account, signed out by the reset: signing in again reconnects it too
+        const acct = mineHere ? await sync.reconnect(String(b.password || ''), os.hostname()) : await sync.passwordAccount(username, String(b.password || ''));
+        if (acct === String(u.cloud_account)) {
+          ok = true; db.prepare('UPDATE users SET pw_hash = ? WHERE id = ?').run(D.hashPassword(String(b.password)), u.id);
+        }
+      } else if (ok && mineHere && !SYNC.meta(db, 'token')) await sync.reconnect(String(b.password || ''), os.hostname()); // signed out on the website: back on
       if (!ok) { noteFail(`ip:${ip}`); noteFail(`u:${username}`); throw bad('Wrong username or password', 401); }
       fails.delete(`u:${username}`);
       D.audit(db, u.id, 'login', ip);
+      return send(res, 200, { ok: true }, 'application/json', { 'Set-Cookie': sessionCookie(req, D.createSession(db, u.id), 30 * 86400) });
+    }
+    // ---------- your account (the hosted service): sign in or make an account, and the rest happens by itself ----------
+    if ((p === '/api/hosted/signup' || p === '/api/hosted/start') && req.method === 'POST') {
+      refreshSetupCode();
+      const b = await json(req);
+      const signedIn = D.sessionUser(db, token);
+      if (!signedIn) checkSetupCode(b, ip); // first run only
+      else if (throttled(`ip:${ip}`)) throw bad('Too many tries. Wait 15 minutes.', 429);
+      const email = String(b.email || '').trim().toLowerCase();
+      const password = String(b.password || '');
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw bad('Type your email address');
+      if (p === '/api/hosted/signup') {
+        await sync.signUp({ service: b.service, email, password, name: String(b.name || '').trim().slice(0, 60) || email.split('@')[0] });
+        return send(res, 200, { ok: true });
+      }
+      if (SYNC.meta(db, 'slot')) throw bad('This computer is already signed in to an account.');
+      if (SYNC.meta(db, 'token')) await sync.signOut(); // an earlier try that stopped at the question below
+      let r;
+      try { r = await sync.signIn({ service: b.service, email, password, deviceName: os.hostname() }); }
+      catch (e) { noteFail(`ip:${ip}`); throw e; }
+      const name = String(r.account.name || email.split('@')[0]).slice(0, 60);
+      const pwHash = D.hashPassword(password);
+      if (r.household) {
+        // the account already has a budget: this computer gets it
+        const hasData = db.prepare('SELECT (SELECT COUNT(*) FROM transactions) + (SELECT COUNT(*) FROM receipts) + (SELECT COUNT(*) FROM documents) AS n').get().n > 0;
+        if (hasData && !b.replace) return send(res, 200, { choose: true, household: r.household.name });
+        if (hasData) db.exec(`VACUUM INTO '${path.join(DATA_DIR, `finance.before-sign-in-${new Date().toISOString().replace(/[:.]/g, '-')}.db`).replace(/'/g, "''")}'`);
+        await sync.join({ me: { username: email, display_name: name, pw_hash: pwHash } });
+        hooks.devicesChanged();
+      } else {
+        // a new account: this computer's budget becomes the account's. One email and password from now on.
+        let uid = signedIn?.id;
+        if (uid) db.prepare('UPDATE users SET username = ?, pw_hash = ? WHERE id = ?').run(email, pwHash, uid);
+        else uid = Number(db.prepare('INSERT INTO users (id, username, display_name, pw_hash, created_at) VALUES (?, ?, ?, ?, ?)').run(D.newId(db), email, name, pwHash, D.now()).lastInsertRowid);
+        await sync.create({ name: 'Our budget', userId: uid });
+      }
+      setupCode = null;
+      const u = db.prepare('SELECT id FROM users WHERE cloud_account = ?').get(SYNC.meta(db, 'account'));
+      D.audit(db, u.id, 'hosted-sign-in', email);
       return send(res, 200, { ok: true }, 'application/json', { 'Set-Cookie': sessionCookie(req, D.createSession(db, u.id), 30 * 86400) });
     }
     if (p === '/api/pair' && req.method === 'POST') {

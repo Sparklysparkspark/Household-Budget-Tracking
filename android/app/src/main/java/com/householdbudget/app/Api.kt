@@ -115,7 +115,7 @@ class Api private constructor(context: Context) {
     var pending by mutableStateOf(store.pending())
     /** The hosted service's sign-in, kept locked on the phone. */
     private val hostedService = HostedService(context)
-    /** Signed in to the hosted service rather than your own server: receipts go to the household's main computer. */
+    /** Signed in to the hosted service rather than your own server: receipts go to the household's computers. */
     var hosted by mutableStateOf(hostedService.session != null)
         private set
     /** The service's website, for the account page; null when not using it. */

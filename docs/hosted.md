@@ -60,7 +60,7 @@ Entry plaintext is gzip(JSON), or the JSON as it is (phones; a reader tells them
     { "v": 1, "device": <device id>, "kind": "changes", "changes": [ { "t": table, "k": key, "ts": clock, "d": row or null } ] }
     { "v": 1, "device": <device id>, "kind": "snapshot", "upTo": <last seq included>, "tables": { table: [rows] } }
 
-A phone doesn't change tables itself: it posts actions, which the household's main computer carries out
+A phone doesn't change tables itself: it posts actions, which whichever of the household's computers is open carries out (two doing it at once make identical rows)
 (and whose results then sync as ordinary changes). A receipt:
 
     { "v": 1, "device": <device id>, "kind": "changes", "changes": [],

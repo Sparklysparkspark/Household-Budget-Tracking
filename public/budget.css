@@ -95,7 +95,7 @@ details summary { cursor: pointer; color: var(--accent); }
   input, select, button { font-size: 16px; } /* stops iOS zooming into fields */
 }
 
-input[type=search], input[type=date], input[type=text]:not(.plain), input:not([type]), input[type=email] {
+input[type=search], input[type=date], input[type=text]:not(.plain), input:not([type]), input[type=email], input[type=url] {
   background: var(--surface-1); color: var(--text-primary); border: 1px solid var(--border); border-radius: 8px; padding: 7px 10px; font: inherit;
 }
 .banner { margin-bottom: 14px; }
@@ -513,3 +513,9 @@ tr.sel td { background:var(--surface-2); }
 /* file pickers: the real input is hidden from sight (still reachable with Tab) inside a styled button */
 .file-btn { position: relative; align-self: flex-start; }
 .file-btn:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* first run: where the budget lives */
+.choice { display: grid; gap: 4px; text-align: left; padding: 14px 16px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-1); color: inherit; font: inherit; cursor: pointer; }
+.choice:hover, .choice:focus-visible { border-color: var(--accent, #2f6fde); }
+.choice span { color: var(--text-tertiary); font-size: .92em; }
+.hosted-form { display: grid; gap: 12px; }
+#syncForm .hosted-form { max-width: 380px; }

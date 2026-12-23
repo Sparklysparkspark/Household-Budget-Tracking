@@ -36,7 +36,7 @@ import javax.crypto.spec.SecretKeySpec
 
 /**
  * The hosted service (docs/hosted.md): instead of talking to your own server, the phone posts each receipt as an
- * encrypted action that the household's main computer saves. The service only ever holds locked bytes.
+ * encrypted action that the household's computers saves. The service only ever holds locked bytes.
  * Plain helpers here (no Android), so they can be tested on the computer.
  */
 object Hosted {
@@ -221,7 +221,7 @@ class HostedService(context: Context) {
 
     /**
      * Send a receipt (the JSON the app would post to its own server): the photo as an encrypted blob, the rest as
-     * an encrypted action for the main computer. Throws IOException when the service can't be reached, so it stays queued.
+     * an encrypted action for the household's computers. Throws IOException when the service can't be reached, so it stays queued.
      */
     suspend fun sendReceipt(bodyJson: String) {
         val s = session ?: throw Hosted.Failure("Not signed in to the hosted service.")

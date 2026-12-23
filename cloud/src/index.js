@@ -339,12 +339,12 @@ async function assignSlot(env, hh, deviceId) {
   const approved = hh.mode === 'recoverable' ? 1 : 0;
   for (let attempt = 0; attempt < 5; attempt++) {
     let slot = (await env.DB.prepare(
-      'UPDATE households SET next_slot = next_slot + 1 WHERE id = ? AND next_slot <= 4095 RETURNING next_slot - 1 AS slot',
+      'UPDATE households SET next_slot = next_slot + 1 WHERE id = ? AND next_slot <= 4094 RETURNING next_slot - 1 AS slot',
     ).bind(hh.id).first())?.slot;
     if (slot == null) {
-      // All 4095 slots have been handed out once: reuse the lowest one no device holds now.
+      // All 4094 slots have been handed out once (4095 is kept for the items of receipts phones send): reuse the lowest one no device holds now.
       slot = (await env.DB.prepare(
-        `WITH RECURSIVE n(s) AS (SELECT 1 UNION ALL SELECT s + 1 FROM n WHERE s < 4095)
+        `WITH RECURSIVE n(s) AS (SELECT 1 UNION ALL SELECT s + 1 FROM n WHERE s < 4094)
          SELECT s AS slot FROM n WHERE s NOT IN (SELECT slot FROM devices WHERE household_id = ? AND slot IS NOT NULL)
          LIMIT 1`,
       ).bind(hh.id).first())?.slot;

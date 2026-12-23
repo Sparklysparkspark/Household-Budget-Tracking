@@ -11,19 +11,27 @@
   <link rel="icon" href="/icon.png">
   <title>Household Budget</title>
   <link rel="stylesheet" href="/styles.css?v=3">
-  <link rel="stylesheet" href="/budget.css?v=47">
+  <link rel="stylesheet" href="/budget.css?v=48">
 </head>
 <body>
   <div id="auth" class="auth" hidden>
+    <div id="authChoice" class="auth-card" hidden>
+      <h1>Welcome to Household Budget</h1>
+      <p class="meta">Where should your budget live?</p>
+      <button type="button" class="choice" id="chooseHosted"><b>Sign in or create an account</b><span>Your budget on all your computers and phones. It's locked before it leaves this computer.</span></button>
+      <button type="button" class="choice" id="chooseLocal"><b>Keep it on this computer only</b><span>Nothing leaves this computer. You can add an account later in Settings.</span></button>
+    </div>
+    <div id="authHosted" class="auth-card" hidden></div>
     <form id="authForm" class="auth-card" autocomplete="on">
       <h1 id="authTitle">Sign in</h1>
       <p class="meta" id="authHelp"></p>
       <label class="field" id="setupCodeField" hidden>Setup code<input name="setupCode" autocomplete="off" spellcheck="false"></label>
       <label class="field" id="nameField" hidden>Your name<input name="displayName" autocomplete="name"></label>
-      <label class="field">Username<input name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required></label>
+      <label class="field"><span id="userLabel">Username or email</span><input name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required></label>
       <label class="field">Password<input name="password" type="password" autocomplete="current-password" required minlength="10"></label>
       <p class="error" id="authError" role="alert" hidden></p>
       <button class="btn primary" type="submit" id="authBtn">Sign in</button>
+      <p class="meta" id="authBack" hidden><a href="#" id="authBackLink">Back</a></p>
     </form>
   </div>
 
@@ -78,6 +86,6 @@
   <div id="tooltip" class="tooltip" role="tooltip" hidden></div>
 
   <script src="/vendor/chart.js"></script>
-  <script type="module" src="/app.js?v=71"></script>
+  <script type="module" src="/app.js?v=72"></script>
 </body>
 </html>

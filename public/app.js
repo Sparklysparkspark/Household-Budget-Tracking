@@ -2191,8 +2191,23 @@ function renderSettings() {
       <div id="phoneList" class="meta">Loading…</div>
       <p style="margin-top:10px"><button class="btn small" id="pairBtn">Pair a phone</button></p>
       <div id="pairBox" class="pair-box" hidden></div></div>
-    <div class="card"><h2>Your data</h2><p>App version ${esc(d.version || '')}. Everything is stored ${d.desktop ? 'on this computer' : 'on your NAS'} in one database file. <a href="/api/export.csv">Download all transactions (CSV)</a></p>
+    <div class="card"><h2>Your data</h2><p>App version ${esc(d.version || '')}. Everything is stored ${d.desktop ? 'on this computer' : 'on your server'} in one database file.</p>
+      <p class="btn-row" style="margin-top:10px"><a class="btn primary" href="/api/export.zip" download>Download everything</a> <button type="button" class="btn" id="importAll">Import everything…</button><input type="file" id="importFile" accept=".zip,application/zip" hidden> <a class="btn ghost" href="/api/export.csv">Transactions only (CSV)</a></p>
+      <p class="meta">One zip with a spreadsheet of every table, every document and receipt photo, and a file another copy of Household Budget can import. Use it to move to another computer, your own server or the hosted service, or to take your data elsewhere. Importing one replaces this whole budget; a copy of the old one is kept next to it.</p>
       <h3 style="margin-top:12px">Recent changes</h3><div id="auditList" class="meta">Loading…</div></div>`;
+  $('#importAll').onclick = () => $('#importFile').click();
+  $('#importFile').onchange = async (e) => {
+    const file = e.target.files[0]; e.target.value = '';
+    if (!file || !confirm(`Replace this whole budget with "${file.name}"? Everything here now is swapped for what's in the zip (a copy of the current budget is kept). Everyone signs in again with the passwords from that budget.`)) return;
+    toast('Importing…', 60000);
+    try {
+      const r = await fetch('/api/import/everything', { method: 'POST', headers: { 'X-Requested-With': 'hf', 'Content-Type': 'application/zip' }, body: file });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error || `Import failed (${r.status})`);
+      alert(`Imported ${(j.counts.transactions || 0).toLocaleString()} transactions. Sign in again with a password from that budget.`);
+      location.hash = ''; location.reload();
+    } catch (x) { toast(x.message, 6000); }
+  };
   $('#carName').onchange = $('#carL100').onchange = () => { const l = $('#carL100').value; act(async () => { await post('/api/settings', { car: l === '' ? null : { name: $('#carName').value, l100: +l } }); await reload(); }, l === '' ? 'Saved (add the L/100 km to use it)' : 'Saved'); };
   $('#tithePct').onchange = (e) => act(async () => { await post('/api/settings', { tithePct: +e.target.value / 100 }); await reload(); }, 'Saved');
   // category order: the arrows move one place; dragging the handle moves a row anywhere in its table

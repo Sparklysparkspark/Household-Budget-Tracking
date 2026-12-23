@@ -14,6 +14,7 @@ const I = require('./lib/importers');
 const R = require('./lib/receipts');
 const DOC = require('./lib/documents');
 const FX = require('./lib/fx');
+const EXPORT = require('./lib/export');
 const PROVINCE_CODES = ['AB', 'BC', 'MB', 'NB', 'NL', 'NS', 'NT', 'NU', 'ON', 'PE', 'QC', 'SK', 'YT'];
 const { bad } = D;
 
@@ -837,6 +838,21 @@ async function api(req, res, p, user) {
     return send(res, 200, z.data, 'application/zip', { 'Content-Disposition': `attachment; filename="${z.name}"` });
   }
   if (p === '/api/export.csv' && m === 'GET') return send(res, 200, exportCSV(), 'text/csv; charset=utf-8', { 'Content-Disposition': 'attachment; filename="household-finance-export.csv"' });
+  // everything in one zip: spreadsheets, every document and receipt photo, and a file another copy can import
+  if (p === '/api/export.zip' && m === 'GET') {
+    const zip = await EXPORT.build(db, { docDir: DOC_DIR, receiptDir: RECEIPT_DIR, version: VERSION, ExcelJS: require('exceljs') });
+    D.audit(db, user.id, 'export-everything', { bytes: zip.length });
+    return send(res, 200, zip, 'application/zip', { 'Content-Disposition': `attachment; filename="household-budget-everything-${new Date().toLocaleDateString('en-CA')}.zip"` });
+  }
+  // replace the whole budget with one of those zips; the old database is kept as a copy first
+  if (p === '/api/import/everything' && m === 'POST') {
+    const zip = await readBody(req, 4e9);
+    const backup = path.join(DATA_DIR, `finance.before-import-${new Date().toISOString().replace(/[:.]/g, '-')}.db`);
+    db.exec(`VACUUM INTO '${backup.replace(/'/g, "''")}'`);
+    const counts = EXPORT.restore(db, zip, { docDir: DOC_DIR, receiptDir: RECEIPT_DIR });
+    if (hooks.devicesChanged) hooks.devicesChanged();
+    return send(res, 200, { ok: true, counts, backup: path.basename(backup) });
+  }
   if (p === '/api/audit' && m === 'GET') return send(res, 200, db.prepare('SELECT a.at, a.action, a.detail, u.display_name who FROM audit a LEFT JOIN users u ON u.id = a.user_id ORDER BY a.id DESC LIMIT 200').all());
 
   if (p === '/api/users' && m === 'POST') {

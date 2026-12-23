@@ -867,3 +867,33 @@ test('photos and PDFs go into a zip as they are', () => {
   assert.ok(z.length > 5000 && z.length < 5300); // the photo stored, the text squeezed
   assert.deepEqual(readZip(z).map((f) => f.data.equals(data)), [true, true]);
 });
+
+test('download everything, then import it back: nothing lost, old database kept, everyone signs in again', async () => {
+  const pdf = Buffer.from('%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n');
+  const doc = await req('/api/documents', { method: 'POST', raw: pdf, headers: { 'X-Meta': encodeURIComponent(JSON.stringify({ kind: 'warranty', vendor: 'Shop', title: 'Fridge warranty', date: '2026-05-01' })) } });
+  assert.equal(doc.status, 200);
+  const before = (await req('/api/data')).body;
+  const res = await fetch(`${base}/api/export.zip`, { headers: { Cookie: cookie } });
+  assert.equal(res.status, 200);
+  const zip = Buffer.from(await res.arrayBuffer());
+  const { readZip } = require('../lib/zip');
+  const names = readZip(zip).map((f) => f.name);
+  for (const n of ['README.txt', 'budget.json', 'budget.xlsx', 'spreadsheets/transactions.csv', 'spreadsheets/users.csv']) assert.ok(names.includes(n), n);
+  assert.ok(names.some((n) => /^files\/documents\/\d+ Fridge warranty\.pdf$/.test(n)));
+  const users = readZip(zip).find((f) => f.name === 'spreadsheets/users.csv').data.toString();
+  assert.ok(!/scrypt|\$/.test(users.split('\n')[1])); // no password hashes in the spreadsheets
+  assert.ok(!names.some((n) => /sessions|devices/.test(n)));
+  // not a budget export: refused, nothing changed
+  assert.equal((await req('/api/import/everything', { method: 'POST', raw: Buffer.from('nope') })).status, 400);
+  const imp = await req('/api/import/everything', { method: 'POST', raw: zip });
+  assert.equal(imp.status, 200);
+  assert.match(imp.body.backup, /^finance\.before-import-.*\.db$/);
+  assert.ok(fs.existsSync(path.join(dir, imp.body.backup)));
+  assert.equal((await req('/api/data')).status, 401); // sessions went with the old budget
+  assert.equal((await req('/api/login', { method: 'POST', body: { username: 'alex', password: 'long-enough-pw' } })).status, 200);
+  const after = (await req('/api/data')).body;
+  assert.equal(after.transactions.length, before.transactions.length);
+  assert.deepEqual(after.categories.map((c) => c.name), before.categories.map((c) => c.name));
+  const back = await fetch(`${base}/api/documents/${doc.body.id}/file`, { headers: { Cookie: cookie } });
+  assert.ok(Buffer.from(await back.arrayBuffer()).equals(pdf));
+});

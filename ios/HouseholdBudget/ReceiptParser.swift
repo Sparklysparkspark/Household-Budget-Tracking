@@ -8,6 +8,15 @@ struct ParsedReceipt: Equatable {
     var items: [ParsedItem] = []
     /// The currency the receipt is in, when it isn't the budget's own.
     var currency: String? = nil
+    /// Tax lines as printed ("GST 5%" 0.40), shown on their own under the items.
+    var taxes: [ParsedTax] = []
+}
+
+struct ParsedTax: Equatable, Identifiable {
+    var id = UUID()
+    var name: String
+    var amount: Double
+    static func == (a: ParsedTax, b: ParsedTax) -> Bool { a.name == b.name && abs(a.amount - b.amount) < 0.001 }
 }
 
 struct ParsedItem: Equatable, Identifiable {
@@ -124,9 +133,28 @@ enum ReceiptParser {
         let isReturn = lines.contains { let l = $0.lowercased(); return l.contains("refund") || l.contains("return") }
             || (!r.items.isEmpty && r.items.allSatisfy { $0.amount < 0 })
         if isReturn, let t = r.total, t > 0, r.items.reduce(0, { $0 + $1.amount }) < 0 { r.total = -t }
+        r.taxes = taxes(in: lines, total: r.total)
         // drop anything bigger than the total (usually a misread)
         if let t = r.total, t > 0 { r.items.removeAll { $0.amount > t + 0.01 } }
         return r
+    }
+
+    static let taxWord = try! NSRegularExpression(pattern: #"\b(gst|hst|pst|qst|rst|tps|tvq|tvh|vat|tva|tax|taxes)\b"#, options: .caseInsensitive)
+
+    /// Tax lines: "GST 5%  $0.40", "HST 13% 2.60", "ضريبة القيمة المضافة 14.00". Not the store's tax number
+    /// (no amount), not lines about the total ("TOTAL TAX", "BEFORE TAX"), and never more than the total.
+    static func taxes(in lines: [String], total: Double?) -> [ParsedTax] {
+        var out: [ParsedTax] = []
+        for line in lines {
+            let low = line.lowercased()
+            let isTax = taxWord.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)) != nil
+                || ["ضريبة", "ض.ق.م", "القيمة المضافة"].contains(where: { line.contains($0) })
+            guard isTax, !low.contains("total"), !low.contains("before"), !low.contains("incl"), !low.contains("exempt"),
+                  let (amount, rest) = price(in: line), amount > 0, amount < (total ?? .infinity) else { continue }
+            let name = rest.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: #"\s*\$\s*$"#, with: "", options: .regularExpression)
+            out.append(ParsedTax(name: name.isEmpty ? "Tax" : name, amount: amount))
+        }
+        return out
     }
 
     /// Price at the end of a line, and the text before it. "3.00-" and "-3.00" are negative.

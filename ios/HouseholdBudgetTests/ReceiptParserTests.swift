@@ -71,6 +71,7 @@ final class ReceiptParserTests: XCTestCase {
         XCTAssertEqual(r.total, 8.40)
         XCTAssertEqual(r.items.map(\.amount), [1.50, 1.50, 1.75, 1.50, 1.75])
         XCTAssertEqual(r.items[3].name, "Item")
+        XCTAssertEqual(r.taxes, [ParsedTax(name: "GST 5%", amount: 0.40)])
         // a quantity and a price that aren't after an item code are left alone
         XCTAssertNil(ReceiptParser.price(in: ReceiptParser.normalize("APPLES  2  50")))
     }
@@ -87,6 +88,13 @@ final class ReceiptParserTests: XCTestCase {
                       piece("TISSUE PAPER", x: 0.05, w: 0.3, line: 1), piece("667888022403  1.75 F", x: 0.45, w: 0.5, line: 1),
                       piece("GIFT BAG", x: 0.05, w: 0.2, line: 2), piece("667888645367  1.50 F", x: 0.45, w: 0.5, line: 2)]
         XCTAssertEqual(OCR.group(pieces), ["CRAFT BAG  667888412112  1.50 F", "TISSUE PAPER  667888022403  1.75 F", "GIFT BAG  667888645367  1.50 F"])
+    }
+
+    func testTaxLines() {
+        let r = ReceiptParser.parse(lines: ["STORE", "GST/HST # 123456789 RT0001", "MILK  4.99", "BREAD  3.49", "SUBTOTAL  8.48",
+                                            "GST 5%  0.42", "PST 7%  0.59", "TOTAL TAX  1.01", "TOTAL  9.49"])
+        XCTAssertEqual(r.taxes.map(\.name), ["GST 5%", "PST 7%"])
+        XCTAssertEqual(r.taxes.map(\.amount), [0.42, 0.59])
     }
 
     func testArabicDigitsOnly() {

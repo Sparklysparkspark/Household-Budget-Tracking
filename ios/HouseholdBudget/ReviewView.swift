@@ -89,8 +89,24 @@ struct ReviewView: View {
                     Button("Add item") { r.items.append(ParsedItem(name: "", amount: 0)) }
                 } header: { Text("Items (\(r.items.count))") } footer: {
                     if sorting { Text("Sorting items into buckets on this phone…") }
-                    if let t = Self.amount(totalText) {
+                    if r.taxes.isEmpty, let t = Self.amount(totalText) {
                         Text("Items add up to \(itemsSum, format: .currency(code: currency)). The rest of the \(t, format: .currency(code: currency)) total is usually tax.")
+                    }
+                }
+                if !r.taxes.isEmpty {
+                    Section {
+                        ForEach(r.taxes) { t in
+                            LabeledContent(t.name, value: t.amount, format: .currency(code: currency))
+                        }
+                    } header: { Text("Tax") } footer: {
+                        if let t = Self.amount(totalText) {
+                            let sum = itemsSum + r.taxes.reduce(0) { $0 + $1.amount }
+                            if abs(sum - t) < 0.015 {
+                                Text("Items and tax add up to the \(t, format: .currency(code: currency)) total.")
+                            } else {
+                                Text("Items and tax add up to \(sum, format: .currency(code: currency)), not the \(t, format: .currency(code: currency)) total. Check for a missing or misread item.")
+                            }
+                        }
                     }
                 }
                 if let error { Section { Text(error).foregroundStyle(.red) } }

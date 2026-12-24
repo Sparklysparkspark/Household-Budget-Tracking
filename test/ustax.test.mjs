@@ -298,7 +298,7 @@ test('an invitation not yet accepted is estimated as married filing separately',
 });
 
 test('on a joint return, last year\'s total entered by both spouses counts once, and only one spouse gets reminders', () => {
-  const joint = { usTax: { 1: { status: 'married_joint', spouse: 2, priorJoint: true }, 2: { status: 'married_joint', spouse: 1, priorJoint: true } } };
+  const joint = { usTax: { 1: { status: 'married_joint', spouse: 2, jointYears: [2025] }, 2: { status: 'married_joint', spouse: 1, jointYears: [2025] } } };
   const items = [{ id: 1, person: 1, year: 2025, kind: 'tax_owing', amount: 8000 }, { id: 2, person: 2, year: 2025, kind: 'tax_owing', amount: 8000 }];
   const one = upcomingInstalments(household({ settings: joint, taxItems: [items[0]] }), { person: 1, today: '2026-05-01', count: 4 });
   const both = upcomingInstalments(household({ settings: joint, taxItems: items }), { person: 1, today: '2026-05-01', count: 4 });
@@ -365,7 +365,19 @@ test('a Jan 1 starting record isn\'t a move; a move with nothing earlier flags t
 });
 
 test('moving between states lists a part-year return for each state with an income tax', () => {
-  const f = usFormsFor({ state: 'CA', states: ['NY', 'CA'], status: 'single', year: 2026 }).forms.map((x) => x[1]).join(' | ');
+  const f = usFormsFor({ state: 'CA', states: ['NY', 'CA'], status: 'single', year: 2026 }).forms.map((x) => `${x[0]}: ${x[1]}`).join(' | ');
   assert.match(f, /New York part-year/); assert.match(f, /California part-year/);
   assert.doesNotMatch(f, /resident income tax return/);
+});
+
+test('a part-year move lists every state lived in that year, with generic part-year form names and no contradicting note', () => {
+  const d = { users: [{ id: 1, province: 'CA' }], transactions: [], settings: {}, taxItems: [
+    { id: 1, person: 1, kind: 'residence', date: '2025-05-01', province: 'NY' }, { id: 2, person: 1, kind: 'residence', date: '2026-03-01', province: 'NJ' }, { id: 3, person: 1, kind: 'residence', date: '2026-09-01', province: 'TX' }] };
+  const R = usResidence(d, 1, 2026);
+  assert.deepEqual(R.states, ['NY', 'NJ', 'TX']);
+  const F = usFormsFor({ state: 'TX', states: R.states, status: 'single', year: 2026 });
+  const names = F.forms.map((x) => x[0]);
+  assert.ok(names.includes('New York part-year return') && names.includes('New Jersey part-year return'));
+  assert.ok(!names.some((n) => /IT-201/.test(n)));
+  assert.ok(F.notes.some((n) => /no return for the time you lived there/.test(n)));
 });

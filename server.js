@@ -623,17 +623,24 @@ async function api(req, res, p, user) {
       const count = (k, what) => { if (k in b.usTax) { const n = Number(b.usTax[k]); if (!(Number.isInteger(n) && n >= 0 && n <= 20)) throw bad(`${what} must be a whole number`); cur[k] = n; } };
       count('children', 'Children'); count('otherDeps', 'Other dependents');
       for (const k of ['senior', 'spouseSenior']) if (k in b.usTax) cur[k] = !!b.usTax[k];   // 65 or older by Dec 31
-      if ('priorJoint' in b.usTax) cur.priorJoint = !!b.usTax.priorJoint;   // last year's return was joint too
+      // earlier years that were a joint return too: { year, on }
+      if (b.usTax.jointYear && typeof b.usTax.jointYear === 'object') {
+        const y = Number(b.usTax.jointYear.year);
+        if (!(Number.isInteger(y) && y >= 2000 && y <= 2100)) throw bad('Pick the year');
+        const set = new Set((cur.jointYears || []).map(Number));
+        if (b.usTax.jointYear.on) set.add(y); else set.delete(y);
+        cur.jointYears = [...set].sort((a, c) => a - c);
+      }
       if ('local' in b.usTax) { const n = b.usTax.local === '' || b.usTax.local == null ? 0 : Number(b.usTax.local); if (!(n >= 0 && n <= 0.2)) throw bad('Local tax must be between 0 and 20%'); cur.local = Math.round(n * 1e6) / 1e6; }
       all[person] = cur;
       const after = mutual(person, cur);
-      const SHARED = ['children', 'otherDeps', 'local', 'priorJoint'];   // one joint return has one set of these
+      const SHARED = ['children', 'otherDeps', 'local', 'jointYears'];   // one joint return has one set of these
       if (after != null && after !== before) {
         // accepting an invitation: the return takes the inviter's numbers for anything not set just now
-        for (const k of SHARED) if (!(k in b.usTax) && all[after][k] !== undefined) cur[k] = all[after][k];
-        all[after] = { ...all[after], ...Object.fromEntries(SHARED.filter((k) => k in b.usTax).map((k) => [k, cur[k]])) };
+        for (const k of SHARED) if (!(k in b.usTax) && !(k === 'jointYears' && b.usTax.jointYear) && all[after][k] !== undefined) cur[k] = all[after][k];
+        all[after] = { ...all[after], ...Object.fromEntries(SHARED.filter((k) => k in b.usTax || (k === 'jointYears' && b.usTax.jointYear)).map((k) => [k, cur[k]])) };
       } else if (after != null) {
-        all[after] = { ...all[after], ...Object.fromEntries(SHARED.filter((k) => k in b.usTax).map((k) => [k, cur[k]])) };
+        all[after] = { ...all[after], ...Object.fromEntries(SHARED.filter((k) => k in b.usTax || (k === 'jointYears' && b.usTax.jointYear)).map((k) => [k, cur[k]])) };
       }
       if (before != null && before !== after) {
         // the other person leaves the return too: separately if this person is still married, otherwise unset

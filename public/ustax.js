@@ -355,7 +355,10 @@ export function usResidence(data, person, year, incomeRows = []) {
   // income by state, with income before any record counted for the Dec 31 state, one entry a state
   const byState = new Map();
   for (const s of R.split) { const k = s.province === '?' || !US_STATES[s.province] ? state : s.province; if (k) byState.set(k, (byState.get(k) || 0) + s.income); }
-  return { state, moved, unknownBefore, split: [...byState].map(([province, income]) => ({ province, income })) };
+  // every state lived in during the year: the one in effect on Jan 1, then each move in the year
+  const atStart = items.filter((i) => i.date <= `${year}-01-01`).at(-1)?.province;
+  const states = [...new Set([atStart, ...items.filter((i) => i.date > `${year}-01-01` && i.date <= `${year}-12-31`).map((i) => i.province)].filter(Boolean))];
+  return { state, moved, unknownBefore, states, split: [...byState].map(([province, income]) => ({ province, income })) };
 }
 
 /** One person's US filing settings: { status, spouse, children, otherDeps, local } (local as a rate, 0.01 = 1%). */
@@ -373,7 +376,8 @@ export function usFiler(data, person) {
   const theirs = spouse != null ? all[spouse] || {} : {};
   return {
     status, spouse, pending,
-    priorJoint: spouse != null && !!(mine.priorJoint ?? theirs.priorJoint),   // last year's return was joint too
+    // earlier years that were one joint return too (both spouses' figures for them are one figure)
+    jointYears: spouse != null ? [...new Set([...(mine.jointYears || []), ...(theirs.jointYears || [])].map(Number))] : [],
     children: Math.max(0, +(mine.children ?? theirs.children ?? 0) || 0), otherDeps: Math.max(0, +(mine.otherDeps ?? theirs.otherDeps ?? 0) || 0),
     local: Math.max(0, Math.min(0.2, (+(mine.local ?? theirs.local ?? 0) || 0))),
     // people on the return who are 65 or older: each person's own box, or "spouse is 65 or older" for a spouse who
@@ -476,12 +480,17 @@ export function usFormsFor({ state, status, hasBusiness, hasCapital, hasHome, ha
   const S = state ? usRatesFor(year).states?.[state] : null;
   // moved between states: a part-year return for each state that has an income tax
   if (states && states.length > 1) {
-    for (const c of states) { const T = usRatesFor(year).states?.[c]; if (T && T.type !== 'none') f.push([T.form || `${US_STATES[c]} return`, `${US_STATES[c]} part-year resident return (income earned while living there)`]); }
+    // (most states have a separate part-year form, so it's named generically rather than with the resident form)
+    for (const c of states) { const T = usRatesFor(year).states?.[c]; if (T && T.type !== 'none') f.push([`${US_STATES[c]} part-year return`, `For income earned while living in ${US_STATES[c]}: ${US_STATES[c]}'s part-year resident form, which is often not the resident one`]); }
   } else if (S && S.type !== 'none') f.push([S.form || `${US_STATES[state]} return`, `${US_STATES[state]} resident income tax return${S.type === 'flat' ? ' (one flat rate)' : ''}`]);
   const notes = [];
+  const lived = states && states.length > 1 ? states : state ? [state] : [];
   if (!state) notes.push('Set your state in Settings to see the state return.');
-  else if (S?.type === 'none') notes.push(`${US_STATES[state]} has no state income tax on wages or business profit, so there's no state income tax return.`);
-  if (S?.business) notes.push(S.business);
+  for (const c of lived) {
+    const T = usRatesFor(year).states?.[c];
+    if (T?.type === 'none') notes.push(lived.length > 1 ? `${US_STATES[c]} has no state income tax on wages or business profit, so there's no return for the time you lived there.` : `${US_STATES[c]} has no state income tax on wages or business profit, so there's no state income tax return.`);
+    if (T?.business) notes.push(T.business);
+  }
   if (hasBusiness) notes.push('Sales tax: if what you sell is taxable where your customers are, register with the state and collect it; services often aren\'t taxed. Sales tax you pay on business purchases is part of their cost.');
   return { forms: f, notes };
 }

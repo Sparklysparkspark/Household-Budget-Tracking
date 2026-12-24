@@ -1928,7 +1928,7 @@ const US_HINTS = {
   us_withheld: 'Federal income tax withheld (W-2 box 2) plus state income tax withheld (box 17). For this year, what you expect for the whole year. It counts toward what you owe and the estimated payments.',
   instalment: 'Estimated tax payments toward this year, to the IRS (Direct Pay, EFTPS) or your state. The payment due Jan 15 belongs to the year before.',
   residence: 'Add one for the state you lived in before the move (any date on or before Jan 1) and one for the day you moved. The estimate splits business income between the states.',
-  tax_owing: 'Last year\'s "total tax" from your Form 1040. Separate returns last year: one item each. A joint return last year: enter it once, and tick "Last year was a joint return too" in Settings. Paying at least that much this year (110% when last year\'s AGI was over $150,000) through withholding and estimated payments avoids a penalty. Leave the date blank.',
+  tax_owing: 'Last year\'s "total tax" from your Form 1040. Separate returns last year: one item each. A joint return last year: enter it once, and tick "(that year) was a joint return too" in Settings. Paying at least that much this year (110% when last year\'s AGI was over $150,000) through withholding and estimated payments avoids a penalty. Leave the date blank.',
   us_agi: 'Last year\'s adjusted gross income from your Form 1040 (one each if you filed separately; once for a joint return). It decides whether paying 100% or 110% of last year\'s tax is enough to avoid a penalty.',
   us_interest: 'Taxable interest from banks and bonds (1099-INT box 1). For this year, what you expect for the whole year. Interest from municipal bonds isn\'t taxed federally: leave it out.',
   us_dividends: 'Total ordinary dividends (1099-DIV box 1a). Add the qualified part as well, as its own item, so it gets the lower rate.',
@@ -2117,7 +2117,7 @@ function usNumbersCard(S, filer, scopeName) {
   const P = { by: {} };
   onReturn.forEach((id, n) => { for (const [k, v] of Object.entries(personalTax({ items: (d.taxItems || []).filter((i) => n === 0 || i.person != null), transactions: d.transactions, year: S.year, person: id }).by)) P.by[k] = (P.by[k] || 0) + v; });
   const RES = filer ? usResidence(d, filer.id, S.year) : null;
-  const forms = usFormsFor({ states: RES && RES.moved ? [...new Set([RES.moved.from, RES.moved.to].filter(Boolean))] : null, state: filer ? RES.state : null, status: F.status, year: S.year, hasBusiness: S.income > 0 || S.rows.length > 0, hasCapital: S.cca.length > 0, hasHome: S.home > 0, hasHealthIns: !!P.by.health_ins, hasChildren: F.children + F.otherDeps > 0, hasDonations: S.donations > 0 || S.donationReceipts.length > 0 || !!P.by.us_charity, by: P.by, estimate: filer ? taxPlan(d, { person: filer.id, year: S.year, asOf: localDay() })?.estimate : null });
+  const forms = usFormsFor({ states: RES && RES.states.length > 1 ? RES.states : null, state: filer ? RES.state : null, status: F.status, year: S.year, hasBusiness: S.income > 0 || S.rows.length > 0, hasCapital: S.cca.length > 0, hasHome: S.home > 0, hasHealthIns: !!P.by.health_ins, hasChildren: F.children + F.otherDeps > 0, hasDonations: S.donations > 0 || S.donationReceipts.length > 0 || !!P.by.us_charity, by: P.by, estimate: filer ? taxPlan(d, { person: filer.id, year: S.year, asOf: localDay() })?.estimate : null });
   const eq = S.cca[0];
   return `<div class="card no-print-controls ca-tax">
       <div class="section-title"><div><h2>Tax year ${S.year}: numbers to fill in${scopeName ? ` · ${esc(scopeName)}` : ''}</h2><p>For Schedule C (profit or loss from business) and your Form 1040. This organises your numbers; it isn't tax advice, so check the lines against the current form or with your tax preparer.</p></div></div>
@@ -2449,7 +2449,7 @@ function usFilingSettings() {
         <label class="field">Children under 17<input type="number" id="usKids" min="0" max="20" step="1" value="${F.children}"></label>
         <label class="field">Other dependents<input type="number" id="usDeps" min="0" max="20" step="1" value="${F.otherDeps}"></label>
         <label class="check"><input type="checkbox" id="usSenior" ${mine.senior ? 'checked' : ''}> I'm 65 or older (by Dec 31)</label>
-        ${F.spouse != null ? `<label class="check"><input type="checkbox" id="usPriorJoint" ${F.priorJoint ? 'checked' : ''}> Last year was a joint return too</label>` : ''}
+        ${F.spouse != null ? `<label class="check"><input type="checkbox" id="usPriorJoint" data-year="${new Date().getFullYear() - 1}" ${F.jointYears.includes(new Date().getFullYear() - 1) ? 'checked' : ''}> ${new Date().getFullYear() - 1} was a joint return too</label>` : ''}
         ${shown === 'married_joint' && F.spouse == null && F.pending == null ? `<label class="check"><input type="checkbox" id="usSpouseSenior" ${mine.spouseSenior ? 'checked' : ''}> My spouse is 65 or older</label>` : ''}
         <label class="field">Local income tax %<input type="number" id="usLocal" min="0" max="20" step="0.001" value="${F.local ? Math.round(F.local * 100000) / 1000 : ''}" placeholder="0"><small>City or county income tax, if yours has one (for example New York City, Philadelphia, Ohio cities, Maryland counties).</small></label>
       </div>
@@ -2619,7 +2619,7 @@ function renderSettings() {
   if ($('#usKids')) $('#usKids').onchange = (e) => usSave({ children: +e.target.value || 0 });
   if ($('#usDeps')) $('#usDeps').onchange = (e) => usSave({ otherDeps: +e.target.value || 0 });
   if ($('#usSenior')) $('#usSenior').onchange = (e) => usSave({ senior: e.target.checked });
-  if ($('#usPriorJoint')) $('#usPriorJoint').onchange = (e) => usSave({ priorJoint: e.target.checked });
+  if ($('#usPriorJoint')) $('#usPriorJoint').onchange = (e) => usSave({ jointYear: { year: +e.target.dataset.year, on: e.target.checked } });
   if ($('#usSpouseSenior')) $('#usSpouseSenior').onchange = (e) => usSave({ spouseSenior: e.target.checked });
   if ($('#usLocal')) $('#usLocal').onchange = (e) => usSave({ local: (+e.target.value || 0) / 100 });
   $('#shAdd').onclick = () => act(async () => { await post('/api/shares', { entity: $('#shEnt') ? +$('#shEnt').value : (d.entities || [])[0]?.id ?? null, category_id: +$('#shCat').value, pct: +$('#shPct').value, line: $('#shLine').value, from_date: $('#shFrom').value || null, to_date: $('#shTo').value || null }); await reload(); }, 'Saved');

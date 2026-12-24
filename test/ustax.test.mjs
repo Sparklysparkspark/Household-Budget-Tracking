@@ -324,3 +324,22 @@ test('both spouses on a joint return get the same state: the latest move by eith
   assert.equal(usStateFor(d, 1, 2026), 'TX');
   assert.equal(usStateFor(d, 2, 2026), 'TX');
 });
+
+import { usResidence } from '../public/ustax.js';
+
+test('last year\'s total: a few cents apart, or entered again with nobody attached, is still one figure', () => {
+  const amt = (i) => i.amount;
+  assert.equal(returnTotal([{ person: 1, amount: 8123 }, { person: 2, amount: 8123.45 }], amt), 8123.45);
+  assert.equal(returnTotal([{ person: 1, amount: 8000 }, { person: null, amount: 8000 }], amt), 8000);
+});
+
+test('a joint return\'s moves come from either spouse or nobody in particular, with the income split the same for both', () => {
+  const d = { users: [{ id: 1, province: 'NY' }, { id: 2, province: 'NY' }], transactions: [],
+    settings: { usTax: { 1: { status: 'married_joint', spouse: 2 }, 2: { status: 'married_joint', spouse: 1 } } },
+    taxItems: [{ id: 1, person: 2, year: 2026, kind: 'residence', date: '2026-01-01', province: 'NY' }, { id: 2, person: null, year: 2026, kind: 'residence', date: '2026-07-01', province: 'TX' }] };
+  const rows = [{ date: '2026-03-01', amount: 1000 }, { date: '2026-09-01', amount: 3000 }];
+  const a = usResidence(d, 1, 2026, rows), b = usResidence(d, 2, 2026, rows);
+  assert.equal(a.state, 'TX'); assert.deepEqual(a, b);
+  assert.equal(a.moved.to, 'TX');
+  assert.deepEqual(a.split.map((s) => [s.province, s.income]).sort(), [['NY', 1000], ['TX', 3000]]);
+});

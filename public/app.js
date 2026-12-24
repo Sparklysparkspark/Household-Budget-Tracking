@@ -1,7 +1,7 @@
 import { gstReturn, gstReg, ITC_RULES, lifeOf, guessLife, shopName, localDay, addDay, addMonths, esc, yearFraction, formsFor, PROVINCES, businessReport, taxSummary, personalTax, TAX_ITEM_KINDS, TAX_ITEM_KINDS_US, US_SIGNED_KINDS, taxKindLabel, T2125_LINES, US_STATES, regionName, scheduleCLine, usLineLabel, CCA_CLASSES, lineLabel, classLabel, splitGroceryBudget, buildModel, recurring, enrich, money, moneyIn, setHomeCurrency, MONTHS, flowPart } from './finance.js?v=25';
 import { priceObservations, priceBook, overpaid, storeSavings, unitShow, parseSize, prefKey, STAPLES, WEIGHED } from './prices.js?v=2';
 import { taxPlan, ratesFor, taxCountry } from './tax.js?v=9';
-import { STATUSES, statusLabel, usFiler, usRatesFor, usFormsFor, usStateFor } from './ustax.js?v=1';
+import { STATUSES, statusLabel, usFiler, usRatesFor, usFormsFor, usStateFor, usResidence } from './ustax.js?v=1';
 import { upcomingInstalments } from './instalments.js?v=4';
 import { loansToday, loanPayments, payMore, bestTarget, interestPaidIn } from './loans.js?v=3';
 import { incomeByYear, yearOverYear, LADDERS, percentileOf, describePercentile } from './compare.js?v=2';
@@ -2008,7 +2008,7 @@ function instalmentNote(filer, year) {
     : `you've paid enough to avoid interest. About <b>${up(x.share)}</b> more keeps the next April bill small`;
   return `<h3>Next tax instalment</h3>
         <p><b>${fmtDate(x.due)}</b>, toward ${x.year}: ${what}.</p>
-        <p class="meta">${(() => { const F = usFiler(state.data, filer.id); return F.spouse != null && F.spouse < filer.id && (state.data.entities || []).some((e) => e.owner === F.spouse) ? `On your joint return, the phone and desktop reminders go to ${esc(state.users.get(F.spouse) || 'your spouse')}.` : 'The phone and desktop apps remind you a week before.'; })()} Add each payment above as "Tax instalment paid to the CRA" so the amounts stay right. To avoid interest the app follows the CRA's rule (the smallest of its three ways of counting), using last year's tax from "Net tax owing" items or the app's own estimate.</p>`;
+        <p class="meta">The phone and desktop apps remind you a week before. Add each payment above as "Tax instalment paid to the CRA" so the amounts stay right. To avoid interest the app follows the CRA's rule (the smallest of its three ways of counting), using last year's tax from "Net tax owing" items or the app's own estimate.</p>`;
 }
 // estimated tax for the year, from the business numbers and personal items
 function taxCard(filer, year) {
@@ -2165,7 +2165,7 @@ function usInstalmentNote(filer) {
     : `you've paid enough to avoid a penalty. About <b>${up(x.share)}</b> more keeps next April's bill small`;
   return `<h3>Next estimated tax payment</h3>
         <p><b>${fmtDate(x.due)}</b>, toward ${x.year}: ${what}.</p>
-        <p class="meta">The phone and desktop apps remind you a week before. Add each payment above as "Estimated tax paid" so the amounts stay right. To avoid a penalty the app uses the smaller of 90% of this year's tax or 100% of last year's (110% above $150,000 of income), from "Total tax on last year's Form 1040" items or the app's own estimate. Most states with an income tax want estimated payments on the same dates.</p>`;
+        <p class="meta">${(() => { const F = usFiler(state.data, filer.id); return F.spouse != null && F.spouse < filer.id && (state.data.entities || []).some((e) => e.owner === F.spouse) ? `On your joint return, the phone and desktop reminders go to ${esc(state.users.get(F.spouse) || 'your spouse')}.` : 'The phone and desktop apps remind you a week before.'; })()} Add each payment above as "Estimated tax paid" so the amounts stay right. To avoid a penalty the app uses the smaller of 90% of this year's tax or 100% of last year's (110% above $150,000 of income), from "Total tax on last year's Form 1040" items or the app's own estimate. Most states with an income tax want estimated payments on the same dates.</p>`;
 }
 // estimated tax for the year (the whole return's, for a joint return)
 function usTaxCard(filer, year, p) {
@@ -2225,6 +2225,7 @@ function usChecklistCard(filer, year) {
   const biz = (d.entities || []).filter((e) => who.includes(e.owner)).map((e) => ({ e, S: taxSummary({ ...base, entity: e.id }) })).filter(({ S }) => S.income || S.rows.length || S.cca.length);
   const orphans = (d.entities || []).filter((e) => e.owner == null).map((e) => e.name);
   const P = personalTax({ items: d.taxItems || [], transactions: d.transactions, year, person: filer.id, incomeRows: biz.filter(({ e }) => e.owner === filer.id).flatMap(({ S }) => S.incomeRows) });
+  const RES = usResidence(d, filer.id, year);   // where the return lived: both spouses' moves
   // items with nobody attached count once for the return, not once per spouse
   const sumBy = (k) => who.reduce((a, id, n) => a + (personalTax({ items: (d.taxItems || []).filter((i) => n === 0 || i.person != null), transactions: d.transactions, year, person: id }).by[k] || 0), 0);
   const row = (label, value, hint = '') => `<tr><td class="left">${label}${hint ? `<div class="muted">${hint}</div>` : ''}</td><td class="nowrap">${value}</td></tr>`;
@@ -2236,7 +2237,7 @@ function usChecklistCard(filer, year) {
   parts.push(sec(++n, 'Profile', tbl([
     row('Filing status', `<b>${esc(statusLabel(F.status))}</b>${F.spouse != null ? ` with ${esc(state.users.get(F.spouse) || '')}` : ''}`),
     row('State of residence on December 31', usStateFor(d, filer.id, year) ? `<b>${esc(US_STATES[usStateFor(d, filer.id, year)])}</b>` : '<span class="muted">set your state in Settings</span>'),
-    P.moved ? row('Moved during the year?', `<b>Yes</b>, ${fmtDate(P.moved.date)}${P.moved.from ? ` from ${esc(regionName(P.moved.from))}` : ''}`, 'File a part-year return in each state.') : '',
+    RES.moved ? row('Moved during the year?', `<b>Yes</b>, ${fmtDate(RES.moved.date)}${RES.moved.from ? ` from ${esc(regionName(RES.moved.from))}` : ''}`, 'File a part-year return in each state.') : '',
     F.children || F.otherDeps ? row('Dependents', `${F.children} under 17${F.otherDeps ? `, ${F.otherDeps} other` : ''}`) : '',
   ])));
   if (sumBy('us_wages')) parts.push(sec(++n, 'Wages (W-2)', tbl([row('Wages, box 1', `<b>${m2(sumBy('us_wages'))}</b>`, 'Should match the W-2s; tax software imports them.'), sumBy('us_withheld') ? row('Income tax withheld', m2(sumBy('us_withheld'))) : ''])));

@@ -314,20 +314,36 @@ function computeUS(R, people, status, ded, children, otherDeps, studentInterest,
  * year) add up.
  */
 export function returnTotal(items, amt) {
-  const totals = [...new Set(items.map((i) => i.person ?? null))].map((p) => items.filter((i) => (i.person ?? null) === p).reduce((a, i) => a + amt(i), 0));
-  if (totals.length > 1 && totals.every((t) => Math.abs(t - totals[0]) < 0.005)) return totals[0];
-  return totals.reduce((a, t) => a + t, 0);
+  const parts = returnParts(items, amt);
+  return parts.same ? parts.joint : parts.people.reduce((a, x) => a + x.total, 0) + parts.nobody;
+}
+/** The pieces behind returnTotal: each person's total, the nobody-attached total, and whether it's one joint figure. */
+export function returnParts(items, amt) {
+  const ids = [...new Set(items.filter((i) => i.person != null).map((i) => i.person))];
+  const people = ids.map((id) => ({ person: id, total: items.filter((i) => i.person === id).reduce((a, i) => a + amt(i), 0) }));
+  const nobody = items.filter((i) => i.person == null).reduce((a, i) => a + amt(i), 0);
+  // the same joint total entered more than once (within a dollar), by either spouse or with nobody attached
+  const figures = [...people.map((x) => x.total), ...(nobody ? [nobody] : [])];
+  const same = figures.length > 1 && figures.every((t) => Math.abs(t - figures[0]) < 1);
+  return { people, nobody, same, joint: same ? Math.max(...figures) : null };
 }
 
 /** The state on someone's return on Dec 31: theirs (from a move, then Settings), or on a joint return their spouse's. */
-export function usStateFor(data, person, year) {
+export const usStateFor = (data, person, year) => usResidence(data, person, year).state;
+
+/**
+ * Where a return lived: { state (Dec 31), moved, split }. One answer for both spouses on a joint return: the moves
+ * either of them (or nobody in particular) recorded, then Settings, the lower id first. incomeRows ({ date, amount })
+ * are the return's business income, split by where they lived when it came in.
+ */
+export function usResidence(data, person, year, incomeRows = []) {
   const F = usFiler(data, person);
   const who = F.spouse != null ? [Math.min(person, F.spouse), Math.max(person, F.spouse)] : [person];
-  // the latest recorded move by anyone on the return, then Settings (the lower id first, so both spouses agree)
-  const moves = (data.taxItems || []).filter((i) => i.kind === 'residence' && who.includes(i.person) && i.date && i.date <= `${year}-12-31` && US_STATES[i.province]).sort((a, b) => a.date.localeCompare(b.date));
-  if (moves.length) return moves.at(-1).province;
-  for (const id of who) { const c = (data.users || []).find((u) => u.id === id)?.province; if (c && US_STATES[c]) return c; }
-  return null;
+  const items = (data.taxItems || []).filter((i) => i.kind === 'residence' && (i.person == null || who.includes(i.person)) && US_STATES[i.province]);
+  const R = personalTax({ items, transactions: data.transactions || [], year, person: null, incomeRows });
+  let state = R.provinceDec31 && US_STATES[R.provinceDec31] ? R.provinceDec31 : null;
+  if (!state) for (const id of who) { const c = (data.users || []).find((u) => u.id === id)?.province; if (c && US_STATES[c]) { state = c; break; } }
+  return { state, moved: R.moved, split: R.split };
 }
 
 /** One person's US filing settings: { status, spouse, children, otherDeps, local } (local as a rate, 0.01 = 1%). */
@@ -380,8 +396,9 @@ export function usTaxPlan(data, { person, year, asOf }) {
   const me = each[0];
   if (!each.some((x) => x.biz.length)) return null;
   const by = (k) => each.reduce((a, x) => a + (x.P.by[k] || 0), 0);
-  const state = usStateFor(data, person, year);
-  const split = me.P.split.map((s) => ({ state: s.province === '?' || !US_STATES[s.province] ? state : s.province, share: s.income })).filter((s) => s.state);
+  const R = usResidence(data, person, year, each.flatMap((x) => x.rows));
+  const state = R.state;
+  const split = R.split.map((s) => ({ state: s.province === '?' || !US_STATES[s.province] ? state : s.province, share: s.income })).filter((s) => s.state);
   const studentLoans = each.flatMap((x) => x.loans);
   const studentInterest = studentLoans.reduce((a, l) => a + l.expected, 0);
   const docs = (data.documents || []).filter((d) => d.kind === 'donation' && (d.date || '').startsWith(String(year)) && (d.person == null || who.includes(d.person)));

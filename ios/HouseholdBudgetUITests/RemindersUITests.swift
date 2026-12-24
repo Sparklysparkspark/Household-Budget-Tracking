@@ -9,6 +9,8 @@ final class RemindersUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-demo", "NO", "-serverURL", "", "-userName", ""]
         app.launch()
+        app.buttons["Connect to my own computer"].firstMatch.tap()
+        app.buttons["Sign in with an address and password instead"].tap()
         let address = app.textFields["Server address"]
         XCTAssertTrue(address.waitForExistence(timeout: 10))
         address.tap(); address.typeText(server)

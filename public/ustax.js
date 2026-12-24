@@ -358,7 +358,9 @@ export function usResidence(data, person, year, incomeRows = []) {
   // every state lived in during the year: the one in effect on Jan 1, then each move in the year
   const atStart = items.filter((i) => i.date <= `${year}-01-01`).at(-1)?.province;
   const states = [...new Set([atStart, ...items.filter((i) => i.date > `${year}-01-01` && i.date <= `${year}-12-31`).map((i) => i.province)].filter(Boolean))];
-  return { state, moved, unknownBefore, states, split: [...byState].map(([province, income]) => ({ province, income })) };
+  // each state with the date they started living there in the year (null: from Jan 1)
+  const livedIn = [...(atStart ? [{ state: atStart, from: null }] : []), ...items.filter((i) => i.date > `${year}-01-01` && i.date <= `${year}-12-31`).map((i) => ({ state: i.province, from: i.date }))];
+  return { state, moved, unknownBefore, states, livedIn, split: [...byState].map(([province, income]) => ({ province, income })) };
 }
 
 /** One person's US filing settings: { status, spouse, children, otherDeps, local } (local as a rate, 0.01 = 1%). */

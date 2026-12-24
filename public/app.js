@@ -1952,7 +1952,9 @@ function personalCard(filer, year) {
   const tx = new Map(d.transactions.map((t) => [t.id, t]));
   const yearTx = d.transactions.filter((t) => t.kind === 'expense' && t.date.startsWith(String(year))).sort((a, b) => b.date.localeCompare(a.date));
   const docs = (d.documents || []).slice().sort((a, b) => (b.date || '').localeCompare(a.date || ''));
-  const us = isUS(), KINDS = us ? TAX_ITEM_KINDS_US : TAX_ITEM_KINDS;
+  const us = isUS(), KINDS0 = us ? TAX_ITEM_KINDS_US : TAX_ITEM_KINDS;
+  // an item from the other country's list keeps its kind when edited (it isn't silently turned into the first option)
+  const KINDS = ed && !KINDS0.some(([k]) => k === ed.kind) ? [...KINDS0, [ed.kind, taxKindLabel(ed.kind, !us)]] : KINDS0;
   const val = (i) => (i.kind === 'residence' ? `${regionName(i.province)}` : m2(i.amount ?? tx.get(i.tx_id)?.amount ?? 0));
   const detail = (i) => [i.kind === 'moving_vehicle' && i.km ? `${i.km} km × $${i.rate}/km` : '', i.tx_id && tx.get(i.tx_id) ? `from ${esc(tx.get(i.tx_id).description)}` : '', esc(i.note)].filter(Boolean).join(' · ');
   const doc = (id) => docs.find((x) => x.id === id);
@@ -1965,7 +1967,7 @@ function personalCard(filer, year) {
       <div class="form-grid asset-form">
         <label class="field">What it is<select id="tiKind">${KINDS.map(([k, l]) => `<option value="${k}" ${k === kind ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>
         <label class="field">Date<input type="date" id="tiDate" value="${ed?.date || ''}"></label>
-        ${kind === 'residence' ? `<label class="field">${us ? 'State' : 'Province'}<select id="tiProv">${Object.entries(regions()).map(([p, n]) => `<option value="${p}" ${(ed?.province || state.data.users.find((u) => u.id === filer.id)?.province || (us ? '' : 'BC')) === p ? 'selected' : ''}>${n}</option>`).join('')}</select></label>`
+        ${kind === 'residence' ? `<label class="field">${us ? 'State' : 'Province'}<select id="tiProv">${(() => { const cur = ed?.province || state.data.users.find((u) => u.id === filer.id)?.province || (us ? '' : 'BC'); const R = regions(); return `${R[cur] ? '' : `<option value="" selected>${us ? 'Pick a state' : 'Pick a province'}</option>`}${Object.entries(R).map(([p, n]) => `<option value="${p}" ${cur === p ? 'selected' : ''}>${n}</option>`).join('')}`; })()}</select></label>`
           : kind === 'moving_vehicle' ? `<label class="field">Distance (km)<input type="number" id="tiKm" min="0" step="1" value="${ed?.km ?? ''}"></label><label class="field">CRA rate per km<input type="number" id="tiRate" min="0" step="0.005" value="${ed?.rate ?? ''}" placeholder="from canada.ca"></label>`
           : `<label class="field">Amount<input type="number" id="tiAmt" ${US_SIGNED_KINDS.includes(kind) ? '' : 'min="0"'} step="0.01" value="${ed?.tx_id && !ed.amount ? '' : ed?.amount ?? ''}" placeholder="or pick a transaction"></label>
              <label class="field">Or from a transaction<select id="tiTx"><option value="">None</option>${yearTx.map((t) => `<option value="${t.id}" ${ed?.tx_id === t.id ? 'selected' : ''}>${fmtDate(t.date, { month: 'short', day: 'numeric' })} · ${esc(t.description.slice(0, 40))} · ${m2(t.amount)}</option>`).join('')}</select></label>`}
@@ -2117,7 +2119,7 @@ function usNumbersCard(S, filer, scopeName) {
   const P = { by: {} };
   onReturn.forEach((id, n) => { for (const [k, v] of Object.entries(personalTax({ items: (d.taxItems || []).filter((i) => n === 0 || i.person != null), transactions: d.transactions, year: S.year, person: id }).by)) P.by[k] = (P.by[k] || 0) + v; });
   const RES = filer ? usResidence(d, filer.id, S.year) : null;
-  const forms = usFormsFor({ states: RES && RES.states.length > 1 ? RES.states : null, state: filer ? RES.state : null, status: F.status, year: S.year, hasBusiness: S.income > 0 || S.rows.length > 0, hasCapital: S.cca.length > 0, hasHome: S.home > 0, hasHealthIns: !!P.by.health_ins, hasChildren: F.children + F.otherDeps > 0, hasDonations: S.donations > 0 || S.donationReceipts.length > 0 || !!P.by.us_charity, by: P.by, estimate: filer ? taxPlan(d, { person: filer.id, year: S.year, asOf: localDay() })?.estimate : null });
+  const forms = usFormsFor({ states: RES && RES.states.length > 1 ? RES.states : null, state: filer ? RES.state : null, status: F.status, year: S.year, hasBusiness: S.income > 0 || S.rows.length > 0, hasCapital: S.cca.length > 0, hasHome: S.home > 0, hasHealthIns: !!P.by.health_ins, hasChildren: F.children + F.otherDeps > 0, hasDonations: S.donations > 0 || S.donationReceipts.length > 0 || !!P.by.us_charity, by: P.by, estimate: filer ? taxPlans(S.year).find((x) => x.person === filer.id || x.spouse === filer.id)?.estimate : null });
   const eq = S.cca[0];
   return `<div class="card no-print-controls ca-tax">
       <div class="section-title"><div><h2>Tax year ${S.year}: numbers to fill in${scopeName ? ` · ${esc(scopeName)}` : ''}</h2><p>For Schedule C (profit or loss from business) and your Form 1040. This organises your numbers; it isn't tax advice, so check the lines against the current form or with your tax preparer.</p></div></div>
@@ -2241,7 +2243,7 @@ function usChecklistCard(filer, year) {
   parts.push(sec(++n, 'Profile', tbl([
     row('Filing status', `<b>${esc(statusLabel(F.status))}</b>${F.spouse != null ? ` with ${esc(state.users.get(F.spouse) || '')}` : ''}`),
     row('State of residence on December 31', usStateFor(d, filer.id, year) ? `<b>${esc(US_STATES[usStateFor(d, filer.id, year)])}</b>` : '<span class="muted">set your state in Settings</span>'),
-    RES.moved ? row('Moved during the year?', `<b>Yes</b>, ${fmtDate(RES.moved.date)}${RES.moved.from ? ` from ${esc(regionName(RES.moved.from))}` : ' (add a "Moved to a state" item for where you lived before, dated on or before Jan 1)'}`, 'File a part-year return in each state.') : '',
+    RES.moved ? row('Moved during the year?', `<b>Yes</b>: ${RES.livedIn.map((x) => `${esc(regionName(x.state))} ${x.from ? `from ${fmtDate(x.from)}` : 'from Jan 1'}`).join(', ')}${RES.unknownBefore ? ' (add a "Moved to a state" item for where you lived before, dated on or before Jan 1)' : ''}`, 'File a part-year return in each state.') : '',
     F.children || F.otherDeps ? row('Dependents', `${F.children} under 17${F.otherDeps ? `, ${F.otherDeps} other` : ''}`) : '',
   ])));
   if (sumBy('us_wages')) parts.push(sec(++n, 'Wages (W-2)', tbl([row('Wages, box 1', `<b>${m2(sumBy('us_wages'))}</b>`, 'Should match the W-2s; tax software imports them.'), sumBy('us_withheld') ? row('Income tax withheld', m2(sumBy('us_withheld'))) : ''])));
@@ -2449,7 +2451,7 @@ function usFilingSettings() {
         <label class="field">Children under 17<input type="number" id="usKids" min="0" max="20" step="1" value="${F.children}"></label>
         <label class="field">Other dependents<input type="number" id="usDeps" min="0" max="20" step="1" value="${F.otherDeps}"></label>
         <label class="check"><input type="checkbox" id="usSenior" ${mine.senior ? 'checked' : ''}> I'm 65 or older (by Dec 31)</label>
-        ${F.spouse != null ? `<label class="check"><input type="checkbox" id="usPriorJoint" data-year="${new Date().getFullYear() - 1}" ${F.jointYears.includes(new Date().getFullYear() - 1) ? 'checked' : ''}> ${new Date().getFullYear() - 1} was a joint return too</label>` : ''}
+        ${F.spouse != null ? [2, 1].map((back) => { const y = new Date().getFullYear() - back; return `<label class="check"><input type="checkbox" class="usJointYear" data-year="${y}" ${F.jointYears.includes(y) ? 'checked' : ''}> ${y} was a joint return too</label>`; }).join('') : ''}
         ${shown === 'married_joint' && F.spouse == null && F.pending == null ? `<label class="check"><input type="checkbox" id="usSpouseSenior" ${mine.spouseSenior ? 'checked' : ''}> My spouse is 65 or older</label>` : ''}
         <label class="field">Local income tax %<input type="number" id="usLocal" min="0" max="20" step="0.001" value="${F.local ? Math.round(F.local * 100000) / 1000 : ''}" placeholder="0"><small>City or county income tax, if yours has one (for example New York City, Philadelphia, Ohio cities, Maryland counties).</small></label>
       </div>
@@ -2619,7 +2621,7 @@ function renderSettings() {
   if ($('#usKids')) $('#usKids').onchange = (e) => usSave({ children: +e.target.value || 0 });
   if ($('#usDeps')) $('#usDeps').onchange = (e) => usSave({ otherDeps: +e.target.value || 0 });
   if ($('#usSenior')) $('#usSenior').onchange = (e) => usSave({ senior: e.target.checked });
-  if ($('#usPriorJoint')) $('#usPriorJoint').onchange = (e) => usSave({ jointYear: { year: +e.target.dataset.year, on: e.target.checked } });
+  $$('.usJointYear').forEach((c) => (c.onchange = (e) => usSave({ jointYear: { year: +e.target.dataset.year, on: e.target.checked } })));
   if ($('#usSpouseSenior')) $('#usSpouseSenior').onchange = (e) => usSave({ spouseSenior: e.target.checked });
   if ($('#usLocal')) $('#usLocal').onchange = (e) => usSave({ local: (+e.target.value || 0) / 100 });
   $('#shAdd').onclick = () => act(async () => { await post('/api/shares', { entity: $('#shEnt') ? +$('#shEnt').value : (d.entities || [])[0]?.id ?? null, category_id: +$('#shCat').value, pct: +$('#shPct').value, line: $('#shLine').value, from_date: $('#shFrom').value || null, to_date: $('#shTo').value || null }); await reload(); }, 'Saved');

@@ -375,6 +375,7 @@ test('a part-year move lists every state lived in that year, with generic part-y
     { id: 1, person: 1, kind: 'residence', date: '2025-05-01', province: 'NY' }, { id: 2, person: 1, kind: 'residence', date: '2026-03-01', province: 'NJ' }, { id: 3, person: 1, kind: 'residence', date: '2026-09-01', province: 'TX' }] };
   const R = usResidence(d, 1, 2026);
   assert.deepEqual(R.states, ['NY', 'NJ', 'TX']);
+  assert.deepEqual(R.livedIn, [{ state: 'NY', from: null }, { state: 'NJ', from: '2026-03-01' }, { state: 'TX', from: '2026-09-01' }]);
   const F = usFormsFor({ state: 'TX', states: R.states, status: 'single', year: 2026 });
   const names = F.forms.map((x) => x[0]);
   assert.ok(names.includes('New York part-year return') && names.includes('New Jersey part-year return'));

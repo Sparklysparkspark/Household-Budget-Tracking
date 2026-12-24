@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		07109E450264BE0F189F2FF0 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = ACBBE034A16CE78A2950B877 /* Assets.xcassets */; };
+		171F236775DB12A0FC524F44 /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF76C73BBE05E4A1B870C7E4 /* Theme.swift */; };
 		1EB722681657429CE9CEE2E7 /* ReviewView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B537C87E1390FADC98E8D64C /* ReviewView.swift */; };
 		24B325F6A9AD1A344748D41D /* ExpenseForm.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB58DD7026ED8F1BBCEF69B2 /* ExpenseForm.swift */; };
 		2CB103FFAC496E738FDFD416 /* BudgetView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A4D351D1A5CC70176082D5EB /* BudgetView.swift */; };
@@ -81,6 +82,7 @@
 		B6E16ED0726EB068DB2B2742 /* App.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App.swift; sourceTree = "<group>"; };
 		BC6A480CC3E650D7DF7F179D /* Signing.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Signing.xcconfig; sourceTree = "<group>"; };
 		C5048F7C8C2311DA47AEB482 /* Demo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Demo.swift; sourceTree = "<group>"; };
+		DF76C73BBE05E4A1B870C7E4 /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
 		F8584A7E806406F1C8A6FDA3 /* ReceiptParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReceiptParser.swift; sourceTree = "<group>"; };
 		FA323AABD2D78CC4FB50E359 /* ConnectionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectionTests.swift; sourceTree = "<group>"; };
 		FB58DD7026ED8F1BBCEF69B2 /* ExpenseForm.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExpenseForm.swift; sourceTree = "<group>"; };
@@ -148,6 +150,7 @@
 				F8584A7E806406F1C8A6FDA3 /* ReceiptParser.swift */,
 				4303536D4828CABBD7015FD8 /* Reminders.swift */,
 				B537C87E1390FADC98E8D64C /* ReviewView.swift */,
+				DF76C73BBE05E4A1B870C7E4 /* Theme.swift */,
 				64B35AA0E8A52B4E001660C7 /* Demo */,
 			);
 			path = HouseholdBudget;
@@ -338,6 +341,7 @@
 				52B9AACA0D37B1544BE7C57B /* ReceiptParser.swift in Sources */,
 				49218DD0D0E613C69A10B12E /* Reminders.swift in Sources */,
 				1EB722681657429CE9CEE2E7 /* ReviewView.swift in Sources */,
+				171F236775DB12A0FC524F44 /* Theme.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

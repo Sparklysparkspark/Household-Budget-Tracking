@@ -150,13 +150,8 @@ struct AccountMenu: View {
     @State private var confirmSignOut = false
     var body: some View {
         Menu {
-            Text(api.demo ? "Trying the demo" : api.hosted ? "\(api.userName ?? "") · hosted service" : "Signed in as \(api.userName ?? "")")
+            Text(api.demo ? "Trying the demo" : api.hosted ? "\(api.userName ?? "") · householdbudget.app" : "Signed in as \(api.userName ?? "")")
             if !api.demo && !api.hosted { Button { addresses = true } label: { Label("Server addresses", systemImage: "network") } }
-            if Api.offerArabic && !api.demo {
-                Toggle(isOn: Binding(get: { Api.readArabic }, set: { UserDefaults.standard.set($0, forKey: "readArabic") })) {
-                    Label("Read Arabic receipts", systemImage: "character.book.closed")
-                }
-            }
             if api.hosted, let s = Hosted.session, let url = URL(string: s.service + "/account.html#delete") {
                 // the account page on the service's website: signed in there, deleting asks for the password again
                 Link(destination: url) { Label("Manage or delete account", systemImage: "person.crop.circle.badge.xmark") }

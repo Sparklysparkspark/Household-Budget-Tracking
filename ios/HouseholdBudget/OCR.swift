@@ -5,23 +5,48 @@ import Vision
 enum OCR {
     /// Lines of text, top to bottom. Words at the same height are joined, so
     /// "BANANAS" on the left and "1.82" on the right become one line.
+    /// Arabic is read automatically: a receipt is read the usual way (English and French) first, and
+    /// read again with Arabic (iOS 18 and later) when much of it didn't read or no total was found.
+    /// The two can't be read in one pass, since Arabic replaces French. Whichever result found a total
+    /// and more items wins. People who pay in a currency where receipts are often in Arabic get the
+    /// Arabic reading first.
     static func lines(in image: UIImage) async throws -> [String] {
         guard let cg = image.cgImage else { return [] }
+        let o = image.cgOrientation
+        let usual = ["en-US", "fr-CA"], arabic = ["ar-SA", "en-US"]
+        guard arabicAvailable else { return group(try read(cg, o, usual).map { ($0.box, $0.text) }) }
+        let firstLangs = Api.arabicCurrency ? arabic : usual
+        let first = try read(cg, o, firstLangs)
+        let firstLines = group(first.map { ($0.box, $0.text) })
+        let firstParsed = ReceiptParser.parse(lines: firstLines)
+        let weak = first.isEmpty ? 1.0 : Double(first.filter { $0.confidence < 0.4 }.count) / Double(first.count)
+        guard firstParsed.total == nil || weak > 0.25 else { return firstLines }
+        let second = try read(cg, o, firstLangs == usual ? arabic : usual)
+        let secondLines = group(second.map { ($0.box, $0.text) })
+        return better(secondLines, than: firstLines, ReceiptParser.parse(lines: secondLines), firstParsed) ? secondLines : firstLines
+    }
+
+    /// Prefer the reading that found a total, then the one with more items.
+    static func better(_ a: [String], than b: [String], _ pa: ParsedReceipt, _ pb: ParsedReceipt) -> Bool {
+        if (pa.total != nil) != (pb.total != nil) { return pa.total != nil }
+        return pa.items.count > pb.items.count
+    }
+
+    static var arabicAvailable: Bool {
+        let r = VNRecognizeTextRequest(); r.recognitionLevel = .accurate
+        return (try? r.supportedRecognitionLanguages())?.contains("ar-SA") ?? false
+    }
+
+    private static func read(_ cg: CGImage, _ orientation: CGImagePropertyOrientation, _ langs: [String]) throws -> [(box: CGRect, text: String, confidence: Float)] {
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
         request.usesLanguageCorrection = false // item codes and abbreviations aren't words
-        request.recognitionLanguages = ["en-US", "fr-CA"]
-        // Arabic (iOS 18 and later) is read alongside English: receipts there are often in both
-        if Api.readArabic, let langs = try? request.supportedRecognitionLanguages(), langs.contains("ar-SA") {
-            request.recognitionLanguages = ["ar-SA", "en-US"]
+        request.recognitionLanguages = langs
+        try VNImageRequestHandler(cgImage: cg, orientation: orientation).perform([request])
+        return (request.results ?? []).compactMap { o in
+            guard let t = o.topCandidates(1).first else { return nil }
+            return (o.boundingBox, t.string, t.confidence)
         }
-        let handler = VNImageRequestHandler(cgImage: cg, orientation: image.cgOrientation)
-        try handler.perform([request])
-        let obs = (request.results ?? []).compactMap { o -> (box: CGRect, text: String)? in
-            guard let t = o.topCandidates(1).first?.string else { return nil }
-            return (o.boundingBox, t)
-        }
-        return group(obs)
     }
 
     /// Vision boxes are 0...1 with y measured from the bottom.

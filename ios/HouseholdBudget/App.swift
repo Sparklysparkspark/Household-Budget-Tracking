@@ -50,27 +50,61 @@ struct RootView: View {
 }
 
 // The first screen: three ways in, each on its own page, so no one thinks every field is needed.
+// It wears the website's look, and says what each way is in plain words.
 struct LoginView: View {
     @EnvironmentObject var api: Api
     var body: some View {
         NavigationStack {
-            List {
-                Section {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    Logo(size: 60).padding(.top, 28)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Household Budget").font(Theme.title(.largeTitle)).foregroundStyle(Theme.ink)
+                            .accessibilityAddTraits(.isHeader)
+                        Text("A household budget you keep yourself.").font(.body).foregroundStyle(Theme.ink2)
+                    }
+                    .padding(.bottom, 14)
+                    Text("How do you want to start?").font(Theme.title(.title3)).foregroundStyle(Theme.ink)
+                        .accessibilityAddTraits(.isHeader)
                     NavigationLink { HostedLoginView() } label: {
-                        Choice(icon: "icloud", title: "Sign in to the hosted service", detail: "Your household's budget is shared through householdbudget.app.")
+                        Card(Choice(icon: "person.crop.circle", title: "Sign in with your account",
+                                    detail: "If you signed up at householdbudget.app, use the same email and password."), chevron: true)
                     }
                     NavigationLink { OwnServerLoginView() } label: {
-                        Choice(icon: "desktopcomputer", title: "Connect to my own computer", detail: "The budget runs on your Mac, Windows or Linux computer, or a home server.")
+                        Card(Choice(icon: "desktopcomputer", title: "Connect to my own computer",
+                                    detail: "If the budget runs on your Mac, PC or home server. No account needed."), chevron: true)
                     }
-                } header: { Text("Where is your budget kept?") }
-                Section {
                     Button { api.startDemo() } label: {
-                        Choice(icon: "sparkles", title: "Try the demo", detail: "A made-up household's budget, to see what the app does. Nothing you do in it is saved.")
+                        Card(Choice(icon: "sparkles", title: "Try the demo",
+                                    detail: "Look around a made-up household's budget. Nothing you do in it is saved."), chevron: false)
                     }
-                } header: { Text("Just looking?") }
+                    .padding(.top, 10)
+                }
+                .buttonStyle(.plain)
+                .padding(.horizontal, 20).padding(.bottom, 30)
             }
-            .navigationTitle("Budget")
+            .background(Theme.paper)
+            .tint(Theme.blue)
+            .toolbar(.hidden, for: .navigationBar)
         }
+    }
+}
+
+/// A choice on the first screen, on a card like the website's.
+private struct Card: View {
+    let choice: Choice, chevron: Bool
+    init(_ choice: Choice, chevron: Bool) { self.choice = choice; self.chevron = chevron }
+    var body: some View {
+        HStack {
+            choice
+            Spacer(minLength: 8)
+            if chevron { Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Theme.ink3).accessibilityHidden(true) }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Theme.rule))
+        .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 }
 
@@ -78,13 +112,12 @@ private struct Choice: View {
     let icon: String, title: String, detail: String
     var body: some View {
         HStack(alignment: .top, spacing: 14) {
-            Image(systemName: icon).font(.title2).foregroundStyle(.tint).frame(width: 32)
+            Image(systemName: icon).font(.title2).foregroundStyle(Theme.blue).frame(width: 32)
             VStack(alignment: .leading, spacing: 3) {
-                Text(title).font(.headline).foregroundStyle(Color(uiColor: .label))
-                Text(detail).font(.subheadline).foregroundStyle(Color(uiColor: .secondaryLabel))   // (plain grey: .secondary inside a button is faded tint)
+                Text(title).font(.headline).foregroundStyle(Theme.ink)
+                Text(detail).font(.subheadline).foregroundStyle(Theme.ink3).fixedSize(horizontal: false, vertical: true)
             }
         }
-        .padding(.vertical, 6)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(title).accessibilityHint(detail)
     }
@@ -133,6 +166,7 @@ struct OwnServerLoginView: View {
                 }
             }
         }
+        .themedForm()
         .navigationTitle("Your own computer")
         .navigationBarTitleDisplayMode(.inline)
         .sheet(isPresented: $pairing) { PairView() }
@@ -152,7 +186,7 @@ struct HostedLoginView: View {
                 Section {
                     TextField("Email", text: $email).textContentType(.username).keyboardType(.emailAddress).textInputAutocapitalization(.never).autocorrectionDisabled()
                     SecureField("Password", text: $password).textContentType(.password)
-                } header: { Text("Your account") } footer: { Text("The email and password you use on the website.") }
+                } header: { Text("Your account") } footer: { Text("The email and password you signed up with at householdbudget.app.") }
                 if let error { Section { Text(error).foregroundStyle(.red) } }
                 Section {
                     Button(busy ? "Signing in…" : "Sign in") {
@@ -166,7 +200,8 @@ struct HostedLoginView: View {
                     }.disabled(busy || service.isEmpty || email.isEmpty || password.isEmpty)
                 }
         }
-            .navigationTitle("Hosted service")
+            .themedForm()
+            .navigationTitle("Sign in")
             .navigationBarTitleDisplayMode(.inline)
     }
 }

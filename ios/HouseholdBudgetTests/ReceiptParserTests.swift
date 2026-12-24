@@ -30,6 +30,37 @@ final class ReceiptParserTests: XCTestCase {
         XCTAssertTrue(ReceiptParser.hasArabic(r.items[0].name))
     }
 
+    /// Arabic is read without any switch: a receipt in Arabic, scanned by someone who pays in dollars,
+    /// still comes out with its total and items (the second reading, with Arabic, wins).
+    func testArabicReadAutomatically() async throws {
+        guard OCR.arabicAvailable else { throw XCTSkip("Arabic text reading needs iOS 18") }
+        let saved = UserDefaults.standard.string(forKey: "myCurrency")
+        UserDefaults.standard.set("CAD", forKey: "myCurrency")
+        defer { UserDefaults.standard.set(saved, forKey: "myCurrency") }
+        let lines = ["كارفور", "Carrefour", "٤٥٫٥٠  خبز بلدي", "١٢٠٫٠٠  جبنة رومي", "١٬٢٥٠٫٠٠  زيت زيتون", "الإجمالي  ١٬٤١٥٫٥٠"]
+        let size = CGSize(width: 900, height: 120 + lines.count * 90)
+        let img = UIGraphicsImageRenderer(size: size).image { ctx in
+            UIColor.white.setFill(); ctx.fill(CGRect(origin: .zero, size: size))
+            let style = NSMutableParagraphStyle(); style.alignment = .right; style.baseWritingDirection = .rightToLeft
+            for (n, l) in lines.enumerated() {
+                (l as NSString).draw(in: CGRect(x: 40, y: 60 + n * 90, width: 820, height: 80),
+                                     withAttributes: [.font: UIFont.systemFont(ofSize: 48), .foregroundColor: UIColor.black, .paragraphStyle: style])
+            }
+        }
+        let read = try await OCR.lines(in: img)
+        let r = ReceiptParser.parse(lines: read)
+        XCTAssertEqual(r.total, 1415.50, "read: \(read)")
+        XCTAssertGreaterThanOrEqual(r.items.count, 2)
+        XCTAssertTrue(r.items.contains { ReceiptParser.hasArabic($0.name) })
+    }
+
+    func testDecimalMarkIsTheLastOne() {
+        XCTAssertEqual(ReceiptParser.price(in: "PAIN 12,99")?.0, 12.99)
+        XCTAssertEqual(ReceiptParser.price(in: "TOTAL 1.250,00")?.0, 1250.00)
+        // an Arabic receipt's decimal mark (٫) read as a comma
+        XCTAssertEqual(ReceiptParser.parse(lines: ["١٢٠,٠٠ جبنة رومي", "الإجمالي ١,٤١٥,٥٠"]).total, 1415.50)
+    }
+
     func testArabicDigitsOnly() {
         XCTAssertEqual(ReceiptParser.normalize("المجموع ٩٩٫٩٩"), "المجموع 99.99")
         XCTAssertEqual(ReceiptParser.normalize("MILK 12.99"), "MILK 12.99") // English lines are left alone

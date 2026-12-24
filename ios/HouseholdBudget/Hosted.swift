@@ -116,7 +116,7 @@ enum Hosted {
     /// Send a receipt (the JSON the app would post to its own server): the photo as an encrypted blob, the rest as
     /// an encrypted action for the household's computers. Throws when the service can't be reached, so it stays queued.
     static func sendReceipt(_ body: Data) async throws {
-        guard let s = session, let key = Data(base64Encoded: s.key) else { throw Failure.message("Not signed in to the hosted service.") }
+        guard let s = session, let key = Data(base64Encoded: s.key) else { throw Failure.message("You're not signed in. Sign in again with your householdbudget.app account.") }
         guard var receipt = try JSONSerialization.jsonObject(with: body) as? [String: Any] else { return }
         var imageSha: String? = nil
         if let b64 = receipt.removeValue(forKey: "image") as? String, let photo = Data(base64Encoded: b64) {

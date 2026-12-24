@@ -325,17 +325,10 @@ final class Api: ObservableObject {
     /// The budget's currency, and the one this person usually pays in (both set on the website, learned at sign-in).
     nonisolated static var homeCurrency: String { UserDefaults.standard.string(forKey: "homeCurrency") ?? "CAD" }
     nonisolated static var myCurrency: String { UserDefaults.standard.string(forKey: "myCurrency") ?? homeCurrency }
-    /// Read Arabic on receipts. Off unless turned on, or this person usually pays in a currency where receipts are often in Arabic.
-    nonisolated static var readArabic: Bool {
-        if let v = UserDefaults.standard.object(forKey: "readArabic") as? Bool { return v }
-        return arabicCurrency
-    }
-    /// This person usually pays in a currency where receipts are often in Arabic.
+    /// This person usually pays in a currency where receipts are often in Arabic: their receipts are read with Arabic first.
     nonisolated static var arabicCurrency: Bool {
         ["EGP", "SAR", "AED", "QAR", "KWD", "BHD", "OMR", "JOD", "LBP", "MAD", "DZD", "TND", "IQD", "SYP", "YER", "LYD", "SDG"].contains(myCurrency)
     }
-    /// The Arabic switch is only shown to people it's for: those currencies, or someone who turned it on.
-    nonisolated static var offerArabic: Bool { arabicCurrency || UserDefaults.standard.bool(forKey: "readArabic") }
 
     func checkSession() async {
         if demo { userName = "Alex (demo)"; link = .online; return }

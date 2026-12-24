@@ -33,8 +33,7 @@ Tick "Sign-in required" and give:
   Copy it with `security find-generic-password -a production -s household-budget-appreview -w | pbcopy`.
 
 The account is on the live service, its household is set free for life (so it never pauses), and it holds the
-same made-up demo budget as "Try the demo". To sign in: on the first screen tap **Sign in to the hosted
-service**, leave the service address as it is, and type the email and password.
+same made-up demo budget as "Try the demo". To sign in: on the first screen tap **Sign in with your account** and type the email and password.
 
 ## App Privacy answers ("nutrition label")
 
@@ -65,7 +64,7 @@ only lets you leave out data you can't access.
 > subscribe to on our website from a computer; the iPhone app is a free companion to it (guideline 3.1.3(f)).
 > The app shows no prices, purchase buttons or links to buy.
 >
-> A review account is provided in Sign-in Information: tap "Sign in to the hosted service" and enter it. Its
+> A review account is provided in Sign-in Information: tap "Sign in with your account" and enter it. Its
 > household holds made-up demo data only.
 
 ## Age rating and category

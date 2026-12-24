@@ -66,7 +66,7 @@ enum ReceiptParser {
         var s = String(t).replacingOccurrences(of: #"(?<![\x{0600}-\x{06FF}])(ج\.?\s?م\.?|جنيه|ر\.?\s?س\.?|د\.?\s?إ\.?)(?![\x{0600}-\x{06FF}])|\bL\.E\.?|\bEGP\b"#, with: " ", options: .regularExpression)
         s = s.trimmingCharacters(in: .whitespaces)
         if hasArabic(s), price(in: s) == nil,
-           let m = s.range(of: #"^-?(\d{1,3}(?:,\d{3})+\.\d{2}|\d{1,5}[.,]\d{2})(?=\s)"#, options: .regularExpression) {
+           let m = s.range(of: #"^-?(\d{1,3}(?:[.,]\d{3})+[.,]\d{2}|\d{1,5}[.,]\d{2})(?=\s)"#, options: .regularExpression) {
             s = String(s[m.upperBound...]).trimmingCharacters(in: .whitespaces) + "  " + s[m]
         }
         return s
@@ -79,7 +79,7 @@ enum ReceiptParser {
                            "thank you", "items sold", "number of items", "you saved", "total savings", "refund", "trans", "ref #",
                            "aid:", "tvr", "pin verified", "customer copy", "merchant", "amount", "pump", "litre", "price/l"]
 
-    static let priceAtEnd = try! NSRegularExpression(pattern: #"(-?)\$?\s?(\d{1,3}(?:,\d{3})+\.\d{2}|\d{1,5}[.,]\d{2})\s*(-)?\s*(?:[A-Z*]{1,3})?\s*$"#)
+    static let priceAtEnd = try! NSRegularExpression(pattern: #"(-?)\$?\s?(\d{1,3}(?:[.,]\d{3})+[.,]\d{2}|\d{1,5}[.,]\d{2})\s*(-)?\s*(?:[A-Z*]{1,3})?\s*$"#)
     static let weighLine = try! NSRegularExpression(pattern: #"(@|/\s?kg|/\s?lb|\bkg\b|\blb\b|^\s*\d+\s*[xX]\s)"#)
 
     static func parse(lines raw: [String]) -> ParsedReceipt {
@@ -129,8 +129,9 @@ enum ReceiptParser {
         let ns = line as NSString
         guard let m = priceAtEnd.firstMatch(in: line, range: NSRange(location: 0, length: ns.length)) else { return nil }
         var num = ns.substring(with: m.range(at: 2))
-        // "1,299.99": the comma groups thousands; "12,99": the comma is the decimal point
-        num = num.contains(".") ? num.replacingOccurrences(of: ",", with: "") : num.replacingOccurrences(of: ",", with: ".")
+        // the mark before the last two digits is the decimal point; any others group thousands:
+        // "1,299.99", "12,99", "1.250,00", and "1,415,50" (an Arabic receipt's ٫ read as a comma)
+        num = num.dropLast(3).filter(\.isNumber) + "." + num.suffix(2)
         guard var v = Double(num) else { return nil }
         let negBefore = m.range(at: 1).length > 0, negAfter = m.range(at: 3).location != NSNotFound && m.range(at: 3).length > 0
         if negBefore || negAfter { v = -v }

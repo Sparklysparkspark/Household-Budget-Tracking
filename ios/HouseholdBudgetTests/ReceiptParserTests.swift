@@ -75,6 +75,20 @@ final class ReceiptParserTests: XCTestCase {
         XCTAssertNil(ReceiptParser.price(in: ReceiptParser.normalize("APPLES  2  50")))
     }
 
+    /// A tilted receipt: each line drops from left to right by more than the gap between lines, so the price on
+    /// the right sits level with the next line's name. Straightening by the typical slope pairs them up again.
+    func testTiltedReceiptKeepsNamesWithPrices() {
+        let drop: CGFloat = 0.06, h: CGFloat = 0.02   // per unit of width; lines 0.03 apart
+        func piece(_ text: String, x: CGFloat, w: CGFloat, line: Int) -> OCR.Piece {
+            let y = 0.8 - CGFloat(line) * 0.03 - drop * (x + w / 2 - 0.5)
+            return OCR.Piece(box: CGRect(x: x, y: y - h / 2, width: w, height: h), text: text, slope: -drop)
+        }
+        let pieces = [piece("CRAFT BAG", x: 0.05, w: 0.25, line: 0), piece("667888412112  1.50 F", x: 0.45, w: 0.5, line: 0),
+                      piece("TISSUE PAPER", x: 0.05, w: 0.3, line: 1), piece("667888022403  1.75 F", x: 0.45, w: 0.5, line: 1),
+                      piece("GIFT BAG", x: 0.05, w: 0.2, line: 2), piece("667888645367  1.50 F", x: 0.45, w: 0.5, line: 2)]
+        XCTAssertEqual(OCR.group(pieces), ["CRAFT BAG  667888412112  1.50 F", "TISSUE PAPER  667888022403  1.75 F", "GIFT BAG  667888645367  1.50 F"])
+    }
+
     func testArabicDigitsOnly() {
         XCTAssertEqual(ReceiptParser.normalize("المجموع ٩٩٫٩٩"), "المجموع 99.99")
         XCTAssertEqual(ReceiptParser.normalize("MILK 12.99"), "MILK 12.99") // English lines are left alone

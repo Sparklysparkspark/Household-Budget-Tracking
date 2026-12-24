@@ -90,6 +90,55 @@ final class ReceiptParserTests: XCTestCase {
         XCTAssertEqual(OCR.group(pieces), ["CRAFT BAG  667888412112  1.50 F", "TISSUE PAPER  667888022403  1.75 F", "GIFT BAG  667888645367  1.50 F"])
     }
 
+    /// What the phone read from a curled Dollarama receipt (store address left out): each line's name,
+    /// barcode and price sit a little lower than the last, nearly a whole line from end to end.
+    func testCurledReceiptFromThePhone() {
+        let read = """
+        0.1458 0.8422 0.8390 0.0878 -0.0385 DOLLARAMA
+        0.0334 0.2471 0.7563 0.0399 -0.0847 CRAFT BAG
+        0.3403 0.6188 0.7667 0.0252 -0.0195 GST 863624433
+        0.0325 0.3078 0.7294 0.0429 -0.0795 TISSUE PAPER
+        0.4868 0.7408 0.7449 0.0236 -0.0176 66788841211źîš
+        0.0315 0.2439 0.7110 0.0399 -0.0876 GIFT BAGS
+        0.4869 0.7381 0.7247 0.0234 -0.0155 667888022403šŚ
+        0.0329 0.2241 0.6898 0.0377 -0.0858 GIFT BAG
+        0.4870 0.7380 0.7051 0.0217 -0.0050 667888645367Ś
+        0.0349 0.3467 0.6647 0.0383 -0.0464 XMAS-GIFT BAGS
+        0.4873 0.7351 0.6850 0.0203 0.0000 667888630851
+        0.0344 0.2207 0.6470 0.0333 -0.0657 SUBTOTAL
+        0.4845 0.7379 0.6645 0.0209 0.0025 667888171521Í
+        0.0342 0.1796 0.6282 0.0301 -0.0631 GST 5%
+        0.0378 0.2637 0.6020 0.0330 -0.0495 TOTAL
+        0.0378 0.2196 0.5827 0.0317 -0.0547 VISA
+        0.0361 0.3486 0.5574 0.0334 -0.0309 TYPE: PURCHASE
+        0.0404 0.1988 0.4962 0.0300 -0.0547 AMOUNT :
+        0.5664 0.5908 0.4956 0.0189 0.0000 $
+        0.7099 0.7996 0.4925 0.0222 -0.0046 8.40
+        0.7930 0.9208 0.7372 0.0311 0.0670 1.50 F
+        0.7937 0.9195 0.7175 0.0289 0.0488 1.50 F
+        0.7935 0.9196 0.6983 0.0229 0.0000 1.75 F
+        0.7937 0.9170 0.6779 0.0228 0.0000 1.50 F
+        0.7912 0.9188 0.6567 0.0223 -0.0036 1.75 F
+        0.7900 0.9009 0.6356 0.0244 -0.0164 $8.00
+        0.7908 0.9003 0.6159 0.0219 0.0050 $0.40
+        0.7913 0.8997 0.5959 0.0218 0.0000 $8.40
+        0.7910 0.9001 0.5750 0.0229 -0.0102 $8.40
+        0.0404 0.2550 0.0675 0.0220 -0.0076 2026-12-23
+        0.2734 0.4665 0.0688 0.0236 -0.0096 16:58:13
+        """
+        let pieces = read.split(separator: "\n").map { line -> OCR.Piece in
+            let f = line.split(separator: " ", maxSplits: 5).map(String.init)
+            let n = f.prefix(5).map { CGFloat(Double($0)!) }
+            return OCR.Piece(box: CGRect(x: n[0], y: n[2], width: n[1] - n[0], height: n[3]), text: f[5], slope: n[4])
+        }
+        let lines = OCR.group(pieces)
+        let r = ReceiptParser.parse(lines: lines)
+        XCTAssertEqual(r.total, 8.40, lines.joined(separator: "\n"))
+        XCTAssertEqual(r.items.map(\.name), ["CRAFT BAG", "TISSUE PAPER", "GIFT BAGS", "GIFT BAG", "XMAS-GIFT BAGS"], lines.joined(separator: "\n"))
+        XCTAssertEqual(r.items.map(\.amount), [1.50, 1.50, 1.75, 1.50, 1.75])
+        XCTAssertEqual(r.taxes.map(\.amount), [0.40])
+    }
+
     func testTaxLines() {
         let r = ReceiptParser.parse(lines: ["STORE", "GST/HST # 123456789 RT0001", "MILK  4.99", "BREAD  3.49", "SUBTOTAL  8.48",
                                             "GST 5%  0.42", "PST 7%  0.59", "TOTAL TAX  1.01", "TOTAL  9.49"])

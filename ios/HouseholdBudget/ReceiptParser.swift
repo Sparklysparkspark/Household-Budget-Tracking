@@ -175,8 +175,9 @@ enum ReceiptParser {
     /// A store item number at the start of the line ("1615718 KS S'MORES").
     static func itemCode(_ s: String) -> (String?, String) {
         let t = s.trimmingCharacters(in: .whitespaces)
-        // a barcode after the name ("GIFT BAG  667888645367", Dollarama), or on its own
-        if let m = t.range(of: #"(?:^|\s)(\d{8,14})$"#, options: .regularExpression) {
+        // a barcode after the name ("GIFT BAG  667888645367", Dollarama), or on its own; a smudge after
+        // it can read as a few accented letters ("667888022403šŚ")
+        if let m = t.range(of: #"(?:^|\s)(\d{8,14})[^\x00-\x7F]{0,3}$"#, options: .regularExpression) {
             return (String(t[m].filter(\.isNumber)), String(t[..<m.lowerBound]))
         }
         guard let m = t.range(of: #"^E?\s*(\d{3,10})\s+(?=\S*[A-Za-z])"#, options: .regularExpression) else { return (nil, s) }

@@ -308,11 +308,26 @@ function computeUS(R, people, status, ded, children, otherDeps, studentInterest,
 }
 
 // ---------- the household's settings ----------
+/**
+ * Last year's figure for a return from items that may come from both spouses: each person's items add up; when both
+ * spouses entered the same total it's the same joint return, counted once; different totals (separate returns last
+ * year) add up.
+ */
+export function returnTotal(items, amt) {
+  const totals = [...new Set(items.map((i) => i.person ?? null))].map((p) => items.filter((i) => (i.person ?? null) === p).reduce((a, i) => a + amt(i), 0));
+  if (totals.length > 1 && totals.every((t) => Math.abs(t - totals[0]) < 0.005)) return totals[0];
+  return totals.reduce((a, t) => a + t, 0);
+}
+
 /** The state on someone's return on Dec 31: theirs (from a move, then Settings), or on a joint return their spouse's. */
 export function usStateFor(data, person, year) {
   const F = usFiler(data, person);
-  const one = (id) => [personalTax({ items: data.taxItems || [], transactions: data.transactions || [], year, person: id }).provinceDec31, (data.users || []).find((u) => u.id === id)?.province].find((c) => c && US_STATES[c]) || null;
-  return one(person) || (F.spouse != null ? one(F.spouse) : null);
+  const who = F.spouse != null ? [Math.min(person, F.spouse), Math.max(person, F.spouse)] : [person];
+  // the latest recorded move by anyone on the return, then Settings (the lower id first, so both spouses agree)
+  const moves = (data.taxItems || []).filter((i) => i.kind === 'residence' && who.includes(i.person) && i.date && i.date <= `${year}-12-31` && US_STATES[i.province]).sort((a, b) => a.date.localeCompare(b.date));
+  if (moves.length) return moves.at(-1).province;
+  for (const id of who) { const c = (data.users || []).find((u) => u.id === id)?.province; if (c && US_STATES[c]) return c; }
+  return null;
 }
 
 /** One person's US filing settings: { status, spouse, children, otherDeps, local } (local as a rate, 0.01 = 1%). */

@@ -463,7 +463,7 @@ async function api(req, res, p, user) {
   // tax instalment reminders for whoever is signed in (the phone apps schedule them as notifications)
   if (p === '/api/reminders' && m === 'GET') {
     const { upcomingInstalments } = await instalmentsModule();
-    return send(res, 200, { reminders: upcomingInstalments(loadAll(user), { person: user.id, today: new Date().toLocaleDateString('en-CA') }) });
+    return send(res, 200, { reminders: upcomingInstalments(loadAll(user), { person: user.id, today: new Date().toLocaleDateString('en-CA'), push: true }) });
   }
 
   if (p === '/api/transactions' && m === 'POST') {

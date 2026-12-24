@@ -1,5 +1,5 @@
 import { taxPlan, taxCountry } from './tax.js?v=9';
-import { usRatesFor, usFiler } from './ustax.js?v=1';
+import { usRatesFor, usFiler, returnTotal } from './ustax.js?v=1';
 import { US_STATES } from './finance.js?v=25';
 import { r2, addDay } from './finance.js?v=25';
 
@@ -71,8 +71,8 @@ export function reminderText(year, x) {
  * or don't need to pay instalments. Net tax owing for past years comes from "Net tax owing" tax items (their notices
  * of assessment) or, for a year the app has the numbers for, its own estimate.
  */
-export function upcomingInstalments(data, { person, today, count = 4 }) {
-  if (taxCountry(data) === 'US') return usUpcoming(data, { person, today, count });
+export function upcomingInstalments(data, { person, today, count = 4, push = false }) {
+  if (taxCountry(data) === 'US') return usUpcoming(data, { person, today, count, push });
   if (!(data.entities || []).some((e) => e.owner === person)) return [];
   const asOf = (data.transactions || []).reduce((m, t) => (t.date > m ? t.date : m), '');
   const items = (data.taxItems || []).filter((i) => i.person == null || i.person === person);
@@ -149,19 +149,19 @@ export function usReminderText(year, x, stateName = '', stateShare = 0, jointWit
   return { title: `Estimated tax due ${due}`, body };
 }
 
-function usUpcoming(data, { person, today, count }) {
+function usUpcoming(data, { person, today, count, push }) {
   if (!(data.entities || []).some((e) => e.owner === person)) return [];
   const asOf = (data.transactions || []).reduce((m, t) => (t.date > m ? t.date : m), '');
   const F = usFiler(data, person);
-  // a joint return is one set of payments: when both spouses have a business, only one of them gets the reminders
-  if (F.spouse != null && F.spouse < person && (data.entities || []).some((e) => e.owner === F.spouse)) return [];
+  // a joint return is one set of payments: when both spouses have a business, only one of them gets phone reminders
+  if (push && F.spouse != null && F.spouse < person && (data.entities || []).some((e) => e.owner === F.spouse)) return [];
   const who = F.spouse != null ? [person, F.spouse] : [person];
   const items = (data.taxItems || []).filter((i) => i.person == null || who.includes(i.person));
   const txAmount = new Map((data.transactions || []).map((t) => [t.id, t.amount]));
   const amt = (i) => i.amount ?? txAmount.get(i.tx_id) ?? 0;
   const sumKind = (kind, y) => items.filter((i) => i.kind === kind && i.year === y).reduce((a, i) => a + amt(i), 0);
   // last year's return is one return: if both spouses entered its total, take it once (the larger), not the sum
-  const once = (kind, y) => Math.max(...[...new Set(items.filter((i) => i.kind === kind && i.year === y).map((i) => i.person))].map((pp) => items.filter((i) => i.kind === kind && i.year === y && i.person === pp).reduce((a, i) => a + amt(i), 0)));
+  const once = (kind, y) => returnTotal(items.filter((i) => i.kind === kind && i.year === y), amt);
   const has = (kind, y) => items.some((i) => i.kind === kind && i.year === y);
   const plans = new Map();
   const plan = (y) => { if (!plans.has(y)) plans.set(y, taxPlan(data, { person, year: y, asOf })); return plans.get(y); };

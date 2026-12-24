@@ -2008,7 +2008,7 @@ function instalmentNote(filer, year) {
     : `you've paid enough to avoid interest. About <b>${up(x.share)}</b> more keeps the next April bill small`;
   return `<h3>Next tax instalment</h3>
         <p><b>${fmtDate(x.due)}</b>, toward ${x.year}: ${what}.</p>
-        <p class="meta">The phone and desktop apps remind you a week before. Add each payment above as "Tax instalment paid to the CRA" so the amounts stay right. To avoid interest the app follows the CRA's rule (the smallest of its three ways of counting), using last year's tax from "Net tax owing" items or the app's own estimate.</p>`;
+        <p class="meta">${(() => { const F = usFiler(state.data, filer.id); return F.spouse != null && F.spouse < filer.id && (state.data.entities || []).some((e) => e.owner === F.spouse) ? `On your joint return, the phone and desktop reminders go to ${esc(state.users.get(F.spouse) || 'your spouse')}.` : 'The phone and desktop apps remind you a week before.'; })()} Add each payment above as "Tax instalment paid to the CRA" so the amounts stay right. To avoid interest the app follows the CRA's rule (the smallest of its three ways of counting), using last year's tax from "Net tax owing" items or the app's own estimate.</p>`;
 }
 // estimated tax for the year, from the business numbers and personal items
 function taxCard(filer, year) {
@@ -2433,20 +2433,21 @@ function setTheme(t) {
 function usFilingSettings() {
   const d = state.data, me = state.me.id, F = usFiler(d, me), mine = d.settings?.usTax?.[me] || {};
   const others = d.users.filter((u) => u.id !== me);
+  const shown = mine.status || F.status;   // what they picked (a pending invitation is estimated separately, but still shows as joint)
   // joint returns count once both people pick each other: someone who picked you, or someone you picked who hasn't yet
   const inviter = F.spouse == null ? d.users.find((u) => u.id !== me && d.settings?.usTax?.[u.id]?.status === 'married_joint' && +d.settings.usTax[u.id].spouse === me) : null;
   const waitingOn = F.spouse == null && mine.spouse != null ? d.users.find((u) => u.id === +mine.spouse) : null;
   return `<h3 style="margin-top:14px">How you file</h3>
       <div class="form-grid">
-        <label class="field">Filing status<select id="usStatus">${STATUSES.map(([k, l]) => `<option value="${k}" ${F.status === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
-        ${F.status === 'married_joint' && others.length ? `<label class="field">Jointly with<select id="usSpouse"><option value="">Someone not in this budget</option>${others.map((u) => `<option value="${u.id}" ${(F.spouse ?? (mine.spouse != null ? +mine.spouse : null)) === u.id ? 'selected' : ''}>${esc(u.display_name)}</option>`).join('')}</select></label>` : ''}
+        <label class="field">Filing status<select id="usStatus">${STATUSES.map(([k, l]) => `<option value="${k}" ${shown === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+        ${shown === 'married_joint' && others.length ? `<label class="field">Jointly with<select id="usSpouse"><option value="">Someone not in this budget</option>${others.map((u) => `<option value="${u.id}" ${(F.spouse ?? (mine.spouse != null ? +mine.spouse : null)) === u.id ? 'selected' : ''}>${esc(u.display_name)}</option>`).join('')}</select></label>` : ''}
         <label class="field">Children under 17<input type="number" id="usKids" min="0" max="20" step="1" value="${F.children}"></label>
         <label class="field">Other dependents<input type="number" id="usDeps" min="0" max="20" step="1" value="${F.otherDeps}"></label>
         <label class="check"><input type="checkbox" id="usSenior" ${mine.senior ? 'checked' : ''}> I'm 65 or older (by Dec 31)</label>
-        ${F.status === 'married_joint' && F.spouse == null ? `<label class="check"><input type="checkbox" id="usSpouseSenior" ${mine.spouseSenior ? 'checked' : ''}> My spouse is 65 or older</label>` : ''}
+        ${shown === 'married_joint' && F.spouse == null && F.pending == null ? `<label class="check"><input type="checkbox" id="usSpouseSenior" ${mine.spouseSenior ? 'checked' : ''}> My spouse is 65 or older</label>` : ''}
         <label class="field">Local income tax %<input type="number" id="usLocal" min="0" max="20" step="0.001" value="${F.local ? Math.round(F.local * 100000) / 1000 : ''}" placeholder="0"><small>City or county income tax, if yours has one (for example New York City, Philadelphia, Ohio cities, Maryland counties).</small></label>
       </div>
-      <p class="meta">${inviter ? `<b>${esc(inviter.display_name)} would like to file jointly with you.</b> To accept, pick Married filing jointly and ${esc(inviter.display_name)} under "Jointly with". ` : ''}${waitingOn ? `Waiting for ${esc(waitingOn.display_name)} to pick you in their own Settings. Until then your estimate covers only you, worked out as married filing separately so it doesn't set too little aside. ` : ''}${F.spouse != null ? `One return covers you and ${esc(state.users.get(F.spouse) || '')}. ` : ''}${F.status === 'married_joint' ? 'A joint return adds up both of your business profit, wages and deductions, so put both people\'s numbers in the app. If your spouse isn\'t in this budget, add their wages and tax withheld as your own personal tax items.' : 'Head of household is for unmarried people paying more than half the cost of a home for a qualifying person.'}</p>`;
+      <p class="meta">${inviter ? `<b>${esc(inviter.display_name)} would like to file jointly with you.</b> To accept, pick Married filing jointly and ${esc(inviter.display_name)} under "Jointly with". ` : ''}${waitingOn ? `Waiting for ${esc(waitingOn.display_name)} to pick you in their own Settings. Until then your estimate covers only you, worked out as married filing separately so it doesn't set too little aside. ` : ''}${F.spouse != null ? `One return covers you and ${esc(state.users.get(F.spouse) || '')}. ` : ''}${shown === 'married_joint' ? 'A joint return adds up both of your business profit, wages and deductions, so put both people\'s numbers in the app. If your spouse isn\'t in this budget, add their wages and tax withheld as your own personal tax items.' : 'Head of household is for unmarried people paying more than half the cost of a home for a qualifying person.'}</p>`;
 }
 function renderSettings() {
   const d = state.data, S = d.settings;

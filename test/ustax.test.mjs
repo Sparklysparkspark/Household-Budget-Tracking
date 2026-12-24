@@ -304,5 +304,23 @@ test('on a joint return, last year\'s total entered by both spouses counts once,
   const both = upcomingInstalments(household({ settings: joint, taxItems: items }), { person: 1, today: '2026-05-01', count: 4 });
   assert.ok(one.length > 0); assert.deepEqual(both.map((x) => x.minimum), one.map((x) => x.minimum));
   const d = household({ settings: joint, entities: [{ id: 10, name: 'Studio', owner: 1 }, { id: 11, name: 'Shop', owner: 2 }] });
-  assert.equal(upcomingInstalments(d, { person: 2, today: '2026-05-01', count: 4 }).length, 0);
+  assert.equal(upcomingInstalments(d, { person: 2, today: '2026-05-01', count: 4, push: true }).length, 0);   // phone reminders: one spouse
+  assert.ok(upcomingInstalments(d, { person: 2, today: '2026-05-01', count: 4 }).length > 0);              // in the app: both
+});
+
+import { returnTotal, usStateFor } from '../public/ustax.js';
+
+test('last year\'s total: the same joint total counts once, separate returns add up', () => {
+  const amt = (i) => i.amount;
+  assert.equal(returnTotal([{ person: 1, amount: 8000 }, { person: 2, amount: 8000 }], amt), 8000);
+  assert.equal(returnTotal([{ person: 1, amount: 8000 }, { person: 2, amount: 6000 }], amt), 14000);
+  assert.equal(returnTotal([{ person: 1, amount: 5000 }, { person: 1, amount: 3000 }], amt), 8000);
+});
+
+test('both spouses on a joint return get the same state: the latest move by either, then Settings', () => {
+  const d = { users: [{ id: 1, province: 'CA' }, { id: 2, province: 'CA' }], transactions: [],
+    settings: { usTax: { 1: { status: 'married_joint', spouse: 2 }, 2: { status: 'married_joint', spouse: 1 } } },
+    taxItems: [{ id: 1, person: 2, year: 2026, kind: 'residence', date: '2026-06-01', province: 'TX' }] };
+  assert.equal(usStateFor(d, 1, 2026), 'TX');
+  assert.equal(usStateFor(d, 2, 2026), 'TX');
 });

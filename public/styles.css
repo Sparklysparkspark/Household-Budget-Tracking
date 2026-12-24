@@ -146,6 +146,7 @@ main { padding: 20px 28px 60px; max-width: 1400px; margin: 0 auto; }
 .card { background: var(--surface-1); border: 1px solid var(--border); border-radius: var(--radius); padding: 18px 20px; }
 .card h2 + p, .card h3 + p { color: var(--text-secondary); margin-top: 4px; font-size: 13px; }
 .kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.kpis.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .kpi { background: var(--surface-1); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px 16px; min-width: 0; }
 .kpi .label { color: var(--text-secondary); font-size: 12.5px; }
 .kpi .value { font-size: 26px; font-weight: 600; margin-top: 6px; font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
@@ -235,7 +236,7 @@ dialog form { padding: 22px; display: flex; flex-direction: column; gap: 14px; }
 .empty-state p { color: var(--text-secondary); line-height: 1.5; }
 
 @media (max-width: 1000px) {
-  .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .kpis, .kpis.three { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .grid-2, .grid-2.even { grid-template-columns: minmax(0, 1fr); }
 }
 

@@ -291,8 +291,8 @@ function insights(M, all, data, last6, dismissed) {
   const add = (x) => { if (!dismissed.has(x.id)) out.push(x); };
   const have6 = last6.filter((k) => all.some((t) => t.month === k)).length;
 
-  // Tithe behind
-  if (M.tithe.earnedYTD > 0) {
+  // Tithe behind (only when tithing is turned on)
+  if (data.settings?.titheOn !== false && M.tithe.earnedYTD > 0) {
     if (!M.tithe.hasGivingCategory) add({ id: 'tithe-cat', kind: 'tithe', title: 'Add a giving category to track tithe', detail: 'Tithe given is counted from expenses in a category marked "Giving" (Settings → Categories).', impact: 0 });
     else if (M.tithe.balance > 1) add({ id: `tithe-${M.year}`, kind: 'tithe', label: 'to give', title: `Tithe: ${money(M.tithe.balance)} left to give for ${M.year}`, detail: `${Math.round(M.tithe.pct * 100)}% of ${money(M.tithe.earnedYTD)} earned${M.tithe.afterTax ? ' after tax' : ''} is ${money(M.tithe.owedYTD)}; ${money(M.tithe.givenYTD)} given so far. About ${money(M.tithe.monthlyAvg)} a month at your usual income.`, impact: M.tithe.balance });
   }

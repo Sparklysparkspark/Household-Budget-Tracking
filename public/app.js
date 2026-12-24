@@ -389,6 +389,8 @@ const bar = (o) => ({ type: 'bar', borderRadius: 3, borderSkipped: 'start', bord
 // tax estimates for everyone who owns a business, for a year (null entries dropped)
 // Canadian tax help (estimates, GST, forms, the accountant zip) can be switched off in Settings
 const taxOn = () => state.data?.settings?.canadaTax !== false;
+// tithing is optional (Settings > Tithe); new budgets start with it off
+const titheOn = () => state.data?.settings?.titheOn !== false;
 // which country's tax help: Canada (the default) or the United States
 const isUS = () => taxCountry(state.data) === 'US';
 const regions = () => (isUS() ? US_STATES : PROVINCES);
@@ -592,20 +594,20 @@ function renderOverview() {
     ${planBanner()}
     ${M.uncategorized ? `<div class="banner">${M.uncategorized} transaction${M.uncategorized === 1 ? ' needs' : 's need'} a category. <a href="#transactions" data-view="uncat">Sort them →</a></div>` : ''}
     <div class="group-label">${M.year} · monthly averages over ${A.months} finished month${A.months === 1 ? '' : 's'}${plans.length ? ` <label class="check group-check"><input type="checkbox" id="ovAfterTax" ${AT ? 'checked' : ''}> after tax</label>` : ''}</div>
-    <div class="kpis${plans.length ? ' five' : ''}">
+    <div class="kpis${titheOn() ? (plans.length ? ' five' : '') : plans.length ? '' : ' three'}">
       <div class="kpi"><div class="label">Earned income${AT ? ' after tax' : ''}</div><div class="value">${m0(A.earned)}</div><div class="sub">a month · ${AT ? `${m0(M.avg.earned)} before tax · ` : ''}${m0(M.ytd.earned)} so far this year${AT ? ' before tax' : ''}</div></div>
       <div class="kpi"><div class="label">Your spending</div><div class="value">${m0(A.spending)}</div><div class="sub">a month. Leaves out ${m0(A.flowOut)}/mo of purchases that were paid back (a plain total would say ${m0(A.gross)})${A.big > 0.5 ? `, and ${m0(A.big)}/mo of big purchases (below)` : ''}</div></div>
       <div class="kpi"><div class="label">Saved</div><div class="value">${m0(A.saved)}</div><div class="sub">a month · ${pct(A.savingsRate)} of income, after ${AT ? 'tax, ' : ''}spending and giving${M.ytd.taxPaid > 0.5 ? `. Income tax paid in ${M.year}: ${m0(M.ytd.taxPaid)}, not counted as spending` : ''}</div></div>
-      <div class="kpi tithe"><div class="label">Tithe (${pct(T.pct)} of earned income${T.afterTax ? ' after tax' : ''})</div><div class="value">${m0(T.owedYTD)}</div>
-        <div class="sub">${T.hasGivingCategory ? `${m0(T.givenYTD)} given · <b class="${T.balance > 1 ? 'neg' : 'pos'}">${T.balance > 1 ? `${m0(T.balance)} left` : T.balance < -1 ? `${m0(-T.balance)} ahead` : 'all given'}</b>` : 'Add a "Giving" category in Settings to track what you give'}${T.thisMonthOwed != null ? `<br>This month: ${m0(T.thisMonthOwed)} on ${m0(T.thisMonthOwed / T.pct)} earned so far` : ''}</div></div>
+      ${titheOn() ? `<div class="kpi tithe"><div class="label">Tithe (${pct(T.pct)} of earned income${T.afterTax ? ' after tax' : ''})</div><div class="value">${m0(T.owedYTD)}</div>
+        <div class="sub">${T.hasGivingCategory ? `${m0(T.givenYTD)} given · <b class="${T.balance > 1 ? 'neg' : 'pos'}">${T.balance > 1 ? `${m0(T.balance)} left` : T.balance < -1 ? `${m0(-T.balance)} ahead` : 'all given'}</b>` : 'Add a "Giving" category in Settings to track what you give'}${T.thisMonthOwed != null ? `<br>This month: ${m0(T.thisMonthOwed)} on ${m0(T.thisMonthOwed / T.pct)} earned so far` : ''}</div></div>` : ''}
       ${plans.length ? `<div class="kpi"><div class="label">Tax to set aside</div><div class="value">${m0(setAside)}</div>
-        <div class="sub">${plans.map((p) => `${pct(p.rate, 1)} of ${esc(state.users.get(p.person) || '')}'s business income`).join(' · ')} so far this year<br>Estimated ${M.year} bill ${m0(bill)}${plans.some((p) => p.projected) ? ' (full year)' : ''}, due Apr 30, ${M.year + 1} · <a href="#business">details</a></div></div>` : ''}
+        <div class="sub">${plans.map((p) => `${pct(p.rate, 1)} of ${esc(state.users.get(p.person) || '')}'s business income`).join(' · ')} so far this year<br>Estimated ${M.year} bill ${m0(bill)}${plans.some((p) => p.projected) ? ' (full year)' : ''}, due ${plans[0]?.country === 'US' ? 'Apr 15' : 'Apr 30'}, ${M.year + 1} · <a href="#business">details</a></div></div>` : ''}
     </div>
 
     <div class="card">
       <div class="section-title"><div><h2>Month by month · ${M.year}</h2><p>Earned income${AT ? ' (after the tax to set aside on business income)' : ''}, your own spending (paid-back purchases left out), and giving. Tap or hover over a month for details.</p></div></div>
       <div class="chart-wrap"><canvas id="monthChart" aria-label="Income, spending and giving by month"></canvas></div>
-      <div class="legend"><span><i class="swatch" style="background:var(--series-1)"></i>Earned income</span><span><i class="swatch" style="background:var(--series-2)"></i>Your spending</span><span><i class="swatch" style="background:var(--series-3)"></i>Giving</span><span><i class="swatch line"></i>Tithe owed</span></div>
+      <div class="legend"><span><i class="swatch" style="background:var(--series-1)"></i>Earned income</span><span><i class="swatch" style="background:var(--series-2)"></i>Your spending</span><span><i class="swatch" style="background:var(--series-3)"></i>Giving</span>${titheOn() ? '<span><i class="swatch line"></i>Tithe owed</span>' : ''}</div>
     </div>
 
     ${top.length ? `<div class="card"><div class="section-title"><div><h2>Top suggestions</h2><p>Biggest yearly impact first.</p></div><a href="#insights">All suggestions →</a></div>
@@ -621,14 +623,14 @@ function renderOverview() {
     </div>
     ${bigCard(M)}
 
-    <div class="grid-2">
-      <div class="card">
+    <div class="${titheOn() ? 'grid-2' : ''}">
+      ${titheOn() ? `<div class="card">
         <h2>Tithe · ${M.year}</h2>
         <p>${pct(T.pct)} of earned income (${esc(earnedNames())})${T.afterTax ? ', after the tax set aside on business income' : ''}${T.allowIn ? ', plus allowance left over' : ''}. Given = expenses in a "Giving" category.</p>
         ${T.allowIn || T.allowOut ? `<p class="meta allowance-line">${esc(allowNames())}: ${m0(T.allowIn)} received, ${m0(T.allowOut)} spent on ${esc(allowCovers())}, <b>${m0(T.allowExcess)} left over</b> (extra income; ${m0(T.allowExcess * T.pct)} of the tithe).</p>` : ''}
         <div class="chart-wrap short"><canvas id="titheChart" aria-label="Tithe owed and given, running total by month"></canvas></div>
         <div class="legend"><span><i class="swatch line"></i>Owed (running total)</span><span><i class="swatch" style="background:var(--series-3)"></i>Given (running total)</span></div>
-      </div>
+      </div>` : ''}
       <div class="card">
         <h2>Paid back</h2>
         <p>Purchases made for others. They're kept out of spending, and the money back is kept out of income.</p>
@@ -657,7 +659,7 @@ function renderOverview() {
     data: {
       labels: MONTHS,
       datasets: [
-        { type: 'line', label: 'Tithe owed', data: M.months.map((m) => (m.hasData ? m.titheOwed : null)), borderColor: css('--target'), borderDash: [5, 4], borderWidth: 2, pointRadius: 0, pointHoverRadius: 4, order: 0 },
+        ...(titheOn() ? [{ type: 'line', label: 'Tithe owed', data: M.months.map((m) => (m.hasData ? m.titheOwed : null)), borderColor: css('--target'), borderDash: [5, 4], borderWidth: 2, pointRadius: 0, pointHoverRadius: 4, order: 0 }] : []),
         bar({ label: AT ? 'Earned income after tax' : 'Earned income', data: M.months.map((m) => (m.hasData ? m.earned - (AT ? taxIn(m.key) : 0) : null)), backgroundColor: s1, order: 1 }),
         bar({ label: 'Your spending', data: M.months.map((m) => (m.hasData ? m.spending : null)), backgroundColor: s2, order: 1 }),
         bar({ label: 'Giving', data: M.months.map((m) => (m.hasData ? m.giving : null)), backgroundColor: s3, order: 1 }),
@@ -665,7 +667,7 @@ function renderOverview() {
     },
     options: chartOpts(),
   }, { extra: (i) => { const m = M.months[i]; const tx = AT ? taxIn(m.key) : 0; return m.hasData ? `<div class="t-sep"></div>${tx ? `<div class="t-row"><span class="k">Tax set aside</span><span class="v">${m0(tx)}</span></div>` : ''}<div class="t-row"><span class="k">Saved${AT ? ' after tax' : ''}</span><span class="v">${m0(m.saved - tx)}</span></div>${m.flowOut ? `<div class="t-row"><span class="k">Paid for others (left out)</span><span class="v">${m0(m.flowOut)}</span></div>` : ''}${m.reimbIn ? `<div class="t-row"><span class="k">Paid back to you (left out)</span><span class="v">${m0(m.reimbIn)}</span></div>` : ''}${m.otherIn ? `<div class="t-row"><span class="k">Other money in</span><span class="v">${m0(m.otherIn)}</span></div>` : ''}` : ''; } });
-  makeChart($('#titheChart'), {
+  if ($('#titheChart')) makeChart($('#titheChart'), {
     type: 'line',
     data: { labels: MONTHS, datasets: [
       { label: 'Owed', data: M.months.map((m) => (m.hasData || m.complete ? m.cumOwed : null)), borderColor: css('--target'), borderDash: [5, 4], borderWidth: 2, pointRadius: 0, pointHoverRadius: 4 },
@@ -2423,7 +2425,7 @@ function usFilingSettings() {
 }
 function renderSettings() {
   const d = state.data, S = d.settings;
-  const roleOpts = (c) => (c.kind === 'expense' ? [['spending', 'Spending'], ['giving', 'Giving (counts as tithe given)'], ['tax', 'Income tax payments (not spending)']] : [['earned', 'Earned (tithe applies)'], ['allowance', 'Allowance (tithe only on what\'s left over)'], ['reimbursement', 'Paid back to you (not income)'], ['other', 'Other money in (no tithe)']]).map(([v, l]) => `<option value="${v}" ${c.role === v ? 'selected' : ''}>${l}</option>`).join('');
+  const roleOpts = (c) => (c.kind === 'expense' ? [['spending', 'Spending'], ['giving', titheOn() ? 'Giving (counts as tithe given)' : 'Giving'], ['tax', 'Income tax payments (not spending)']] : [['earned', titheOn() ? 'Earned (tithe applies)' : 'Earned'], ['allowance', titheOn() ? 'Allowance (tithe only on what\'s left over)' : 'Allowance (pays for one kind of spending)'], ['reimbursement', 'Paid back to you (not income)'], ['other', titheOn() ? 'Other money in (no tithe)' : 'Other money in']]).map(([v, l]) => `<option value="${v}" ${c.role === v ? 'selected' : ''}>${l}</option>`).join('');
   const catTable = (kind) => `<div class="table-wrap"><table class="cats" data-order="${kind}"><thead><tr><th class="order" title="Drag a row, or use the arrows, to change the order">Order</th><th class="left">Name</th>${kind === 'expense' ? '<th>Monthly budget</th>' : '<th title="Self-employed / contractor income, for the tax summary">Business income for</th>'}<th class="left">Counts as</th><th>Hidden</th></tr></thead><tbody>
     ${d.categories.filter((c) => c.kind === kind).map((c, i, list) => `<tr data-catid="${c.id}"><td class="order nowrap"><span class="drag" draggable="true" title="Drag to move" aria-hidden="true">⠿</span><button type="button" class="btn small ghost" data-move="-1" aria-label="Move ${esc(c.name)} up" ${i ? '' : 'disabled'}>▲</button><button type="button" class="btn small ghost" data-move="1" aria-label="Move ${esc(c.name)} down" ${i < list.length - 1 ? '' : 'disabled'}>▼</button></td><td class="left"><input value="${esc(c.name)}" data-f="name" aria-label="Name"></td>${kind === 'expense' ? `<td><input type="number" step="5" min="0" value="${c.budget ?? ''}" data-f="budget" placeholder="none" aria-label="Budget" class="amt"></td>` : `<td><select data-f="entity" aria-label="Business income for"><option value="">Not business income</option>${(d.entities || []).map((e) => `<option value="${e.id}" ${c.entity === e.id ? 'selected' : ''}>${esc(e.name)}</option>`).join('')}</select></td>`}<td class="left"><select data-f="role" aria-label="Counts as">${roleOpts(c)}</select>${c.role === 'allowance' ? ` <select data-f="covers" aria-label="Pays for"><option value="">Pays for…</option>${d.categories.filter((x) => x.kind === 'expense' && !x.archived).map((x) => `<option value="${x.id}" ${c.covers === x.id ? 'selected' : ''}>pays for ${esc(x.name)}</option>`).join('')}</select>` : ''}</td><td><input type="checkbox" data-f="archived" ${c.archived ? 'checked' : ''} aria-label="Hidden"></td></tr>`).join('')}
     </tbody></table></div>
@@ -2444,8 +2446,10 @@ function renderSettings() {
         ${d.users.filter((u) => u.id !== state.me.id).map((u) => `<span class="meta" style="display:block;margin-top:4px">${esc(u.display_name)}: ${regions()[u.province] || 'not set'} (they set their own)</span>`).join('')}</p>
       ${isUS() ? usFilingSettings() : ''}` : ''}
     </div>
-      <div class="card"><h2>Tithe</h2><p>Worked out on income in categories marked "Earned". Giving = expenses in categories marked "Giving".</p>
-        <div class="form-grid" style="margin-top:10px"><label class="field">Tithe %<input type="number" step="0.5" min="0" max="100" id="tithePct" value="${(S.tithePct * 100).toFixed(1).replace(/\.0$/, '')}"></label></div></div>
+      <div class="card"><h2>Tithe</h2>
+        <label class="check" style="margin-top:6px"><input type="checkbox" id="titheOn" ${titheOn() ? 'checked' : ''}> Track a tithe</label>
+        <p class="meta">${titheOn() ? 'Worked out on income in categories marked "Earned". Giving = expenses in categories marked "Giving".' : 'Off: the overview, charts and suggestions leave tithing out. Giving still shows as its own kind of spending.'}</p>
+        ${titheOn() ? `<div class="form-grid" style="margin-top:10px"><label class="field">Tithe %<input type="number" step="0.5" min="0" max="100" id="tithePct" value="${(S.tithePct * 100).toFixed(1).replace(/\.0$/, '')}"></label></div>` : ''}</div>
       <div class="card"><h2>Your car</h2><p>For Wrapped: how far the year's gas would take you. The fuel use is the combined L/100 km on the car's rating.</p>
         <div class="form-grid" style="margin-top:10px"><label class="field">Car<input id="carName" maxlength="60" placeholder="e.g. 2015 Honda Civic" value="${esc(S.car?.name || '')}"></label><label class="field">L/100 km<input type="number" step="0.1" min="1" max="40" id="carL100" placeholder="e.g. 9" value="${S.car?.l100 ?? ''}"></label></div></div>
       <div class="card"><h2>People</h2>
@@ -2497,7 +2501,7 @@ function renderSettings() {
         <label class="meta">from <input type="date" id="shFrom" aria-label="Share starts"></label> <label class="meta">to <input type="date" id="shTo" aria-label="Share ends"></label>
         <button class="btn small" id="shAdd">Add</button></p>
       <p class="meta">Leave the dates empty if the share never changes. When it does (you moved, the office got bigger), set an end date on the old share and add a new one from the next day.</p></div>
-    <div class="card"><h2>Income categories</h2><p>"Earned" counts toward tithe. "Paid back to you" is left out of income (it covers purchases you made for others).</p>${catTable('income')}</div>
+    <div class="card"><h2>Income categories</h2><p>${titheOn() ? '"Earned" counts toward tithe.' : '"Earned" is pay and business income.'} "Paid back to you" is left out of income (it covers purchases you made for others).</p>${catTable('income')}</div>
     <div class="card" id="phonesCard"><h2>Phones</h2><p>Pair the Household Budget app on a phone by scanning a code: no address or password to type. A paired phone stays signed in until you remove it here.</p>
       <div id="phoneList" class="meta">Loading…</div>
       <p style="margin-top:10px"><button class="btn small" id="pairBtn">Pair a phone</button></p>
@@ -2526,7 +2530,8 @@ function renderSettings() {
     } catch (x) { toast(x.message, 6000); }
   };
   $('#carName').onchange = $('#carL100').onchange = () => { const l = $('#carL100').value; act(async () => { await post('/api/settings', { car: l === '' ? null : { name: $('#carName').value, l100: +l } }); await reload(); }, l === '' ? 'Saved (add the L/100 km to use it)' : 'Saved'); };
-  $('#tithePct').onchange = (e) => act(async () => { await post('/api/settings', { tithePct: +e.target.value / 100 }); await reload(); }, 'Saved');
+  $('#titheOn').onchange = (e) => act(async () => { await post('/api/settings', { titheOn: e.target.checked }); await reload(); }, 'Saved');
+  if ($('#tithePct')) $('#tithePct').onchange = (e) => act(async () => { await post('/api/settings', { tithePct: +e.target.value / 100 }); await reload(); }, 'Saved');
   // category order: the arrows move one place; dragging the handle moves a row anywhere in its table
   const saveOrder = (table, focus) => act(async () => {
     await post('/api/categories/order', { kind: table.dataset.order, ids: $$('tr[data-catid]', table).map((r) => +r.dataset.catid) });

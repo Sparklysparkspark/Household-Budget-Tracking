@@ -552,3 +552,10 @@ test('shared helpers: one median for both price and spending math', async () => 
   assert.equal(yearFraction('2027-01-01', 2026), 1);
   assert.ok(Math.abs(yearFraction('2026-01-03', 2026) - 3 / 365) < 1e-9);
 });
+
+test('with tithing turned off, there are no tithe suggestions', () => {
+  const on = buildModel(data(), { today: '2026-04-02' });
+  assert.ok(on.insights.some((x) => x.kind === 'tithe'));
+  const d = data(); d.settings.titheOn = false;
+  assert.ok(!buildModel(d, { today: '2026-04-02' }).insights.some((x) => x.kind === 'tithe'));
+});

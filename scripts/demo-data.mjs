@@ -35,6 +35,7 @@ const monthly = (day) => [YEAR - 1, YEAR].flatMap((y) => Array.from({ length: 12
 
 await call('/api/setup', { setupCode: CODE, username: 'alex', displayName: 'Alex', password: 'demo-password-123' });
 await call('/api/me', { province: 'AB' }, 'PATCH');
+await call('/api/settings', { titheOn: true });   // the demo household tithes, to show that part of the app
 await call('/api/users', { username: 'sam', displayName: 'Sam', password: 'demo-password-123' });
 
 const cat = {};

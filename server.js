@@ -590,6 +590,7 @@ async function api(req, res, p, user) {
   }
   if (p === '/api/settings' && m === 'POST') {
     const b = await json(req);
+    if ('titheOn' in b) D.setSetting(db, 'titheOn', !!b.titheOn);
     if ('tithePct' in b) { const v = Number(b.tithePct); if (!(v >= 0 && v <= 1)) throw bad('Tithe must be between 0 and 100%'); D.setSetting(db, 'tithePct', v); }
     if ('groceryBudget' in b) { const v = b.groceryBudget === null || b.groceryBudget === '' ? null : Number(b.groceryBudget); if (v !== null && !(v >= 0 && v < 1e6)) throw bad('Grocery budget must be a positive number'); D.setSetting(db, 'groceryBudget', v); }
     if ('currency' in b) { if (!FX.isCode(b.currency)) throw bad('Currencies are three-letter codes, like CAD or EGP'); D.setSetting(db, 'currency', b.currency); }
@@ -1033,6 +1034,7 @@ const server = http.createServer(async (req, res) => {
       if (!validPassword(b.password)) throw bad('Password must be at least 10 characters');
       const id = Number(db.prepare('INSERT INTO users (id, username, display_name, pw_hash, created_at) VALUES (?, ?, ?, ?, ?)').run(D.newId(db), username, String(b.displayName || username).slice(0, 60), D.hashPassword(b.password), D.now()).lastInsertRowid);
       setupCode = null;
+      D.setSetting(db, 'titheOn', false);   // a new budget starts without tithing; Settings turns it on
       D.audit(db, id, 'setup', username);
       return send(res, 200, { ok: true }, 'application/json', { 'Set-Cookie': sessionCookie(req, D.createSession(db, id), 30 * 86400) });
     }

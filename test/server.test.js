@@ -354,6 +354,12 @@ test('settle-up dates are saved per person and can be cleared', async () => {
   assert.deepEqual((await req('/api/data')).body.settings.settledThrough, { Dad: '2026-11-03' });
 });
 
+test('tithing is optional: a new budget starts with it off, and Settings turns it on', async () => {
+  assert.equal((await req('/api/data')).body.settings.titheOn, false);
+  assert.equal((await req('/api/settings', { method: 'POST', body: { titheOn: true } })).status, 200);
+  assert.equal((await req('/api/data')).body.settings.titheOn, true);
+});
+
 test('US tax help: the country, a state, filing settings and US personal items', async () => {
   const me = (await req('/api/data')).body.users[0].id;
   assert.equal((await req('/api/settings', { method: 'POST', body: { taxCountry: 'MX' } })).status, 400);

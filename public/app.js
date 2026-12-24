@@ -1,4 +1,4 @@
-import { gstReturn, gstReg, ITC_RULES, lifeOf, guessLife, shopName, localDay, addDay, addMonths, esc, yearFraction, formsFor, PROVINCES, businessReport, taxSummary, personalTax, TAX_ITEM_KINDS, TAX_ITEM_KINDS_US, US_SIGNED_KINDS, taxKindLabel, T2125_LINES, US_STATES, regionName, scheduleCLine, usLineLabel, CCA_CLASSES, lineLabel, classLabel, splitGroceryBudget, buildModel, recurring, enrich, money, moneyIn, setHomeCurrency, MONTHS, flowPart } from './finance.js?v=25';
+import { gstReturn, gstReg, ITC_RULES, lifeOf, guessLife, shopName, localDay, addDay, addMonths, esc, yearFraction, formsFor, PROVINCES, businessReport, taxSummary, personalTax, TAX_ITEM_KINDS, TAX_ITEM_KINDS_US, US_SIGNED_KINDS, caItems, taxKindLabel, T2125_LINES, US_STATES, regionName, scheduleCLine, usLineLabel, CCA_CLASSES, lineLabel, classLabel, splitGroceryBudget, buildModel, recurring, enrich, money, moneyIn, setHomeCurrency, MONTHS, flowPart } from './finance.js?v=25';
 import { priceObservations, priceBook, overpaid, storeSavings, unitShow, parseSize, prefKey, STAPLES, WEIGHED } from './prices.js?v=2';
 import { taxPlan, ratesFor, taxCountry } from './tax.js?v=9';
 import { STATUSES, statusLabel, usFiler, usRatesFor, usFormsFor, usStateFor, usResidence } from './ustax.js?v=1';
@@ -399,7 +399,6 @@ const tagLabel = (l) => (isUS() ? usLineLabel(l) : lineLabel(l));
 const tagCode = (l) => (isUS() ? `Sch C ${scheduleCLine(l)}` : l);
 // Canadian screens ignore a US state left over from United States tax help
 const caProv = (c) => (c && PROVINCES[c] ? c : null);
-const caItems = (items) => items.filter((i) => i.kind !== 'residence' || PROVINCES[i.province]);
 const plainClass = (l) => (isUS() ? l.replace(/ \(\d+%\)$/, '') : l);
 function taxPlans(year, { always = false } = {}) {
   if (!taxOn() && !always) return [];
@@ -1929,9 +1928,9 @@ const US_HINTS = {
   health_ins: 'Medical, dental and long-term care premiums you paid for yourself and your family, when nobody\'s employer plan could cover you. Deducted on Form 7206, no more than the business profit.',
   us_wages: 'Box 1 of the W-2 from a job (yours, or your spouse\'s on a joint return). For this year, enter what you expect for the whole year. Wages use up the Social Security limit first, so they lower the self-employment tax at high incomes.',
   us_withheld: 'Federal income tax withheld (W-2 box 2) plus state income tax withheld (box 17). For this year, what you expect for the whole year. It counts toward what you owe and the estimated payments.',
-  instalment: 'Estimated tax payments toward this year, to the IRS (Direct Pay, EFTPS) or your state. The payment due Jan 15 belongs to the year before.',
+  us_instalment: 'Estimated tax payments toward this year, to the IRS (Direct Pay, EFTPS) or your state. The payment due Jan 15 belongs to the year before.',
   residence: 'Add one for the state you lived in before the move (any date on or before Jan 1) and one for the day you moved. The estimate splits business income between the states.',
-  tax_owing: 'Last year\'s "total tax" from your Form 1040. Separate returns last year: one item each. A joint return last year: enter it once, and tick "(that year) was a joint return too" in Settings. Paying at least that much this year (110% when last year\'s AGI was over $150,000) through withholding and estimated payments avoids a penalty. Leave the date blank.',
+  us_tax_owing: 'Last year\'s "total tax" from your Form 1040. Separate returns last year: one item each. A joint return last year: enter it once, and tick "(that year) was a joint return too" in Settings. Paying at least that much this year (110% when last year\'s AGI was over $150,000) through withholding and estimated payments avoids a penalty. Leave the date blank.',
   us_agi: 'Last year\'s adjusted gross income from your Form 1040 (one each if you filed separately; once for a joint return). It decides whether paying 100% or 110% of last year\'s tax is enough to avoid a penalty.',
   us_interest: 'Taxable interest from banks and bonds (1099-INT box 1). For this year, what you expect for the whole year. Interest from municipal bonds isn\'t taxed federally: leave it out.',
   us_dividends: 'Total ordinary dividends (1099-DIV box 1a). Add the qualified part as well, as its own item, so it gets the lower rate.',

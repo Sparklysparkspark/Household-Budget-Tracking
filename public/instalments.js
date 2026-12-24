@@ -175,13 +175,13 @@ function usUpcoming(data, { person, today, count, push }) {
     // part tiny, so it's never taken below half)
     const shareFrom = last && last.estimate.total > 0 ? last.estimate : p && p.estimate.total > 0 ? p.estimate : null;
     const fedShare = shareFrom ? Math.min(1, Math.max(0.5, 1 - (shareFrom.stateTotal + shareFrom.local) / shareFrom.total)) : 1;
-    const prior = has('tax_owing', year - 1) ? once('tax_owing', year - 1) / fedShare : last ? last.estimate.total : null;
+    const prior = has('us_tax_owing', year - 1) ? once('us_tax_owing', year - 1) / fedShare : last ? last.estimate.total : null;
     const priorAgi = has('us_agi', year - 1) ? once('us_agi', year - 1) : last ? last.estimate.agi : null;
     const estimate = p ? p.estimate.total : prior;
     if (estimate == null) continue;
     // no plan for the year yet: this year's withholding items, or last year's, so wages' tax isn't asked for twice
     const withheld = p ? p.estimate.withheld : has('us_withheld', year) ? sumKind('us_withheld', year) : last ? last.estimate.withheld : 0;
-    const paid = items.filter((i) => i.kind === 'instalment' && i.year === year).map((i) => ({ date: i.date, amount: amt(i) }));
+    const paid = items.filter((i) => i.kind === 'us_instalment' && i.year === year).map((i) => ({ date: i.date, amount: amt(i) }));
     const P = usYearPlan({ year, estimate, withheld, prior, priorAgi, separate: F.status === 'married_separate', paid, today });
     const st = p?.estimate.states?.[0]?.state, stateShare = p && p.estimate.total > 0 ? (p.estimate.stateTotal + p.estimate.local) / p.estimate.total : 0;
     for (const x of P.dates) {

@@ -194,7 +194,7 @@ function cleanLoan(b) {
 const validPassword = (pw) => typeof pw === 'string' && pw.length >= 10 && pw.length <= 200;
 
 const TAX_KINDS = ['fhsa', 'rrsp', 'moving_transport', 'moving_vehicle', 'moving_meals', 'moving_lodging', 'moving_other', 'instalment', 'residence', 'tuition_carry', 'tax_owing',
-  'sep', 'ira', 'hsa', 'health_ins', 'us_wages', 'us_withheld', 'us_agi',
+  'sep', 'ira', 'hsa', 'health_ins', 'us_wages', 'us_withheld', 'us_agi', 'us_instalment', 'us_tax_owing',
   'us_interest', 'us_dividends', 'us_qualified', 'us_gain_long', 'us_gain_short', 'us_other_income', 'us_mortgage', 'us_property_tax', 'us_medical', 'us_charity',
   'us_childcare', 'us_aotc', 'us_llc'];
 const SIGNED_KINDS = ['us_gain_long', 'us_gain_short', 'us_other_income'];   // a capital loss is a negative amount

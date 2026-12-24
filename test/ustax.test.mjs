@@ -288,7 +288,7 @@ test('a joint return with someone in the budget counts once both have picked eac
 });
 
 test('on a joint return, an item with nobody attached counts once', () => {
-  const d = household({ settings: { usTax: { 1: { status: 'married_joint', spouse: 2 }, 2: { status: 'married_joint', spouse: 1 } } }, taxItems: [{ id: 1, person: null, year: 2026, kind: 'instalment', amount: 3000, date: '2026-04-15' }] });
+  const d = household({ settings: { usTax: { 1: { status: 'married_joint', spouse: 2 }, 2: { status: 'married_joint', spouse: 1 } } }, taxItems: [{ id: 1, person: null, year: 2026, kind: 'us_instalment', amount: 3000, date: '2026-04-15' }] });
   assert.equal(taxPlan(d, { person: 1, year: 2026, asOf: '2026-12-31' }).estimate.instalments, 3000);
 });
 
@@ -299,7 +299,7 @@ test('an invitation not yet accepted is estimated as married filing separately',
 
 test('on a joint return, last year\'s total entered by both spouses counts once, and only one spouse gets reminders', () => {
   const joint = { usTax: { 1: { status: 'married_joint', spouse: 2, jointYears: [2025] }, 2: { status: 'married_joint', spouse: 1, jointYears: [2025] } } };
-  const items = [{ id: 1, person: 1, year: 2025, kind: 'tax_owing', amount: 8000 }, { id: 2, person: 2, year: 2025, kind: 'tax_owing', amount: 8000 }];
+  const items = [{ id: 1, person: 1, year: 2025, kind: 'us_tax_owing', amount: 8000 }, { id: 2, person: 2, year: 2025, kind: 'us_tax_owing', amount: 8000 }];
   const one = upcomingInstalments(household({ settings: joint, taxItems: [items[0]] }), { person: 1, today: '2026-05-01', count: 4 });
   const both = upcomingInstalments(household({ settings: joint, taxItems: items }), { person: 1, today: '2026-05-01', count: 4 });
   assert.ok(one.length > 0); assert.deepEqual(both.map((x) => x.minimum), one.map((x) => x.minimum));

@@ -1,4 +1,4 @@
-import { taxSummary, personalTax, r2, yearFraction, PROVINCES } from './finance.js?v=25';
+import { taxSummary, personalTax, r2, yearFraction, PROVINCES, caItems } from './finance.js?v=25';
 import { interestPaidIn } from './loans.js?v=3';
 import { usTaxPlan } from './ustax.js?v=1';
 
@@ -225,7 +225,7 @@ export function taxPlan(data, { person, year, asOf }) {
   const biz = ents.map((e) => taxSummary({ ...base, entity: e.id })).filter((S) => S.income);
   if (!biz.length) return null;
   const rows = biz.flatMap((S) => S.incomeRows);
-  const P = personalTax({ items: data.taxItems || [], transactions: data.transactions, year, person, incomeRows: rows });
+  const P = personalTax({ items: caItems(data.taxItems || []), transactions: data.transactions, year, person, incomeRows: rows });
   const gross = biz.reduce((a, S) => a + S.income, 0), net = biz.reduce((a, S) => a + S.netIncome, 0);
   // a year still going: scale this year's income and running costs up to twelve months (equipment write-offs don't scale)
   const f = yearFraction(asOf, year);

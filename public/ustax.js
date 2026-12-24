@@ -426,7 +426,7 @@ export function usTaxPlan(data, { person, year, asOf }) {
     people: each.map((x) => ({ net: x.projNet, wages: x.P.by.us_wages || 0 })),
     deductions: { sep: by('sep'), ira: by('ira'), hsa: by('hsa'), healthIns: by('health_ins') },
     studentInterest, donations: docs.reduce((a, d) => a + (d.amount || 0), 0) + by('us_charity'),
-    withheld: by('us_withheld'), instalments: by('instalment'),
+    withheld: by('us_withheld'), instalments: by('us_instalment'),
     extra: {
       interest: by('us_interest'), dividends: by('us_dividends'), qualified: by('us_qualified'), gainLong: by('us_gain_long'), gainShort: by('us_gain_short'),
       otherIncome: by('us_other_income'), mortgage: by('us_mortgage'), propertyTax: by('us_property_tax'), medical: by('us_medical'),

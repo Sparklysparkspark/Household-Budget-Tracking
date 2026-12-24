@@ -760,9 +760,9 @@ export const TAX_ITEM_KINDS = [
 export const TAX_ITEM_KINDS_US = [
   ['sep', 'SEP-IRA or solo 401(k) contribution'], ['ira', 'Traditional IRA contribution'], ['hsa', 'HSA contribution'],
   ['health_ins', 'Health insurance premiums (self-employed)'], ['us_wages', 'Wages from a job (W-2 box 1)'],
-  ['us_withheld', 'Income tax withheld from wages (W-2 federal and state)'], ['instalment', 'Estimated tax paid (IRS or state)'],
+  ['us_withheld', 'Income tax withheld from wages (W-2 federal and state)'], ['us_instalment', 'Estimated tax paid (IRS or state)'],
   ['residence', 'Moved to a state (lived and worked there from this date)'],
-  ['tax_owing', 'Total tax on last year\'s Form 1040 (for estimated payments)'],
+  ['us_tax_owing', 'Total tax on last year\'s Form 1040 (for estimated payments)'],
   ['us_agi', 'Adjusted gross income on last year\'s Form 1040'],
   ['us_interest', 'Interest earned (1099-INT)'], ['us_dividends', 'Dividends (1099-DIV box 1a)'], ['us_qualified', 'Qualified dividends (1099-DIV box 1b)'],
   ['us_gain_long', 'Capital gain or loss, held over a year'], ['us_gain_short', 'Capital gain or loss, held a year or less'],
@@ -773,6 +773,8 @@ export const TAX_ITEM_KINDS_US = [
   ['us_aotc', 'College costs for one student, first four years (add one per student)'], ['us_llc', 'Other tuition and course fees (grad school, job courses)'],
 ];
 /** US items whose amount can be negative (a capital loss). */
+/** Canadian items only: a US state left over from United States tax help isn't a province. */
+export const caItems = (items) => items.filter((i) => i.kind !== 'residence' || PROVINCES[i.province]);
 export const US_SIGNED_KINDS = ['us_gain_long', 'us_gain_short', 'us_other_income'];
 export const taxKindLabel = (k, us = false) => ((us ? TAX_ITEM_KINDS_US : TAX_ITEM_KINDS).find((x) => x[0] === k) || TAX_ITEM_KINDS.find((x) => x[0] === k) || [k, k])[1];
 /** Where someone lived on a date, from their "moved to" items: null when it's before the first one. */

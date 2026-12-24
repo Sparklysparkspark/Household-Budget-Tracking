@@ -1,4 +1,4 @@
-import { gstReturn, gstReg, ITC_RULES, lifeOf, guessLife, shopName, localDay, addDay, addMonths, esc, yearFraction, formsFor, PROVINCES, businessReport, taxSummary, personalTax, TAX_ITEM_KINDS, TAX_ITEM_KINDS_US, taxKindLabel, T2125_LINES, US_STATES, regionName, scheduleCLine, usLineLabel, CCA_CLASSES, lineLabel, classLabel, splitGroceryBudget, buildModel, recurring, enrich, money, moneyIn, setHomeCurrency, MONTHS, flowPart } from './finance.js?v=25';
+import { gstReturn, gstReg, ITC_RULES, lifeOf, guessLife, shopName, localDay, addDay, addMonths, esc, yearFraction, formsFor, PROVINCES, businessReport, taxSummary, personalTax, TAX_ITEM_KINDS, TAX_ITEM_KINDS_US, US_SIGNED_KINDS, taxKindLabel, T2125_LINES, US_STATES, regionName, scheduleCLine, usLineLabel, CCA_CLASSES, lineLabel, classLabel, splitGroceryBudget, buildModel, recurring, enrich, money, moneyIn, setHomeCurrency, MONTHS, flowPart } from './finance.js?v=25';
 import { priceObservations, priceBook, overpaid, storeSavings, unitShow, parseSize, prefKey, STAPLES, WEIGHED } from './prices.js?v=2';
 import { taxPlan, ratesFor, taxCountry } from './tax.js?v=9';
 import { STATUSES, statusLabel, usFiler, usRatesFor, usFormsFor } from './ustax.js?v=1';
@@ -1930,6 +1930,19 @@ const US_HINTS = {
   residence: 'Add one for the state you lived in before the move (any date on or before Jan 1) and one for the day you moved. The estimate splits business income between the states.',
   tax_owing: 'Last year\'s "total tax" from your Form 1040. Paying at least that much this year (110% when last year\'s AGI was over $150,000) through withholding and estimated payments avoids a penalty. Leave the date blank.',
   us_agi: 'Last year\'s adjusted gross income from your Form 1040. It decides whether paying 100% or 110% of last year\'s tax is enough to avoid a penalty.',
+  us_interest: 'Taxable interest from banks and bonds (1099-INT box 1). For this year, what you expect for the whole year. Interest from municipal bonds isn\'t taxed federally: leave it out.',
+  us_dividends: 'Total ordinary dividends (1099-DIV box 1a). Add the qualified part as well, as its own item, so it gets the lower rate.',
+  us_qualified: 'The qualified part of your dividends (1099-DIV box 1b). It\'s already inside the box 1a total; this item only tells the estimate which part gets the 0%, 15% or 20% rate.',
+  us_gain_long: 'Gains on stocks, funds or property held more than a year, less what you paid (1099-B). A loss is a negative amount. Long-term gains get the 0%, 15% or 20% rate. Your main home: up to $250,000 of gain ($500,000 joint) is usually tax free, so leave that out.',
+  us_gain_short: 'Gains on things held a year or less, taxed like ordinary income. A loss is a negative amount. Net losses come off other income up to $3,000 a year.',
+  us_other_income: 'Other taxable income: unemployment (1099-G), rental profit, prizes, a taxable part of Social Security. Use a negative amount for a rental loss you can deduct.',
+  us_mortgage: 'Mortgage interest on your main home or a second home (Form 1098 box 1), on up to $750,000 of loans. Include mortgage insurance premiums (box 5): deductible again from 2026, though less above $100,000 of income. Only helps if your itemized deductions add up to more than the standard deduction; the estimate picks whichever is larger.',
+  us_property_tax: 'Property tax on your home. With your state and local income tax it\'s capped at $40,400 ($20,200 married filing separately), less at very high incomes. The state income tax part is worked out for you.',
+  us_medical: 'Medical, dental and vision costs you paid that insurance didn\'t: only the part over 7.5% of your income counts, and only when you itemize. Self-employed health insurance premiums go under their own item instead.',
+  us_charity: 'Gifts to charity that aren\'t saved as donation receipts in Documents (those are counted already). Without itemizing, up to $1,000 ($2,000 joint) of cash gifts comes off; when itemizing, gifts over 0.5% of income count.',
+  us_childcare: 'Daycare, before and after school care or day camp for children under 13 (or a dependent who can\'t care for themself), paid so you could work. Up to $3,000 for one child, $6,000 for two or more. Money from a dependent care FSA at work doesn\'t count.',
+  us_aotc: 'Tuition, fees and course materials for one student in their first four years of college (Form 1098-T), you or a dependent. Add one item per student: each can get up to $2,500, and 40% of it is paid even if you owe no tax.',
+  us_llc: 'Tuition for anything else: graduate school, or courses to improve job skills (Form 1098-T). 20% of up to $10,000 a return. Doesn\'t apply to a student already counted for the first-four-years credit.',
 };
 function personalCard(filer, year) {
   const d = state.data, items = (d.taxItems || []).filter((i) => i.person == null || i.person === filer.id);
@@ -1954,7 +1967,7 @@ function personalCard(filer, year) {
         <label class="field">Date<input type="date" id="tiDate" value="${ed?.date || ''}"></label>
         ${kind === 'residence' ? `<label class="field">${us ? 'State' : 'Province'}<select id="tiProv">${Object.entries(regions()).map(([p, n]) => `<option value="${p}" ${(ed?.province || state.data.users.find((u) => u.id === filer.id)?.province || (us ? '' : 'BC')) === p ? 'selected' : ''}>${n}</option>`).join('')}</select></label>`
           : kind === 'moving_vehicle' ? `<label class="field">Distance (km)<input type="number" id="tiKm" min="0" step="1" value="${ed?.km ?? ''}"></label><label class="field">CRA rate per km<input type="number" id="tiRate" min="0" step="0.005" value="${ed?.rate ?? ''}" placeholder="from canada.ca"></label>`
-          : `<label class="field">Amount<input type="number" id="tiAmt" min="0" step="0.01" value="${ed?.tx_id && !ed.amount ? '' : ed?.amount ?? ''}" placeholder="or pick a transaction"></label>
+          : `<label class="field">Amount<input type="number" id="tiAmt" ${US_SIGNED_KINDS.includes(kind) ? '' : 'min="0"'} step="0.01" value="${ed?.tx_id && !ed.amount ? '' : ed?.amount ?? ''}" placeholder="or pick a transaction"></label>
              <label class="field">Or from a transaction<select id="tiTx"><option value="">None</option>${yearTx.map((t) => `<option value="${t.id}" ${ed?.tx_id === t.id ? 'selected' : ''}>${fmtDate(t.date, { month: 'short', day: 'numeric' })} · ${esc(t.description.slice(0, 40))} · ${m2(t.amount)}</option>`).join('')}</select></label>`}
         <label class="field">Proof on file<select id="tiDoc"><option value="">None</option>${docs.map((x) => `<option value="${x.id}" ${ed?.doc_id === x.id ? 'selected' : ''}>${esc(x.title)}${x.date ? ` (${fmtDate(x.date)})` : ''}</option>`).join('')}</select></label>
         <label class="field">Note<input id="tiNote" value="${esc(ed?.note || '')}" placeholder="optional"></label>
@@ -2100,7 +2113,7 @@ const usRow = (l, v, hint = '', cls = '') => `<tr class="${cls}"><td class="left
 function usNumbersCard(S, filer, scopeName) {
   const d = state.data, F = filer ? usFiler(d, filer.id) : { status: 'single', children: 0, otherDeps: 0 };
   const P = filer ? personalTax({ items: d.taxItems || [], transactions: d.transactions, year: S.year, person: filer.id }) : { by: {} };
-  const forms = usFormsFor({ state: filer?.province, status: F.status, year: S.year, hasBusiness: S.income > 0 || S.rows.length > 0, hasCapital: S.cca.length > 0, hasHome: S.home > 0, hasHealthIns: !!P.by.health_ins, hasChildren: F.children + F.otherDeps > 0, hasDonations: S.donations > 0 || S.donationReceipts.length > 0 });
+  const forms = usFormsFor({ state: filer?.province, status: F.status, year: S.year, hasBusiness: S.income > 0 || S.rows.length > 0, hasCapital: S.cca.length > 0, hasHome: S.home > 0, hasHealthIns: !!P.by.health_ins, hasChildren: F.children + F.otherDeps > 0, hasDonations: S.donations > 0 || S.donationReceipts.length > 0 || !!P.by.us_charity, by: P.by, estimate: filer ? taxPlan(d, { person: filer.id, year: S.year, asOf: localDay() })?.estimate : null });
   const eq = S.cca[0];
   return `<div class="card no-print-controls ca-tax">
       <div class="section-title"><div><h2>Tax year ${S.year}: numbers to fill in${scopeName ? ` · ${esc(scopeName)}` : ''}</h2><p>For Schedule C (profit or loss from business) and your Form 1040. This organises your numbers; it isn't tax advice, so check the lines against the current form or with your tax preparer.</p></div></div>
@@ -2165,16 +2178,23 @@ function usTaxCard(filer, year, p) {
       <div class="table-wrap"><table><tbody>
         ${row(`Net business profit${joint ? ', both of you' : ''}${p.projected ? ' (projected for the full year)' : ''}`, m2(E.net), p.projected ? `${m2(joint ? p.joint.net : p.net)} so far, with data up to ${fmtDate(p.asOf)}` : '')}
         ${E.wages ? row('Wages from a job (W-2)', m2(E.wages)) : ''}
+        ${E.interest ? row('Interest', m2(E.interest)) : ''}${E.dividends ? row('Dividends', m2(E.dividends), E.qualified ? `${m2(E.qualified)} of it qualified (lower rate)` : '') : ''}
+        ${E.capital ? row(E.capital < 0 ? 'Capital loss (up to $3,000 a year)' : 'Capital gains', E.capital < 0 ? `−${m2(-E.capital)}` : m2(E.capital)) : ''}
+        ${E.otherIncome ? row('Other income', E.otherIncome < 0 ? `−${m2(-E.otherIncome)}` : m2(E.otherIncome)) : ''}
         ${row('Less: half of the self-employment tax', `−${m2(E.seHalf)}`)}
         ${D.sep ? row('Less: SEP-IRA or solo 401(k)', `−${m2(D.sep)}`) : ''}${D.healthIns ? row('Less: self-employed health insurance', `−${m2(D.healthIns)}`) : ''}
         ${D.ira ? row('Less: traditional IRA', `−${m2(D.ira)}`) : ''}${D.hsa ? row('Less: HSA', `−${m2(D.hsa)}`) : ''}
         ${D.student ? row('Less: student loan interest', `−${m2(D.student)}`, p.projected ? 'Expected for the year, from the Loans page' : 'From the Loans page') : ''}
         ${row('Adjusted gross income', `<b>${m2(E.agi)}</b>`, '', 'total')}
-        ${row(`Less: standard deduction (${esc(statusLabel(E.status).toLowerCase())})`, `−${m2(E.standard)}`)}
+        ${E.itemizing
+          ? row('Less: itemized deductions', `−${m2(E.deduction)}`, [E.itemized.salt && `state and local tax ${m2(E.itemized.salt)}`, E.itemized.mortgage && `mortgage interest ${m2(E.itemized.mortgage)}`, E.itemized.medical && `medical over 7.5% of income ${m2(E.itemized.medical)}`, E.itemized.gifts && `charity ${m2(E.itemized.gifts)}`].filter(Boolean).join(', ') + `. More than the ${m2(E.standard)} standard deduction.`)
+          : row(`Less: standard deduction (${esc(statusLabel(E.status).toLowerCase())})`, `−${m2(E.standard)}`, E.itemized.total ? `More than itemizing (${m2(E.itemized.total)})` : '')}
         ${E.charity ? row('Less: cash gifts to charity', `−${m2(E.charity)}`) : ''}
+        ${E.senior ? row('Less: deduction for 65 or older', `−${m2(E.senior)}`) : ''}
         ${row('Less: qualified business income deduction', `−${m2(E.qbi)}`, '20% of business profit, phased out at high incomes')}
         ${row('Taxable income', `<b>${m2(E.taxable)}</b>`, '', 'total')}
-        ${row('Federal income tax', m2(E.federal), E.childCredit ? `After ${m2(E.childCredit)} of child tax credit` : '')}
+        ${row('Federal income tax', m2(E.federal), [E.gainsTax ? `includes ${m2(E.gainsTax)} at the capital gains rates` : '', ...[['child', 'child tax credit'], ['care', 'child care credit'], ['education', 'education credits'], ['savers', 'saver\'s credit'], ['eitc', 'earned income credit']].filter(([k]) => E.credits[k]).map(([k, l]) => `${m2(E.credits[k])} ${l}`)].filter(Boolean).join('; ').replace(/; (\$|−)/, '; after $1').replace(/^(\$[\d,.]+ )/, 'After $1'))}
+        ${E.niit ? row('Net investment income tax', m2(E.niit), '3.8% on investment income over the threshold') : ''}
         ${row('Self-employment tax', m2(E.seTotal), `Social Security and Medicare, both halves: 15.3% on 92.35% of profit${joint && E.se.filter((x) => x.total).length > 1 ? ` (${E.se.map((x, i) => `${esc(names[i])} ${m2(x.total)}`).join(', ')})` : ''}`)}
         ${E.addlMedicare ? row('Additional Medicare tax', m2(E.addlMedicare), '0.9% on earnings over the threshold') : ''}
         ${E.states.map((x) => row(`${esc(regionName(x.state))} tax`, m2(x.tax), E.states.length > 1 ? `${pct(x.share)} of business income earned while living there` : '')).join('')}
@@ -2193,7 +2213,7 @@ function usTaxCard(filer, year, p) {
         <p class="meta">Each extra dollar of business income costs about ${pct(E.marginal)} in tax; each extra dollar into a SEP-IRA saves about ${pct(E.sepSaves)}.</p>
         ${usInstalmentNote(filer)}
         ${(E.notes || []).map((n) => `<p class="meta">${esc(n)}</p>`).join('')}
-        <p class="meta">Counts federal income tax with the standard deduction, self-employment tax, the QBI deduction, the child tax credit, state income tax and the local rate in Settings, and the personal items above. Leaves out itemized deductions, other income (interest, investments), the earned income credit and other credits, so the real figure can differ.</p>
+        <p class="meta">Counts federal income tax (standard deduction or itemizing, whichever is larger), self-employment tax, the QBI deduction, investment income, the child tax, child care, education, saver's and earned income credits, state income tax and the local rate in Settings, and the personal items above. Leaves out the premium tax credit and other less common credits, so the real figure can differ.</p>
       </div></div>
     </div>`;
 }
@@ -2419,6 +2439,8 @@ function usFilingSettings() {
         ${F.status === 'married_joint' && others.length ? `<label class="field">Jointly with<select id="usSpouse"><option value="">Someone not in this budget</option>${others.map((u) => `<option value="${u.id}" ${F.spouse === u.id ? 'selected' : ''}>${esc(u.display_name)}</option>`).join('')}</select></label>` : ''}
         <label class="field">Children under 17<input type="number" id="usKids" min="0" max="20" step="1" value="${F.children}"></label>
         <label class="field">Other dependents<input type="number" id="usDeps" min="0" max="20" step="1" value="${F.otherDeps}"></label>
+        <label class="check"><input type="checkbox" id="usSenior" ${mine.senior ? 'checked' : ''}> I'm 65 or older (by Dec 31)</label>
+        ${F.status === 'married_joint' && F.spouse == null ? `<label class="check"><input type="checkbox" id="usSpouseSenior" ${mine.spouseSenior ? 'checked' : ''}> My spouse is 65 or older</label>` : ''}
         <label class="field">Local income tax %<input type="number" id="usLocal" min="0" max="20" step="0.001" value="${F.local ? Math.round(F.local * 100000) / 1000 : ''}" placeholder="0"><small>City or county income tax, if yours has one (for example New York City, Philadelphia, Ohio cities, Maryland counties).</small></label>
       </div>
       <p class="meta">${byOther ? `${esc(byOther.display_name)} set up a joint return with you, so one return covers you both. ` : ''}${F.status === 'married_joint' ? 'A joint return adds up both of your business profit, wages and deductions, so put both people\'s numbers in the app. If your spouse isn\'t in this budget, add their wages and tax withheld as your own personal tax items.' : 'Head of household is for unmarried people paying more than half the cost of a home for a qualifying person.'}</p>`;
@@ -2586,6 +2608,8 @@ function renderSettings() {
   if ($('#usSpouse')) $('#usSpouse').onchange = (e) => usSave({ spouse: e.target.value ? +e.target.value : null });
   if ($('#usKids')) $('#usKids').onchange = (e) => usSave({ children: +e.target.value || 0 });
   if ($('#usDeps')) $('#usDeps').onchange = (e) => usSave({ otherDeps: +e.target.value || 0 });
+  if ($('#usSenior')) $('#usSenior').onchange = (e) => usSave({ senior: e.target.checked });
+  if ($('#usSpouseSenior')) $('#usSpouseSenior').onchange = (e) => usSave({ spouseSenior: e.target.checked });
   if ($('#usLocal')) $('#usLocal').onchange = (e) => usSave({ local: (+e.target.value || 0) / 100 });
   $('#shAdd').onclick = () => act(async () => { await post('/api/shares', { entity: $('#shEnt') ? +$('#shEnt').value : (d.entities || [])[0]?.id ?? null, category_id: +$('#shCat').value, pct: +$('#shPct').value, line: $('#shLine').value, from_date: $('#shFrom').value || null, to_date: $('#shTo').value || null }); await reload(); }, 'Saved');
   $$('[data-sharedel]').forEach((b) => (b.onclick = () => act(async () => { await api(`/api/shares/${b.dataset.sharedel}`, { method: 'DELETE' }); await reload(); }, 'Removed')));

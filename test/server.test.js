@@ -928,3 +928,11 @@ test('download everything, then import it back: nothing lost, old database kept,
   const back = await fetch(`${base}/api/documents/${doc.body.id}/file`, { headers: { Cookie: cookie } });
   assert.ok(Buffer.from(await back.arrayBuffer()).equals(pdf));
 });
+
+test('US items: a capital loss can be negative, other amounts can\'t', async () => {
+  const me = (await req('/api/data')).body.users[0].id;
+  assert.equal((await req('/api/tax-items', { method: 'POST', body: { person: me, year: 2026, kind: 'us_gain_long', amount: -2500 } })).status, 200);
+  assert.equal((await req('/api/tax-items', { method: 'POST', body: { person: me, year: 2026, kind: 'us_mortgage', amount: -5 } })).status, 400);
+  assert.equal((await req('/api/settings', { method: 'POST', body: { usTax: { person: me, senior: true } } })).status, 200);
+  assert.equal((await req('/api/data')).body.settings.usTax[me].senior, true);
+});

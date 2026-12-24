@@ -230,3 +230,48 @@ test('Arizona dependent credits and Ohio exemptions', () => {
   // Ohio with no business income: $2,400 exemption at $30,000
   assert.equal(st('OH', 30000, 'single', { net: 0 }), r(332 + 0.0275 * (30000 - 2400 - 26050)));
 });
+
+const us1 = (o) => estimateUS({ year: 2026, status: 'single', state: 'TX', ...o });
+
+test('long-term gains get the 0% rate under $49,450, and cap the QBI deduction', () => {
+  const e = us1({ people: [{ net: 30000 }], extra: { gainLong: 20000 } });
+  assert.equal(e.agi, 47880.57);
+  assert.equal(e.qbi, 2356.11);            // 20% of (taxable income less the gain)
+  assert.equal(e.gainsTax, 0);
+  assert.equal(e.incomeTax, 942.45);       // 10% of the $9,424.46 of ordinary income
+});
+
+test('a capital loss takes at most $3,000 off other income', () => {
+  assert.equal(us1({ people: [{ net: 60000 }], extra: { gainShort: -10000 } }).capital, -3000);
+});
+
+test('the net investment income tax: 3.8% above $200,000', () => {
+  const e = us1({ people: [{ net: 50000 }], extra: { interest: 300000 } });
+  assert.equal(e.niit, r(0.038 * (e.agi - 200000)));
+});
+
+test('itemizing wins when mortgage interest and state tax beat the standard deduction', () => {
+  const e = us1({ state: 'CA', people: [{ net: 150000 }], extra: { mortgage: 20000, propertyTax: 8000 } });
+  assert.ok(e.itemizing);
+  assert.equal(e.itemized.salt, r(e.stateTotal + 8000));   // under the $40,400 cap
+  assert.equal(e.deduction, r(e.itemized.salt + 20000));
+  assert.ok(!us1({ people: [{ net: 150000 }], extra: { mortgage: 5000 } }).itemizing);
+});
+
+test('the earned income credit with one child, and the refundable child tax credit', () => {
+  const e = us1({ people: [{ net: 20000 }], children: 1 });
+  assert.equal(e.credits.eitc, 4427);       // the maximum, below the $23,890 phase-out
+  assert.ok(e.federal < 0);                 // a refund
+});
+
+test('child care credit: 35% of $6,000 for two children at $124,000', () => {
+  const e = us1({ status: 'married_joint', people: [{ net: 80000 }, { net: 0, wages: 50000 }], children: 2, extra: { childcare: 8000 } });
+  assert.equal(e.credits.care, 2100);
+});
+
+test('American Opportunity credit and the senior deduction', () => {
+  const e = us1({ people: [{ net: 60000 }], extra: { aotc: [5000], seniors: 1 } });
+  assert.equal(e.credits.education, 2500);
+  assert.equal(e.senior, 6000);
+  assert.equal(e.standard, 16100 + 2050);
+});

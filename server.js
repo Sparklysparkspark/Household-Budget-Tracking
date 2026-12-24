@@ -194,7 +194,10 @@ function cleanLoan(b) {
 const validPassword = (pw) => typeof pw === 'string' && pw.length >= 10 && pw.length <= 200;
 
 const TAX_KINDS = ['fhsa', 'rrsp', 'moving_transport', 'moving_vehicle', 'moving_meals', 'moving_lodging', 'moving_other', 'instalment', 'residence', 'tuition_carry', 'tax_owing',
-  'sep', 'ira', 'hsa', 'health_ins', 'us_wages', 'us_withheld', 'us_agi'];
+  'sep', 'ira', 'hsa', 'health_ins', 'us_wages', 'us_withheld', 'us_agi',
+  'us_interest', 'us_dividends', 'us_qualified', 'us_gain_long', 'us_gain_short', 'us_other_income', 'us_mortgage', 'us_property_tax', 'us_medical', 'us_charity',
+  'us_childcare', 'us_aotc', 'us_llc'];
+const SIGNED_KINDS = ['us_gain_long', 'us_gain_short', 'us_other_income'];   // a capital loss is a negative amount
 function cleanTaxItem(b) {
   const kind = String(b.kind || '');
   if (!TAX_KINDS.includes(kind)) throw bad('Pick what kind of item it is');
@@ -205,9 +208,9 @@ function cleanTaxItem(b) {
   if (!(Number.isInteger(year) && year >= 2000 && year <= 2100)) throw bad('Pick the tax year');
   const province = kind === 'residence' ? String(b.province || '') : null;
   if (kind === 'residence' && !REGION_CODES.includes(province)) throw bad('Pick a province, territory or state');
-  const num = (v, what, dp = 2) => { if (v == null || v === '') return null; const n = Math.round(Number(v) * 10 ** dp) / 10 ** dp; if (!(n >= 0) || !Number.isFinite(n)) throw bad(`${what} must be a positive number`); return n; };
+  const num = (v, what, dp = 2, signed = false) => { if (v == null || v === '') return null; const n = Math.round(Number(v) * 10 ** dp) / 10 ** dp; if (!Number.isFinite(n) || (!signed && !(n >= 0))) throw bad(`${what} must be a positive number`); return n; };
   const km = kind === 'moving_vehicle' ? num(b.km, 'Distance') : null, rate = kind === 'moving_vehicle' ? num(b.rate, 'Rate per km', 4) : null;
-  let amount = kind === 'residence' ? null : num(b.amount, 'Amount');
+  let amount = kind === 'residence' ? null : num(b.amount, 'Amount', 2, SIGNED_KINDS.includes(kind));
   if (kind === 'moving_vehicle' && km != null && rate != null) amount = Math.round(km * rate * 100) / 100;
   const tx_id = b.tx_id == null || b.tx_id === '' ? null : Number(b.tx_id);
   if (tx_id != null && !db.prepare('SELECT 1 FROM transactions WHERE id = ?').get(tx_id)) throw bad('That transaction no longer exists');
@@ -613,6 +616,7 @@ async function api(req, res, p, user) {
       }
       const count = (k, what) => { if (k in b.usTax) { const n = Number(b.usTax[k]); if (!(Number.isInteger(n) && n >= 0 && n <= 20)) throw bad(`${what} must be a whole number`); cur[k] = n; } };
       count('children', 'Children'); count('otherDeps', 'Other dependents');
+      for (const k of ['senior', 'spouseSenior']) if (k in b.usTax) cur[k] = !!b.usTax[k];   // 65 or older by Dec 31
       if ('local' in b.usTax) { const n = b.usTax.local === '' || b.usTax.local == null ? 0 : Number(b.usTax.local); if (!(n >= 0 && n <= 0.2)) throw bad('Local tax must be between 0 and 20%'); cur.local = Math.round(n * 1e6) / 1e6; }
       all[person] = cur;
       D.setSetting(db, 'usTax', all);

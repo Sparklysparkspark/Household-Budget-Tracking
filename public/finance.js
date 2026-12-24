@@ -764,7 +764,16 @@ export const TAX_ITEM_KINDS_US = [
   ['residence', 'Moved to a state (lived and worked there from this date)'],
   ['tax_owing', 'Total tax on last year\'s Form 1040 (for estimated payments)'],
   ['us_agi', 'Adjusted gross income on last year\'s Form 1040'],
+  ['us_interest', 'Interest earned (1099-INT)'], ['us_dividends', 'Dividends (1099-DIV box 1a)'], ['us_qualified', 'Qualified dividends (1099-DIV box 1b)'],
+  ['us_gain_long', 'Capital gain or loss, held over a year'], ['us_gain_short', 'Capital gain or loss, held a year or less'],
+  ['us_other_income', 'Other income (unemployment, rental profit, prizes)'],
+  ['us_mortgage', 'Mortgage interest on your home (Form 1098)'], ['us_property_tax', 'Property tax on your home'],
+  ['us_medical', 'Medical and dental costs (not paid back by insurance)'], ['us_charity', 'Gifts to charity without a receipt in Documents'],
+  ['us_childcare', 'Child or dependent care costs (so you can work)'],
+  ['us_aotc', 'College costs for one student, first four years (add one per student)'], ['us_llc', 'Other tuition and course fees (grad school, job courses)'],
 ];
+/** US items whose amount can be negative (a capital loss). */
+export const US_SIGNED_KINDS = ['us_gain_long', 'us_gain_short', 'us_other_income'];
 export const taxKindLabel = (k, us = false) => ((us ? TAX_ITEM_KINDS_US : TAX_ITEM_KINDS).find((x) => x[0] === k) || TAX_ITEM_KINDS.find((x) => x[0] === k) || [k, k])[1];
 /** Where someone lived on a date, from their "moved to" items: null when it's before the first one. */
 export function provinceOn(residences, date) {

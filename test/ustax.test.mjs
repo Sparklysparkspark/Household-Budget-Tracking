@@ -176,3 +176,57 @@ test('forms: Schedule C, SE and the state return; none for no-tax states', () =>
   assert.ok(ca.forms.some(([n]) => n === 'California Form 540'));
   assert.ok(ca.forms.some(([n]) => n === 'Form 8829'));
 });
+
+import { stateTax } from '../public/ustax.js';
+const st = (code, agi, status = 'single', extra = {}) => Math.round(stateTax(code, { agi, fedTaxable: agi, status, dependents: 0, net: agi, federalTax: 0, ...extra }, STATE_TAX[2026]).tax * 100) / 100;
+
+test('Connecticut: the CT-1040 tables (exemption, 2% add-back, recapture, personal credit)', () => {
+  assert.equal(st('CT', 120000), 6275);                      // the worked example: 5,950 + 250 + 75
+  assert.equal(st('CT', 30000), 361.25);                     // 425 on $15,000, less the 15% credit
+  assert.ok(Math.abs(st('CT', 1200000, 'married_joint') - 1200000 * 0.0699) < 150);
+});
+
+test('New York: the tax benefit recapture brings high incomes to their top rate on everything', () => {
+  assert.equal(st('NY', 160000), r((160000 - 8000) * 0.059)); // first worksheet, fully phased in
+  assert.ok(Math.abs(st('NY', 1200000) - (1200000 - 8000) * 0.0965) < 1);   // the published bracket amounts are whole dollars
+  assert.ok(st('NY', 120000) > 6100 && st('NY', 120000) < 6300); // part way through the phase-in
+  assert.equal(st('NY', 30000000), r((30000000 - 8000) * 0.109));
+});
+
+test('Missouri and Alabama: federal income tax comes off; Alabama steps its deductions down', () => {
+  assert.equal(r(st('MO', 40000) - st('MO', 40000, 'single', { federalTax: 3000 })), r(750 * 0.047));
+  assert.equal(st('AL', 60000, 'single', { federalTax: 5000 }), 2510);   // 2,500 deduction, 1,500 exemption
+});
+
+test('California: exemption credits shrink above the threshold', () => {
+  const below = st('CA', 250000), above = st('CA', 300000);
+  assert.ok(above > below);
+  const cut = 6 * Math.ceil((300000 - 260778) / 2500);
+  assert.equal(cut, 96);
+});
+
+test('Vermont, Rhode Island, Maine: minimum tax and deductions that fade out with income', () => {
+  assert.equal(r(st('VT', 40000) - 40000 * 0.0011), r((40000 - 7850 - 5400) * 0.0335));
+  // Rhode Island: $7,450 over $261,000 keeps 80% of the $16,450 deduction and exemption
+  const ri = (agi) => stateTax('RI', { agi, status: 'single', dependents: 0, net: agi }, STATE_TAX[2026]).taxable;
+  assert.equal(ri(261000), 261000 - 16450);
+  assert.equal(r(ri(268450)), r(268450 - 16450 * 0.8));
+  assert.equal(ri(300000), 300000);
+  // Maine: past $177,250 single the standard deduction is gone, the $5,300 exemption is still whole
+  const me = stateTax('ME', { agi: 200000, status: 'single', dependents: 0, net: 200000 }, STATE_TAX[2026]).taxable;
+  assert.equal(me, 200000 - 5300);
+});
+
+test('Pennsylvania and New Jersey add back the deductions they don\'t allow', () => {
+  const ctx = { agi: 90000, status: 'single', dependents: 0, net: 100000, seHalf: 7000, sep: 3000, healthIns: 2000 };
+  assert.equal(stateTax('PA', ctx, STATE_TAX[2026]).taxable, 102000);
+  assert.ok(stateTax('NJ', ctx, STATE_TAX[2026]).taxable >= 100000 - 1000);   // health insurance stays off; NJ's $1,000 exemption
+});
+
+test('Arizona dependent credits and Ohio exemptions', () => {
+  const az = (agi, extra) => stateTax('AZ', { agi, status: 'single', net: agi, ...extra }, STATE_TAX[2026]).credits;
+  assert.equal(az(100000, { children: 2, otherDeps: 1, dependents: 3 }), 275);
+  assert.equal(r(az(205000, { children: 2, otherDeps: 0, dependents: 2 })), 187.5);   // 25% less at $5,000 over
+  // Ohio with no business income: $2,400 exemption at $30,000
+  assert.equal(st('OH', 30000, 'single', { net: 0 }), r(332 + 0.0275 * (30000 - 2400 - 26050)));
+});

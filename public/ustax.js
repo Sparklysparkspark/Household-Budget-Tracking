@@ -86,9 +86,12 @@ export function stateTax(code, ctx, states) {
   // some states give a credit per dependent but deduct the personal exemption (dependentKind overrides kind for them)
   const depCredit = ex && (ex.dependentKind || ex.kind) === 'credit';
   const exDeduct = ex ? (ex.kind !== 'credit' ? own : 0) + (depCredit ? 0 : deps) : 0;
-  const exAmount = ex ? (ex.kind === 'credit' ? own : 0) + (depCredit ? deps : 0) : 0;
+  // a state with its own credit rules (California's phase-out) works out the credit amount itself
+  const exAmount = S.credits ? S.credits(ctx) : ex ? (ex.kind === 'credit' ? own : 0) + (depCredit ? deps : 0) : 0;
   const taxable = Math.max(0, base - std - exDeduct - (S.adjust ? S.adjust(ctx, people) : 0));
   let tax = progressive(taxable, pick(S.brackets, status) || []);
+  // a state whose whole calculation is its own (Connecticut's tables) replaces the result
+  if (S.custom) return { tax: S.custom(ctx, progressive), taxable: base, credits: 0 };
   // a different table above some income (Arkansas)
   if (S.altBrackets) { const alt = S.altBrackets(taxable, status, progressive); if (alt != null) tax = alt; }
   if (S.recapture) tax = S.recapture(tax, taxable, status, ctx);
@@ -172,7 +175,8 @@ function computeUS(R, people, status, ded, children, otherDeps, studentInterest,
   const childCredit = nonRefundable + refundable;
   const federal = incomeTax - childCredit;
   const addlMedicare = R.addlMedicare.rate * Math.max(0, wages + seEarnings - R.addlMedicare.threshold[status]);
-  const ctx = { agi, fedTaxable: taxable, federalTax: Math.max(0, federal), status, dependents: children + otherDeps, wages, net };
+  // federalTax: income tax after credits (no SE tax), for states that let you deduct it (Alabama, Missouri)
+  const ctx = { agi, fedTaxable: taxable, federalTax: Math.max(0, federal), status, dependents: children + otherDeps, children, otherDeps, wages, net, seHalf, sep, healthIns };
   const states = parts.map((s) => { const t = stateTax(s.state, ctx, R.states); return { state: s.state, share: s.share, tax: t.tax * s.share }; });
   const stateTotal = states.reduce((a, x) => a + x.tax, 0);
   const local = Math.max(0, localRate || 0) * agi;

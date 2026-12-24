@@ -16,5 +16,5 @@ A brand-new budget opens a **Set up your budget groups** pop-up before you impor
 - **Let the app suggest amounts:** after a few months of imports, the **Suggestions** tab points out groups whose budget doesn't match how you really spend, with a one-click fix.
 
 :::tip
-Groups marked **Giving** count toward your tithe or giving goal. Income categories marked **Earned** are what the tithe is worked out from.
+Groups marked **Giving** count toward your tithe or giving goal. Income categories marked **Earned** are what the tithe is worked out from. Tithing is optional: turn it on or off, and set the percentage, under **Settings > Tithe**. New budgets start with it off.
 :::

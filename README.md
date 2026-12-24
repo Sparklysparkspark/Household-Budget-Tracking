@@ -63,7 +63,7 @@ less would add up to the most over a year.
 
 ## Tithe on what you actually earned
 
-Set a percentage (10% to start) and the app works it out from *earned* income: pay, contract
+Optional (turn it on in Settings). Set a percentage and the app works it out from *earned* income: pay, contract
 income, gifts and allowances, after the tax you'll owe on self-employed income. Reimbursements
 and tax refunds don't count. It tracks what you've given against what's owed, by month and by year.
 

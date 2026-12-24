@@ -35,4 +35,4 @@ On the **Business** page, add the things that go on your return but not on Sched
 
 ## What it leaves out
 
-It uses the standard deduction and leaves out itemized deductions, other income such as interest and investments, and most credits apart from the child tax credit. Some state and local rules are simplified; the estimate says so where it matters. It's an estimate to plan with, not tax advice.
+It uses the standard deduction and leaves out itemized deductions, other income such as interest and investments, and most credits apart from the child tax credit. State tax follows each state's own rules for 2026, including New York's and Connecticut's recapture and the deductions that shrink at higher incomes. A few figures (Utah's credit amounts, California's phase-out start, Vermont's head of household brackets) come from each state's inflation formula, because the state hadn't published them yet. It's an estimate to plan with, not tax advice.

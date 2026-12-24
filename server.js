@@ -607,29 +607,48 @@ async function api(req, res, p, user) {
     if (b.usTax && typeof b.usTax === 'object') {
       const person = Number(b.usTax.person);
       if (person !== user.id) throw bad('You can only change your own filing settings', 403);
-      const all = { ...(D.getSettings(db).usTax || {}) }, cur = { ...(all[person] || {}) };
+      const all = { ...(D.getSettings(db).usTax || {}) }, old = all[person] || {}, cur = { ...old };
+      // a joint return is linked on both people's settings, so the two always agree. Who this person files with now:
+      const isOpen = (s) => s.status == null || (s.status === 'married_joint' && s.spouse == null);
+      const partnerOf = (id, s) => (s.status === 'married_joint' && s.spouse != null ? +s.spouse
+        : isOpen(s) ? Number(Object.entries(all).find(([o, t]) => +o !== id && t?.status === 'married_joint' && +t.spouse === id)?.[0] ?? NaN) || null : null);
+      const before = partnerOf(person, old);
       if ('status' in b.usTax) { if (!['single', 'married_joint', 'married_separate', 'head_of_household'].includes(b.usTax.status)) throw bad('Pick a filing status'); cur.status = b.usTax.status; }
       if ('spouse' in b.usTax) {
         const sp = b.usTax.spouse == null || b.usTax.spouse === '' ? null : Number(b.usTax.spouse);
         if (sp != null && (sp === person || !db.prepare('SELECT 1 FROM users WHERE id = ?').get(sp))) throw bad('Pick who you file with');
         cur.spouse = sp;
+        cur.status = 'married_joint';   // picking who a joint return is with means filing jointly
       }
+      if (cur.status !== 'married_joint') delete cur.spouse;
       const count = (k, what) => { if (k in b.usTax) { const n = Number(b.usTax[k]); if (!(Number.isInteger(n) && n >= 0 && n <= 20)) throw bad(`${what} must be a whole number`); cur[k] = n; } };
       count('children', 'Children'); count('otherDeps', 'Other dependents');
       for (const k of ['senior', 'spouseSenior']) if (k in b.usTax) cur[k] = !!b.usTax[k];   // 65 or older by Dec 31
       if ('local' in b.usTax) { const n = b.usTax.local === '' || b.usTax.local == null ? 0 : Number(b.usTax.local); if (!(n >= 0 && n <= 0.2)) throw bad('Local tax must be between 0 and 20%'); cur.local = Math.round(n * 1e6) / 1e6; }
+      // still on the same joint return unless this change moved them off it
+      const after = cur.status === 'married_joint' ? (cur.spouse != null ? +cur.spouse : 'spouse' in cur ? null : before) : cur.status == null ? before : null;
+      const SHARED = ['children', 'otherDeps', 'local'];   // one joint return has one set of these
+      if (after != null && after !== before) {
+        const t = all[after] || {};
+        if (!isOpen(t) && !(t.status === 'married_joint' && +t.spouse === person)) {
+          const nm = db.prepare('SELECT display_name FROM users WHERE id = ?').get(after)?.display_name || 'They';
+          throw bad(`${nm} has picked a different filing status. They can pick "Married filing jointly" in their own Settings first.`);
+        }
+        const link = { ...t, status: 'married_joint', spouse: person };
+        for (const k of SHARED) { const v = k in cur ? cur[k] : t[k]; if (v !== undefined) { cur[k] = v; link[k] = v; } }
+        all[after] = link;
+        cur.spouse = after;
+      } else if (after != null) {
+        all[after] = { ...(all[after] || {}), ...Object.fromEntries(SHARED.filter((k) => k in b.usTax).map((k) => [k, cur[k]])) };
+      }
+      if (before != null && before !== after) {
+        // the other person leaves the return too: separately if this person is still married, otherwise unset
+        const t = { ...(all[before] || {}) };
+        delete t.spouse;
+        if (cur.status === 'married_separate' || cur.status === 'married_joint') t.status = 'married_separate'; else delete t.status;
+        all[before] = t;
+      }
       all[person] = cur;
-      // leaving a joint return: whoever had linked to this person files on their own too
-      if ('status' in b.usTax && cur.status !== 'married_joint') {
-        for (const [id, s] of Object.entries(all)) if (+id !== person && s?.status === 'married_joint' && +s.spouse === person) all[id] = { ...s, spouse: null };
-      }
-      // one joint return has one set of dependents and one local rate: keep both spouses' copies the same
-      const sp = cur.status === 'married_joint' && cur.spouse != null ? cur.spouse
-        : Object.entries(all).find(([id, s]) => +id !== person && s?.status === 'married_joint' && +s.spouse === person && (cur.status == null || (cur.status === 'married_joint' && !('spouse' in cur))))?.[0];
-      if (sp != null) {
-        const shared = Object.fromEntries(['children', 'otherDeps', 'local'].filter((k) => k in b.usTax || ('spouse' in b.usTax && k in cur)).map((k) => [k, cur[k]]));
-        if (Object.keys(shared).length) all[sp] = { ...(all[sp] || {}), ...shared };
-      }
       D.setSetting(db, 'usTax', all);
     }
     if ('treatPct' in b) { const v = Number(b.treatPct); if (!(v >= 0 && v <= 1)) throw bad('Treats must be between 0 and 100%'); D.setSetting(db, 'treatPct', v); }

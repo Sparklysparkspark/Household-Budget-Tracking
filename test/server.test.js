@@ -942,3 +942,19 @@ test('you can only change your own US filing settings', async () => {
   const other = d.users.find((u) => u.id !== myId);
   if (other) assert.equal((await req('/api/settings', { method: 'POST', body: { usTax: { person: other.id, status: 'single' } } })).status, 403);
 });
+
+test('joint returns are linked on both people, and leaving one unlinks both', async () => {
+  const me = (await req('/api/session')).body.user.id;
+  let other = (await req('/api/data')).body.users.find((u) => u.id !== me);
+  if (!other) { await req('/api/users', { method: 'POST', body: { username: 'spouse-test', displayName: 'Spouse', password: 'long-enough-password' } }); other = (await req('/api/data')).body.users.find((u) => u.id !== me); }
+  const us = async () => (await req('/api/data')).body.settings.usTax;
+  await req('/api/settings', { method: 'POST', body: { usTax: { person: me, status: 'single' } } });
+  assert.equal((await req('/api/settings', { method: 'POST', body: { usTax: { person: me, spouse: other.id, children: 3 } } })).status, 200);
+  let t = await us();
+  assert.equal(t[other.id].spouse, me); assert.equal(t[other.id].status, 'married_joint'); assert.equal(t[other.id].children, 3);
+  assert.equal((await req('/api/settings', { method: 'POST', body: { usTax: { person: me, status: 'married_separate' } } })).status, 200);
+  t = await us();
+  assert.equal(t[other.id].status, 'married_separate'); assert.equal(t[other.id].spouse, undefined); assert.equal(t[me].spouse, undefined);
+  // now they file separately, so they can't be pulled onto a joint return from this side
+  assert.equal((await req('/api/settings', { method: 'POST', body: { usTax: { person: me, spouse: other.id } } })).status, 400);
+});

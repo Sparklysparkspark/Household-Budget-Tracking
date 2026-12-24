@@ -574,7 +574,7 @@ function renderOverview() {
   const doneTax = M.months.filter((m) => m.complete).reduce((a, m) => a + taxIn(m.key), 0) / (M.avg.months || 1);
   const A = AT ? { ...M.avg, earned: M.avg.earned - doneTax, income: M.avg.income - doneTax, saved: M.avg.saved - doneTax } : M.avg;
   if (AT) A.savingsRate = A.income ? A.saved / A.income : null;
-  const setAside = plans.reduce((a, p) => a + p.setAsideSoFar, 0), bill = plans.filter((p, i) => !(p.spouse != null && plans.slice(0, i).some((q) => q.person === p.spouse))).reduce((a, p) => a + p.estimate.owing, 0);   // a joint return once
+  const setAside = plans.reduce((a, p) => a + p.setAsideSoFar, 0), bill = plans.filter((p, i) => !(p.spouse != null && plans.slice(0, i).some((q) => q.person === p.spouse && q.spouse === p.person))).reduce((a, p) => a + p.estimate.owing, 0);   // a joint return once
   const top = M.insights.slice(0, 3);
   const catRows = M.categories.filter((c) => c.ytd || c.budget).map((c) => {
     const ratio = c.budget ? c.avg / c.budget : null;

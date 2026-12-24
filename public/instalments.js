@@ -167,7 +167,10 @@ function usUpcoming(data, { person, today, count }) {
     const last = year - 1 <= thisYear ? plan(year - 1) : null;
     // the estimate and withholding cover federal, state and local tax; last year's Form 1040 total is federal only, so
     // it's grossed up by this year's state and local share to compare like with like
-    const fedShare = p && p.estimate.total > 0 ? Math.max(0.01, 1 - (p.estimate.stateTotal + p.estimate.local) / p.estimate.total) : 1;
+    // (the share comes from last year's estimate when there is one; refundable credits can make this year's federal
+    // part tiny, so it's never taken below half)
+    const shareFrom = last && last.estimate.total > 0 ? last.estimate : p && p.estimate.total > 0 ? p.estimate : null;
+    const fedShare = shareFrom ? Math.min(1, Math.max(0.5, 1 - (shareFrom.stateTotal + shareFrom.local) / shareFrom.total)) : 1;
     const prior = has('tax_owing', year - 1) ? sumKind('tax_owing', year - 1) / fedShare : last ? last.estimate.total : null;
     const priorAgi = has('us_agi', year - 1) ? sumKind('us_agi', year - 1) : last ? last.estimate.agi : null;
     const estimate = p ? p.estimate.total : prior;

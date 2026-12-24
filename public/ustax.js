@@ -314,8 +314,10 @@ export function usFiler(data, person) {
   const mine = all[person] || {};
   // a spouse who picked "jointly with" this person makes it a joint return, unless this person has picked another
   // status or said their spouse isn't in this budget
-  const open = mine.status == null || (mine.status === 'married_joint' && !('spouse' in mine));
-  const partner = mine.status === 'married_joint' && mine.spouse != null ? +mine.spouse
+  // (the server keeps both people's settings pointing at each other; a one-sided link doesn't count)
+  const open = mine.status == null || (mine.status === 'married_joint' && mine.spouse == null);
+  const t = mine.spouse != null ? all[mine.spouse] || {} : null;
+  const partner = mine.status === 'married_joint' && mine.spouse != null && (t.status == null || (t.status === 'married_joint' && (t.spouse == null || +t.spouse === person))) ? +mine.spouse
     : open ? Object.entries(all).find(([id, s]) => s?.status === 'married_joint' && +s.spouse === person)?.[0] : null;
   const spouse = partner != null && (data.users || []).some((u) => u.id === +partner) && +partner !== person ? +partner : null;
   const status = spouse != null ? 'married_joint' : mine.status === 'married_joint' ? 'married_joint' : (mine.status || 'single');

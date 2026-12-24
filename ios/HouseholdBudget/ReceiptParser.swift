@@ -69,6 +69,9 @@ enum ReceiptParser {
            let m = s.range(of: #"^-?(\d{1,3}(?:[.,]\d{3})+[.,]\d{2}|\d{1,5}[.,]\d{2})(?=\s)"#, options: .regularExpression) {
             s = String(s[m.upperBound...]).trimmingCharacters(in: .whitespaces) + "  " + s[m]
         }
+        // faded print: a price after an item code read in pieces ("1  .50", "1.  50", or "1  75 F" with its tax letter)
+        s = s.replacingOccurrences(of: #"(\d{8,}\s+)(\d{1,3})\s*(?:\.\s+|\s+\.\s*)(\d{2})((?:\s+[A-Z]{1,2}_?)?)\s*$"#, with: "$1$2.$3$4", options: .regularExpression)
+        s = s.replacingOccurrences(of: #"(\d{8,}\s+)(\d{1,3})\s+(\d{2})(\s+[A-Z]{1,2}_?)\s*$"#, with: "$1$2.$3$4", options: .regularExpression)
         return s
     }
 
@@ -112,6 +115,8 @@ enum ReceiptParser {
             let isWeigh = weighLine.firstMatch(in: rest, range: NSRange(rest.startIndex..., in: rest)) != nil
             if (name.filter(\.isLetter).count < 2 || isWeigh), let p = pendingName { name = p }
             pendingName = nil
+            // an item whose name didn't read, but whose store code and price did, still counts toward the total
+            if name.filter(\.isLetter).count < 2, code != nil { name = "Item" }
             if name.filter(\.isLetter).count < 2 { continue }
             r.items.append(ParsedItem(name: name, amount: amount, code: code))
         }
@@ -142,6 +147,10 @@ enum ReceiptParser {
     /// A store item number at the start of the line ("1615718 KS S'MORES").
     static func itemCode(_ s: String) -> (String?, String) {
         let t = s.trimmingCharacters(in: .whitespaces)
+        // a barcode after the name ("GIFT BAG  667888645367", Dollarama), or on its own
+        if let m = t.range(of: #"(?:^|\s)(\d{8,14})$"#, options: .regularExpression) {
+            return (String(t[m].filter(\.isNumber)), String(t[..<m.lowerBound]))
+        }
         guard let m = t.range(of: #"^E?\s*(\d{3,10})\s+(?=\S*[A-Za-z])"#, options: .regularExpression) else { return (nil, s) }
         let code = t[m].filter(\.isNumber)
         return (String(code), String(t[m.upperBound...]))

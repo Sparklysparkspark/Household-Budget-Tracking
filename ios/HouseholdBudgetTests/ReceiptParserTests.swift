@@ -61,6 +61,20 @@ final class ReceiptParserTests: XCTestCase {
         XCTAssertEqual(ReceiptParser.parse(lines: ["١٢٠,٠٠ جبنة رومي", "الإجمالي ١,٤١٥,٥٠"]).total, 1415.50)
     }
 
+    /// Faded print: prices read in pieces after the item codes still count, and so does an item whose name didn't read.
+    func testPricesReadInPieces() {
+        let r = ReceiptParser.parse(lines: [
+            "DOLLAR STORE", "TISSUE PAPER  667888412112  1.50 F", "GIFT BAGS  667888022403  1  .50  LL",
+            "GIFT BAG  667888645367  1  .75  LL", "667888630851  1.  50  LL", "XMAS-GIFT BAGS  667888171521  1  75  LL",
+            "SUBTOTAL  $8.00", "GST 5%  $0.40", "TOTAL  $8.40", "NO RETURN",
+        ])
+        XCTAssertEqual(r.total, 8.40)
+        XCTAssertEqual(r.items.map(\.amount), [1.50, 1.50, 1.75, 1.50, 1.75])
+        XCTAssertEqual(r.items[3].name, "Item")
+        // a quantity and a price that aren't after an item code are left alone
+        XCTAssertNil(ReceiptParser.price(in: ReceiptParser.normalize("APPLES  2  50")))
+    }
+
     func testArabicDigitsOnly() {
         XCTAssertEqual(ReceiptParser.normalize("المجموع ٩٩٫٩٩"), "المجموع 99.99")
         XCTAssertEqual(ReceiptParser.normalize("MILK 12.99"), "MILK 12.99") // English lines are left alone

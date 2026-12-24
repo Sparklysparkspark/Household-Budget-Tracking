@@ -267,7 +267,7 @@ function loadAll(user) {
     taxItems: db.prepare('SELECT * FROM tax_items ORDER BY year, date, id').all(),
     settings: (({ fxRates, ...s }) => s)(D.getSettings(db)),
     categories: db.prepare('SELECT * FROM categories ORDER BY kind, sort, name').all(),
-    transactions: withShopKey(db.prepare('SELECT id, date, description, amount, kind, category_id, note, account, reimb_from, reimb_amount, reimb_suggested, biz, biz_entity, biz_pct, biz_project, biz_tax, biz_class, life_years, orig_amount, orig_currency, fx_rate, split_of, source, import_id, version, created_by, updated_by, updated_at FROM transactions ORDER BY date DESC, id DESC').all()),
+    transactions: withShopKey(db.prepare('SELECT id, date, description, amount, kind, category_id, note, account, reimb_from, reimb_amount, reimb_suggested, biz, biz_entity, biz_pct, biz_project, biz_tax, biz_class, life_years, orig_amount, orig_currency, fx_rate, split_of, source, import_id, version, created_by, updated_by, updated_at, (SELECT r.gst FROM receipts r WHERE r.tx_id = transactions.id AND r.gst IS NOT NULL ORDER BY r.id LIMIT 1) receipt_gst FROM transactions ORDER BY date DESC, id DESC').all()),
     shopNames: db.prepare('SELECT key, name FROM shop_names ORDER BY key').all(),
     loans: db.prepare('SELECT * FROM loans ORDER BY closed, id').all(),
     priceItems: db.prepare('SELECT store, item, product, unit, size, ignore FROM price_items').all(),
@@ -480,7 +480,7 @@ async function api(req, res, p, user) {
     const extra = Object.keys(b.patch || {}).filter((k) => !['category_id', 'biz', 'biz_entity', 'kind'].includes(k));
     if (extra.length) throw bad(`These can't be changed for many transactions at once: ${extra.join(', ')}`);
     const patch = cleanTx(b.patch || {}, true);
-    D.tx(db, () => { for (const id of ids) D.updateTx(db, id, patch, null, user.id); });
+    D.tx(db, () => { for (const id of ids) D.updateTx(db, id, patch, null, user.id); if (patch.biz) R.fillGstForTx(db, ids); });
     D.audit(db, user.id, 'bulk-edit', { ids: ids.length, fields: Object.keys(patch) });
     return send(res, 200, { ok: true, count: ids.length });
   }

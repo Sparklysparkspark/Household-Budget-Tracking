@@ -78,6 +78,35 @@ test('a receipt links itself to the one expense that matches', async () => {
   assert.equal((await req('/api/receipts', { method: 'POST', body: { image: Buffer.from('hello').toString('base64') } })).status, 400);
 });
 
+test('a receipt\'s GST fills the GST box of the business purchase it matches, never what was typed', async () => {
+  const cat = await req('/api/categories', { method: 'POST', body: { kind: 'expense', name: 'Office supplies' } });
+  const add = (description, amount, extra = {}) => req('/api/transactions', { method: 'POST', body: { date: '2026-10-12', description, amount, kind: 'expense', category_id: cat.body.id, ...extra } });
+  const biz = (await add('STAPLES 123', 21.0, { biz: 'expense' })).body.id;
+  const typed = (await add('BEST BUY 9', 52.5, { biz: 'expense', biz_tax: 1.11 })).body.id;
+  const later = (await add('LONDON DRUGS 4', 10.5)).body.id;
+  const send = (store, total, taxes, extra = {}) => req('/api/receipts', { method: 'POST', body: { store, date: '2026-10-12', total, items: [{ name: 'THING', amount: total - 1 }], taxes, ...extra } });
+  // GST and PST printed: only the GST can be claimed back
+  const r1 = await send('STAPLES', 21.0, [{ name: 'GST 5%', amount: 1.0 }, { name: 'PST 7%', amount: 1.4 }]);
+  assert.equal(r1.body.receipt.tx_id, biz);
+  assert.equal(r1.body.receipt.gst, 1.0);
+  assert.deepEqual(r1.body.receipt.taxes.map((t) => t.name), ['GST 5%', 'PST 7%']);
+  await send('BEST BUY', 52.5, [{ name: 'GST', amount: 2.5 }]);
+  await send('LONDON DRUGS', 10.5, [{ name: 'HST 13%', amount: 0.5 }]);
+  let data = (await req('/api/data')).body;
+  const tx = (id) => data.transactions.find((t) => t.id === id);
+  assert.equal(tx(biz).biz_tax, 1.0);
+  assert.equal(tx(typed).biz_tax, 1.11, 'typed by hand: kept');
+  assert.equal(tx(later).biz_tax, null, 'not a business purchase: left alone');
+  assert.equal(tx(later).receipt_gst, 0.5, 'but the form can offer it');
+  // marked as business afterwards (all at once from the list): filled in then
+  await req('/api/transactions/bulk', { method: 'POST', body: { ids: [later], patch: { biz: 'expense' } } });
+  data = (await req('/api/data')).body;
+  assert.equal(tx(later).biz_tax, 0.5);
+  // only QST: nothing to claim as GST
+  const q = await send('PHARMAPRIX', 11.5, [{ name: 'TPS', amount: 0.5 }, { name: 'TVQ', amount: 1.0 }], { date: '2026-10-13' });
+  assert.equal(q.body.receipt.gst, 0.5);
+});
+
 test('grocery buckets can be added, renamed, budgeted, reordered and removed', async () => {
   let b = (await req('/api/buckets')).body;
   assert.equal(b[b.length - 1].name, 'Other');

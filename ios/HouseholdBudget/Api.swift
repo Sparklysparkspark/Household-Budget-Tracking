@@ -443,6 +443,7 @@ final class Api: ObservableObject {
         ]
         if let d = parsed.date { body["date"] = Self.day.string(from: d) }
         if let t = parsed.total { body["total"] = t }
+        if !parsed.taxes.isEmpty { body["taxes"] = parsed.taxes.map { ["name": $0.name, "amount": $0.amount] } } // the budget fills in GST/HST from these
         if let c = parsed.currency, hosted || c != Self.homeCurrency { body["currency"] = c } // converted on the server
         if hosted, let slot = Hosted.session?.slot { body["hosted_id"] = Hosted.newId(slot: slot) } // kept on a retry
         if let image { body["image"] = image.base64EncodedString() }

@@ -1109,7 +1109,7 @@ function openTx(id) {
         <label class="field biz-only">Tax line / CCA class<select name="biz_class">${bizClassOptions(t.biz, t.biz_class)}</select></label>
         <label class="field biz-only">Business share %<input type="number" name="biz_pct" min="1" max="100" step="1" value="${t.biz_pct ?? ''}" placeholder="100"><small>e.g. 50 for a phone you also use personally</small></label>
         <label class="field biz-only">Client or project<input type="text" name="biz_project" list="projectList" value="${esc(t.biz_project || '')}" placeholder="Optional"><datalist id="projectList">${[...new Set(state.data.transactions.map((x) => x.biz_project).filter(Boolean))].map((p) => `<option value="${esc(p)}">`).join('')}</datalist></label>
-        <label class="field ${(state.data.shares || []).some((s) => s.category_id === t.category_id) ? '' : 'biz-only'}">GST/HST paid<input type="number" step="0.01" name="biz_tax" value="${t.biz_tax ?? ''}" placeholder="Optional"><small>For input tax credits, if you're registered (0 if none you can claim)</small></label>
+        <label class="field ${(state.data.shares || []).some((s) => s.category_id === t.category_id) ? '' : 'biz-only'}">GST/HST paid<input type="number" step="0.01" name="biz_tax" value="${t.biz_tax ?? t.receipt_gst ?? ''}" placeholder="Optional"><small>${t.biz_tax == null && t.receipt_gst != null ? 'Filled in from the receipt. ' : ''}For input tax credits, if you're registered (0 if none you can claim)</small></label>
       </div>
     </fieldset>
     ${splitBlock(t)}
@@ -1474,6 +1474,7 @@ async function openReceipt(id) {
           <label class="field">Date<input type="date" name="date" value="${r.date || ''}"></label>
           <label class="field">Total<input type="number" step="0.01" name="total" value="${r.total ?? ''}"></label>
         </div>
+        ${(r.taxes || []).length ? `<p class="meta">Tax on the receipt: ${r.taxes.map((x) => `${esc(x.name)} ${m2(x.amount)}`).join(' · ')}${r.gst != null ? ` (GST/HST you can claim: ${m2(r.gst)})` : ''}</p>` : ''}
         <h3 style="margin-top:12px">Matches expense</h3>
         <select name="tx_id" class="wide-select"><option value="">Not matched yet</option>
           ${t && !cands.some((c) => c.id === t.id) ? `<option value="${t.id}" selected>${fmtDate(t.date)} · ${esc(t.description.slice(0, 40))} · ${m2(t.amount)}</option>` : ''}

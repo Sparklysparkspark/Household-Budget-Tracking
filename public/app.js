@@ -397,6 +397,9 @@ const regions = () => (isUS() ? US_STATES : PROVINCES);
 // a purchase's tag (stored as a T2125 line) as it reads for the household's country
 const tagLabel = (l) => (isUS() ? usLineLabel(l) : lineLabel(l));
 const tagCode = (l) => (isUS() ? `Sch C ${scheduleCLine(l)}` : l);
+// Canadian screens ignore a US state left over from United States tax help
+const caProv = (c) => (c && PROVINCES[c] ? c : null);
+const caItems = (items) => items.filter((i) => i.kind !== 'residence' || PROVINCES[i.province]);
 const plainClass = (l) => (isUS() ? l.replace(/ \(\d+%\)$/, '') : l);
 function taxPlans(year, { always = false } = {}) {
   if (!taxOn() && !always) return [];
@@ -2058,7 +2061,7 @@ function checklistCard(filer, year) {
   const active = (list) => list.map((e) => ({ e, S: taxSummary({ ...base, entity: e.id }) })).filter(({ S }) => S.income || S.rows.length || S.cca.length);
   const biz = active(ents);
   const orphans = active((d.entities || []).filter((e) => e.owner == null)).map(({ e }) => e.name);
-  const P = personalTax({ items: d.taxItems || [], transactions: d.transactions, year, person: filer.id, incomeRows: biz.flatMap(({ S }) => S.incomeRows) });
+  const P = personalTax({ items: caItems(d.taxItems || []), transactions: d.transactions, year, person: filer.id, incomeRows: biz.flatMap(({ S }) => S.incomeRows) });
   const row = (label, value, hint = '') => `<tr><td class="left">${label}${hint ? `<div class="muted">${hint}</div>` : ''}</td><td class="nowrap">${value}</td></tr>`;
   const sec = (n, title, body) => `<h3 style="margin-top:16px">${n}. ${title}</h3>${body}`;
   const tbl = (rows) => `<div class="table-wrap"><table><tbody>${rows.join('')}</tbody></table></div>`;
@@ -2143,7 +2146,7 @@ function usNumbersCard(S, filer, scopeName) {
             <tr class="total"><td class="left">Line 31 · Net profit</td><td><b>${m2(S.netIncome)}</b></td></tr></tbody></table>` : ''}
         </div>
         <div>
-          <h3>Forms to fill in${filer ? ` · ${esc(filer.display_name)}${filer.province ? `, ${esc(regionName(filer.province))}` : ''}` : ''}</h3>
+          <h3>Forms to fill in${filer ? ` · ${esc(filer.display_name)}${usStateFor(d, filer.id, S.year) ? `, ${esc(regionName(usStateFor(d, filer.id, S.year)))}` : ''}` : ''}</h3>
           <ul class="doc-list">${forms.forms.map(([n, what]) => `<li><b>${esc(n)}</b>: ${esc(what)}</li>`).join('')}</ul>
           ${forms.notes.map((n) => `<p class="meta">${esc(n)}</p>`).join('')}
           <h3 style="margin-top:14px">Equipment (Form 4562)</h3>
@@ -2303,7 +2306,7 @@ function renderBusiness() {
   const unassigned = ents.length > 1 ? businessReport({ transactions: d.transactions, receipts: d.receipts, from, to, entities: ents }).filter((r) => r.entity == null).length : 0;
   const scopeName = B.entity ? entName(B.entity) : B.person ? state.users.get(B.person) : '';
   const filer = d.users.find((u) => u.id === (B.person ?? (B.entity ? ents.find((e) => e.id === B.entity)?.owner : null) ?? state.me.id));
-  const F = formsFor({ province: filer?.province, hasBusiness: S.income > 0 || S.rows.length > 0, hasCapital: S.cca.length > 0, hasHome: S.home > 0, hasDonations: S.donations > 0 || S.donationReceipts.length > 0, gstPaid: S.tax > 0 });
+  const F = formsFor({ province: caProv(filer?.province), hasBusiness: S.income > 0 || S.rows.length > 0, hasCapital: S.cca.length > 0, hasHome: S.home > 0, hasDonations: S.donations > 0 || S.donationReceipts.length > 0, gstPaid: S.tax > 0 });
   const projects = [...new Set(d.transactions.map((t) => t.biz_project).filter(Boolean))].sort();
   const tot = (k) => rows.reduce((a, r) => a + (r[k] || 0), 0);
   // part-business shares (rent, phone…) fold into one line per category unless asked for each payment
@@ -2366,7 +2369,7 @@ function renderBusiness() {
             <tr class="total"><td class="left">Net business income (line 9946)</td><td><b>${m2(S.netIncome)}</b></td></tr></tbody></table>` : ''}
         </div>
         <div>
-          <h3>Forms to fill in${filer ? ` · ${esc(filer.display_name)}${filer.province ? `, ${PROVINCES[filer.province]}` : ''}` : ''}</h3>
+          <h3>Forms to fill in${filer ? ` · ${esc(filer.display_name)}${caProv(filer.province) ? `, ${PROVINCES[filer.province]}` : ''}` : ''}</h3>
           <ul class="doc-list">${F.forms.map(([n, what]) => `<li><b>${esc(n)}</b>: ${esc(what)}</li>`).join('')}</ul>
           ${F.notes.map((n) => `<p class="meta">${esc(n)}</p>`).join('')}
           <h3 style="margin-top:14px">Capital cost allowance (T2125 Area A)</h3>

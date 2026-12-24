@@ -398,8 +398,8 @@ const regions = () => (isUS() ? US_STATES : PROVINCES);
 const tagLabel = (l) => (isUS() ? usLineLabel(l) : lineLabel(l));
 const tagCode = (l) => (isUS() ? `Sch C ${scheduleCLine(l)}` : l);
 const plainClass = (l) => (isUS() ? l.replace(/ \(\d+%\)$/, '') : l);
-function taxPlans(year) {
-  if (!taxOn()) return [];
+function taxPlans(year, { always = false } = {}) {
+  if (!taxOn() && !always) return [];
   const d = state.data, asOf = d.transactions.reduce((m, t) => (t.date > m ? t.date : m), '');
   const owners = [...new Set((d.entities || []).map((e) => e.owner).filter(Boolean))];
   return owners.map((person) => taxPlan(d, { person, year, asOf })).filter(Boolean);
@@ -2119,7 +2119,7 @@ function usNumbersCard(S, filer, scopeName) {
   const P = { by: {} };
   onReturn.forEach((id, n) => { for (const [k, v] of Object.entries(personalTax({ items: (d.taxItems || []).filter((i) => n === 0 || i.person != null), transactions: d.transactions, year: S.year, person: id }).by)) P.by[k] = (P.by[k] || 0) + v; });
   const RES = filer ? usResidence(d, filer.id, S.year) : null;
-  const forms = usFormsFor({ states: RES && RES.states.length > 1 ? RES.states : null, state: filer ? RES.state : null, status: F.status, year: S.year, hasBusiness: S.income > 0 || S.rows.length > 0, hasCapital: S.cca.length > 0, hasHome: S.home > 0, hasHealthIns: !!P.by.health_ins, hasChildren: F.children + F.otherDeps > 0, hasDonations: S.donations > 0 || S.donationReceipts.length > 0 || !!P.by.us_charity, by: P.by, estimate: filer ? taxPlans(S.year).find((x) => x.person === filer.id || x.spouse === filer.id)?.estimate : null });
+  const forms = usFormsFor({ states: RES && RES.states.length > 1 ? RES.states : null, state: filer ? RES.state : null, status: F.status, year: S.year, hasBusiness: S.income > 0 || S.rows.length > 0, hasCapital: S.cca.length > 0, hasHome: S.home > 0, hasHealthIns: !!P.by.health_ins, hasChildren: F.children + F.otherDeps > 0, hasDonations: S.donations > 0 || S.donationReceipts.length > 0 || !!P.by.us_charity, by: P.by, estimate: filer ? taxPlans(S.year, { always: true }).find((x) => x.person === filer.id || x.spouse === filer.id)?.estimate : null });   // (shown even with tax help off)
   const eq = S.cca[0];
   return `<div class="card no-print-controls ca-tax">
       <div class="section-title"><div><h2>Tax year ${S.year}: numbers to fill in${scopeName ? ` · ${esc(scopeName)}` : ''}</h2><p>For Schedule C (profit or loss from business) and your Form 1040. This organises your numbers; it isn't tax advice, so check the lines against the current form or with your tax preparer.</p></div></div>
@@ -2243,7 +2243,7 @@ function usChecklistCard(filer, year) {
   parts.push(sec(++n, 'Profile', tbl([
     row('Filing status', `<b>${esc(statusLabel(F.status))}</b>${F.spouse != null ? ` with ${esc(state.users.get(F.spouse) || '')}` : ''}`),
     row('State of residence on December 31', usStateFor(d, filer.id, year) ? `<b>${esc(US_STATES[usStateFor(d, filer.id, year)])}</b>` : '<span class="muted">set your state in Settings</span>'),
-    RES.moved ? row('Moved during the year?', `<b>Yes</b>: ${RES.livedIn.map((x) => `${esc(regionName(x.state))} ${x.from ? `from ${fmtDate(x.from)}` : 'from Jan 1'}`).join(', ')}${RES.unknownBefore ? ' (add a "Moved to a state" item for where you lived before, dated on or before Jan 1)' : ''}`, 'File a part-year return in each state.') : '',
+    RES.moved ? row('Moved during the year?', `<b>Yes</b>: ${RES.livedIn.map((x) => `${esc(regionName(x.state))} ${x.from ? `from ${fmtDate(x.from)}` : 'from Jan 1'}`).join(', ')}${RES.livedIn[0]?.from ? ' (add a "Moved to a state" item for where you lived before, dated on or before Jan 1)' : ''}`, 'File a part-year return in each state.') : '',
     F.children || F.otherDeps ? row('Dependents', `${F.children} under 17${F.otherDeps ? `, ${F.otherDeps} other` : ''}`) : '',
   ])));
   if (sumBy('us_wages')) parts.push(sec(++n, 'Wages (W-2)', tbl([row('Wages, box 1', `<b>${m2(sumBy('us_wages'))}</b>`, 'Should match the W-2s; tax software imports them.'), sumBy('us_withheld') ? row('Income tax withheld', m2(sumBy('us_withheld'))) : ''])));

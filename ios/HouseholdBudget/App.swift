@@ -141,12 +141,12 @@ struct OwnServerLoginView: View {
 
 struct HostedLoginView: View {
     @EnvironmentObject var api: Api
-    @State private var service = UserDefaults.standard.string(forKey: "hostedService") ?? Hosted.defaultService
+    // always householdbudget.app; a test copy of the service can be set with the -hostedService launch argument
+    private let service = UserDefaults.standard.string(forKey: "hostedService") ?? Hosted.defaultService
     @State private var email = ""
     @State private var password = ""
     @State private var error: String?
     @State private var busy = false
-    @State private var otherService = (UserDefaults.standard.string(forKey: "hostedService") ?? Hosted.defaultService) != Hosted.defaultService
     var body: some View {
         Form {
                 Section {
@@ -159,20 +159,13 @@ struct HostedLoginView: View {
                         busy = true; error = nil
                         Task {
                             do {
-                                UserDefaults.standard.set(service, forKey: "hostedService")
                                 try await api.signInHosted(service: service, email: email, password: password)
                             } catch { self.error = error.localizedDescription }
                             busy = false
                         }
                     }.disabled(busy || service.isEmpty || email.isEmpty || password.isEmpty)
                 }
-                // almost everyone uses the usual service, so its address stays out of the way
-                Section {
-                    DisclosureGroup("Use a different service address", isExpanded: $otherService) {
-                        TextField("Service address", text: $service).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
-                    }
-                } footer: { Text("Only if your household's budget is shared through a different website.") }
-            }
+        }
             .navigationTitle("Hosted service")
             .navigationBarTitleDisplayMode(.inline)
     }

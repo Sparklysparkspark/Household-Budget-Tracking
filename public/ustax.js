@@ -322,9 +322,9 @@ export function returnParts(items, amt) {
   const ids = [...new Set(items.filter((i) => i.person != null).map((i) => i.person))];
   const people = ids.map((id) => ({ person: id, total: items.filter((i) => i.person === id).reduce((a, i) => a + amt(i), 0) }));
   const nobody = items.filter((i) => i.person == null).reduce((a, i) => a + amt(i), 0);
-  // the same joint total entered more than once (within a dollar), by either spouse or with nobody attached
+  // the same joint total entered more than once, by either spouse or with nobody attached
   const figures = [...people.map((x) => x.total), ...(nobody ? [nobody] : [])];
-  const same = figures.length > 1 && figures.every((t) => Math.abs(t - figures[0]) < 1);
+  const same = figures.length > 1 && figures.every((t) => Math.abs(t - figures[0]) < 0.005);   // exactly the same figure
   return { people, nobody, same, joint: same ? Math.max(...figures) : null };
 }
 
@@ -339,11 +339,19 @@ export const usStateFor = (data, person, year) => usResidence(data, person, year
 export function usResidence(data, person, year, incomeRows = []) {
   const F = usFiler(data, person);
   const who = F.spouse != null ? [Math.min(person, F.spouse), Math.max(person, F.spouse)] : [person];
-  const items = (data.taxItems || []).filter((i) => i.kind === 'residence' && (i.person == null || who.includes(i.person)) && US_STATES[i.province]);
+  // records that don't change the state (a starting record, or the same move entered by both spouses) aren't moves
+  const all = (data.taxItems || []).filter((i) => i.kind === 'residence' && i.date && (i.person == null || who.includes(i.person)) && US_STATES[i.province]).sort((a, b) => a.date.localeCompare(b.date));
+  const items = all.filter((i, k) => k === 0 || i.province !== all.slice(0, k).filter((x) => x.province).at(-1).province);
   const R = personalTax({ items, transactions: data.transactions || [], year, person: null, incomeRows });
   let state = R.provinceDec31 && US_STATES[R.provinceDec31] ? R.provinceDec31 : null;
   if (!state) for (const id of who) { const c = (data.users || []).find((u) => u.id === id)?.province; if (c && US_STATES[c]) { state = c; break; } }
-  return { state, moved: R.moved, split: R.split };
+  // a move: from one state to another, or to a state on a day after Jan 1 when nothing earlier was recorded
+  const m = R.moved;
+  const moved = m && (m.from ? m.from !== m.to : m.date > `${year}-01-01`) ? m : null;
+  // income by state, with income before any record counted for the Dec 31 state, one entry a state
+  const byState = new Map();
+  for (const s of R.split) { const k = s.province === '?' || !US_STATES[s.province] ? state : s.province; if (k) byState.set(k, (byState.get(k) || 0) + s.income); }
+  return { state, moved, split: [...byState].map(([province, income]) => ({ province, income })) };
 }
 
 /** One person's US filing settings: { status, spouse, children, otherDeps, local } (local as a rate, 0.01 = 1%). */

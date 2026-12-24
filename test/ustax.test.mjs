@@ -327,9 +327,9 @@ test('both spouses on a joint return get the same state: the latest move by eith
 
 import { usResidence } from '../public/ustax.js';
 
-test('last year\'s total: a few cents apart, or entered again with nobody attached, is still one figure', () => {
+test('last year\'s total: the exact same figure again (or with nobody attached) is one figure; any difference means separate returns', () => {
   const amt = (i) => i.amount;
-  assert.equal(returnTotal([{ person: 1, amount: 8123 }, { person: 2, amount: 8123.45 }], amt), 8123.45);
+  assert.equal(returnTotal([{ person: 1, amount: 6200 }, { person: 2, amount: 6200.8 }], amt), 12400.8);
   assert.equal(returnTotal([{ person: 1, amount: 8000 }, { person: null, amount: 8000 }], amt), 8000);
 });
 
@@ -342,4 +342,15 @@ test('a joint return\'s moves come from either spouse or nobody in particular, w
   assert.equal(a.state, 'TX'); assert.deepEqual(a, b);
   assert.equal(a.moved.to, 'TX');
   assert.deepEqual(a.split.map((s) => [s.province, s.income]).sort(), [['NY', 1000], ['TX', 3000]]);
+});
+
+test('records that don\'t change the state aren\'t a move, and the split has one entry a state', () => {
+  const d = { users: [{ id: 1, province: 'TX' }, { id: 2, province: 'TX' }], transactions: [],
+    settings: { usTax: { 1: { status: 'married_joint', spouse: 2 }, 2: { status: 'married_joint', spouse: 1 } } },
+    taxItems: [{ id: 1, person: 2, year: 2026, kind: 'residence', date: '2026-01-01', province: 'TX' }, { id: 2, person: 1, year: 2026, kind: 'residence', date: '2026-03-01', province: 'TX' }] };
+  const r = usResidence(d, 1, 2026, [{ date: '2026-02-01', amount: 500 }, { date: '2026-05-01', amount: 700 }]);
+  assert.equal(r.moved, null);
+  assert.deepEqual(r.split, [{ province: 'TX', income: 1200 }]);
+  const none = usResidence({ ...d, taxItems: [] }, 1, 2026, [{ date: '2026-05-01', amount: 700 }]);
+  assert.equal(none.moved, null); assert.deepEqual(none.split, [{ province: 'TX', income: 700 }]);
 });

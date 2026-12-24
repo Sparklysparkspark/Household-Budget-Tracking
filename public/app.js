@@ -1928,7 +1928,7 @@ const US_HINTS = {
   us_withheld: 'Federal income tax withheld (W-2 box 2) plus state income tax withheld (box 17). For this year, what you expect for the whole year. It counts toward what you owe and the estimated payments.',
   instalment: 'Estimated tax payments toward this year, to the IRS (Direct Pay, EFTPS) or your state. The payment due Jan 15 belongs to the year before.',
   residence: 'Add one for the state you lived in before the move (any date on or before Jan 1) and one for the day you moved. The estimate splits business income between the states.',
-  tax_owing: 'Last year\'s "total tax" from your Form 1040. Paying at least that much this year (110% when last year\'s AGI was over $150,000) through withholding and estimated payments avoids a penalty. Leave the date blank.',
+  tax_owing: 'Last year\'s "total tax" from your Form 1040. On a joint return, enter it once, under either of you (separate returns last year: one each). Paying at least that much this year (110% when last year\'s AGI was over $150,000) through withholding and estimated payments avoids a penalty. Leave the date blank.',
   us_agi: 'Last year\'s adjusted gross income from your Form 1040. It decides whether paying 100% or 110% of last year\'s tax is enough to avoid a penalty.',
   us_interest: 'Taxable interest from banks and bonds (1099-INT box 1). For this year, what you expect for the whole year. Interest from municipal bonds isn\'t taxed federally: leave it out.',
   us_dividends: 'Total ordinary dividends (1099-DIV box 1a). Add the qualified part as well, as its own item, so it gets the lower rate.',

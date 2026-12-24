@@ -312,9 +312,11 @@ function computeUS(R, people, status, ded, children, otherDeps, studentInterest,
 export function usFiler(data, person) {
   const all = data.settings?.usTax || {};
   const mine = all[person] || {};
-  // a spouse who picked "jointly with" this person makes it a joint return even if this person hasn't set it
+  // a spouse who picked "jointly with" this person makes it a joint return, unless this person has picked another
+  // status or said their spouse isn't in this budget
+  const open = mine.status == null || (mine.status === 'married_joint' && !('spouse' in mine));
   const partner = mine.status === 'married_joint' && mine.spouse != null ? +mine.spouse
-    : Object.entries(all).find(([id, s]) => s?.status === 'married_joint' && +s.spouse === person)?.[0];
+    : open ? Object.entries(all).find(([id, s]) => s?.status === 'married_joint' && +s.spouse === person)?.[0] : null;
   const spouse = partner != null && (data.users || []).some((u) => u.id === +partner) && +partner !== person ? +partner : null;
   const status = spouse != null ? 'married_joint' : mine.status === 'married_joint' ? 'married_joint' : (mine.status || 'single');
   const theirs = spouse != null ? all[spouse] || {} : {};
@@ -341,10 +343,11 @@ export function usTaxPlan(data, { person, year, asOf }) {
   const base = { transactions: data.transactions, receipts: data.receipts || [], categories: data.categories, documents: data.documents || [], year, entities: data.entities || [], shares: data.shares || [], assets: data.assets || [], country: 'US' };
   const f = yearFraction(asOf, year);
   const today = asOf && asOf > `${year}-12-31` ? `${year}-12-31` : asOf || `${year}-12-31`;
-  const each = who.map((id) => {
+  const each = who.map((id, n) => {
     const biz = (data.entities || []).filter((e) => e.owner === id).map((e) => taxSummary({ ...base, entity: e.id })).filter((S) => S.income);
     const rows = biz.flatMap((S) => S.incomeRows);
-    const P = personalTax({ items: data.taxItems || [], transactions: data.transactions, year, person: id, incomeRows: rows });
+    // items with nobody attached count once for the return (with the first person), not once per spouse
+    const P = personalTax({ items: (data.taxItems || []).filter((i) => n === 0 || i.person != null), transactions: data.transactions, year, person: id, incomeRows: rows });
     const gross = biz.reduce((a, S) => a + S.income, 0), net = biz.reduce((a, S) => a + S.netIncome, 0);
     const running = biz.reduce((a, S) => a + S.income - S.expenses - S.homeAllowed, 0);
     const loans = (data.loans || []).filter((l) => l.student && l.owner === id && l.rate > 0)

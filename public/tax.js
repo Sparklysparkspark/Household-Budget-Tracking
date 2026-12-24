@@ -1,4 +1,4 @@
-import { taxSummary, personalTax, r2, yearFraction } from './finance.js?v=25';
+import { taxSummary, personalTax, r2, yearFraction, PROVINCES } from './finance.js?v=25';
 import { interestPaidIn } from './loans.js?v=3';
 import { usTaxPlan } from './ustax.js?v=1';
 
@@ -231,8 +231,10 @@ export function taxPlan(data, { person, year, asOf }) {
   const f = yearFraction(asOf, year);
   const running = biz.reduce((a, S) => a + S.income - S.expenses - S.homeAllowed, 0);
   const projNet = net + running * (1 / f - 1), projGross = gross / f;
-  const home = P.provinceDec31 || data.users?.find((u) => u.id === person)?.province || 'BC';
-  const split = P.split.map((s) => ({ province: s.province === '?' ? home : s.province, share: s.income }));
+  // a US state left over from United States tax help doesn't count as a province
+  const ca = (c) => (c && PROVINCES[c] ? c : null);
+  const home = ca(P.provinceDec31) || ca(data.users?.find((u) => u.id === person)?.province) || 'BC';
+  const split = P.split.map((s) => ({ province: ca(s.province) || home, share: s.income }));
   const tuitionStale = P.tuition && P.tuition.year < year;
   // interest on their government student loans this year (the whole year's, if it's still going)
   const today = asOf && asOf > `${year}-12-31` ? `${year}-12-31` : asOf || `${year}-12-31`;

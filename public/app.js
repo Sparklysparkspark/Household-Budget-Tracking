@@ -574,7 +574,7 @@ function renderOverview() {
   const doneTax = M.months.filter((m) => m.complete).reduce((a, m) => a + taxIn(m.key), 0) / (M.avg.months || 1);
   const A = AT ? { ...M.avg, earned: M.avg.earned - doneTax, income: M.avg.income - doneTax, saved: M.avg.saved - doneTax } : M.avg;
   if (AT) A.savingsRate = A.income ? A.saved / A.income : null;
-  const setAside = plans.reduce((a, p) => a + p.setAsideSoFar, 0), bill = plans.reduce((a, p) => a + p.estimate.owing, 0);
+  const setAside = plans.reduce((a, p) => a + p.setAsideSoFar, 0), bill = plans.filter((p, i) => !(p.spouse != null && plans.slice(0, i).some((q) => q.person === p.spouse))).reduce((a, p) => a + p.estimate.owing, 0);   // a joint return once
   const top = M.insights.slice(0, 3);
   const catRows = M.categories.filter((c) => c.ytd || c.budget).map((c) => {
     const ratio = c.budget ? c.avg / c.budget : null;
@@ -2052,7 +2052,7 @@ function taxCard(filer, year) {
 function checklistCard(filer, year) {
   // only this person's own businesses, the same ones their tax estimate counts
   const d = state.data, ents = (d.entities || []).filter((e) => e.owner === filer.id);
-  const base = { transactions: d.transactions, receipts: d.receipts, categories: d.categories, documents: d.documents || [], year, entities: d.entities || [], shares: d.shares || [], assets: d.assets || [], gst: d.settings?.gst || {} };
+  const base = { transactions: d.transactions, receipts: d.receipts, categories: d.categories, documents: d.documents || [], year, entities: d.entities || [], shares: d.shares || [], assets: d.assets || [], gst: isUS() ? {} : d.settings?.gst || {} };   // no GST credits on a US return
   const active = (list) => list.map((e) => ({ e, S: taxSummary({ ...base, entity: e.id }) })).filter(({ S }) => S.income || S.rows.length || S.cca.length);
   const biz = active(ents);
   const orphans = active((d.entities || []).filter((e) => e.owner == null)).map(({ e }) => e.name);
@@ -2225,7 +2225,8 @@ function usChecklistCard(filer, year) {
   const biz = (d.entities || []).filter((e) => who.includes(e.owner)).map((e) => ({ e, S: taxSummary({ ...base, entity: e.id }) })).filter(({ S }) => S.income || S.rows.length || S.cca.length);
   const orphans = (d.entities || []).filter((e) => e.owner == null).map((e) => e.name);
   const P = personalTax({ items: d.taxItems || [], transactions: d.transactions, year, person: filer.id, incomeRows: biz.filter(({ e }) => e.owner === filer.id).flatMap(({ S }) => S.incomeRows) });
-  const sumBy = (k) => who.reduce((a, id) => a + (personalTax({ items: d.taxItems || [], transactions: d.transactions, year, person: id }).by[k] || 0), 0);
+  // items with nobody attached count once for the return, not once per spouse
+  const sumBy = (k) => who.reduce((a, id, n) => a + (personalTax({ items: (d.taxItems || []).filter((i) => n === 0 || i.person != null), transactions: d.transactions, year, person: id }).by[k] || 0), 0);
   const row = (label, value, hint = '') => `<tr><td class="left">${label}${hint ? `<div class="muted">${hint}</div>` : ''}</td><td class="nowrap">${value}</td></tr>`;
   const sec = (n, title, body) => `<h3 style="margin-top:16px">${n}. ${title}</h3>${body}`;
   const tbl = (rows) => `<div class="table-wrap"><table><tbody>${rows.filter(Boolean).join('')}</tbody></table></div>`;
@@ -2248,7 +2249,7 @@ function usChecklistCard(filer, year) {
     parts.push(sec(++n, `Schedule C: ${esc(e.name)}${who.length > 1 ? ` (${esc(state.users.get(e.owner) || '')})` : ''}`, tbl(lines)));
   }
   if (E) {
-    parts.push(sec(++n, 'Schedule SE (self-employment tax)', tbl(E.se.map((x, i) => !x.total ? '' : row(`${who.length > 1 ? `${esc(state.users.get(who[i]) || '')}: ` : ''}net earnings (92.35% of profit)`, m2(x.earnings), `Self-employment tax ${m2(x.total)}; half of it (${m2(x.half)}) is deducted on Schedule 1.`)))));
+    parts.push(sec(++n, 'Schedule SE (self-employment tax)', tbl(E.se.map((x, i) => !x.total ? '' : row(`${E.se.length > 1 ? `${esc(state.users.get(p.people[i]?.id) || '')}: ` : ''}net earnings (92.35% of profit)`, m2(x.earnings), `Self-employment tax ${m2(x.total)}; half of it (${m2(x.half)}) is deducted on Schedule 1.`)))));
     const D = E.deductions;
     const adj = [row('Deductible part of self-employment tax', m2(E.seHalf)), D.sep ? row('SEP, SIMPLE and qualified plans', m2(D.sep)) : '', D.healthIns ? row('Self-employed health insurance (Form 7206)', m2(D.healthIns)) : '',
       D.hsa ? row('HSA deduction (Form 8889)', m2(D.hsa)) : '', D.ira ? row('IRA deduction', m2(D.ira)) : '', D.student ? row('Student loan interest', m2(D.student), 'Enter the exact figure from each lender\'s Form 1098-E.') : ''];
@@ -2289,7 +2290,7 @@ function renderBusiness() {
   if (B.header !== state.model.year) { B.header = state.model.year; B.year = state.model.year; B.from = ''; B.to = ''; }
   const from = B.from || `${B.year}-01-01`, to = B.to || `${B.year}-12-31`;
   const ents = d.entities || [];
-  const scope = { entity: B.entity, person: B.person, entities: ents, shares: d.shares || [], categories: d.categories, assets: d.assets || [], gst: d.settings?.gst || {} };
+  const scope = { entity: B.entity, person: B.person, entities: ents, shares: d.shares || [], categories: d.categories, assets: d.assets || [], gst: isUS() ? {} : d.settings?.gst || {} };   // no GST credits on a US return
   const rows = businessReport({ transactions: d.transactions, receipts: d.receipts, from, to, project: B.project, ...scope });
   const S = taxSummary({ transactions: d.transactions, receipts: d.receipts, categories: d.categories, year: B.year, documents: d.documents || [], ...scope, country: taxCountry(d) });
   const unassigned = ents.length > 1 ? businessReport({ transactions: d.transactions, receipts: d.receipts, from, to, entities: ents }).filter((r) => r.entity == null).length : 0;

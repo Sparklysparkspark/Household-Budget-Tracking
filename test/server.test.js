@@ -936,3 +936,9 @@ test('US items: a capital loss can be negative, other amounts can\'t', async () 
   assert.equal((await req('/api/settings', { method: 'POST', body: { usTax: { person: me, senior: true } } })).status, 200);
   assert.equal((await req('/api/data')).body.settings.usTax[me].senior, true);
 });
+
+test('you can only change your own US filing settings', async () => {
+  const d = (await req('/api/data')).body, myId = (await req('/api/session')).body.user.id;
+  const other = d.users.find((u) => u.id !== myId);
+  if (other) assert.equal((await req('/api/settings', { method: 'POST', body: { usTax: { person: other.id, status: 'single' } } })).status, 403);
+});

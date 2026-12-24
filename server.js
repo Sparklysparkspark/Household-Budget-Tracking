@@ -606,7 +606,7 @@ async function api(req, res, p, user) {
     // US filing settings, per person: filing status, who a joint return is with, dependents and a local tax rate
     if (b.usTax && typeof b.usTax === 'object') {
       const person = Number(b.usTax.person);
-      if (!db.prepare('SELECT 1 FROM users WHERE id = ?').get(person)) throw bad('Whose filing settings?');
+      if (person !== user.id) throw bad('You can only change your own filing settings', 403);
       const all = { ...(D.getSettings(db).usTax || {}) }, cur = { ...(all[person] || {}) };
       if ('status' in b.usTax) { if (!['single', 'married_joint', 'married_separate', 'head_of_household'].includes(b.usTax.status)) throw bad('Pick a filing status'); cur.status = b.usTax.status; }
       if ('spouse' in b.usTax) {
@@ -619,6 +619,17 @@ async function api(req, res, p, user) {
       for (const k of ['senior', 'spouseSenior']) if (k in b.usTax) cur[k] = !!b.usTax[k];   // 65 or older by Dec 31
       if ('local' in b.usTax) { const n = b.usTax.local === '' || b.usTax.local == null ? 0 : Number(b.usTax.local); if (!(n >= 0 && n <= 0.2)) throw bad('Local tax must be between 0 and 20%'); cur.local = Math.round(n * 1e6) / 1e6; }
       all[person] = cur;
+      // leaving a joint return: whoever had linked to this person files on their own too
+      if ('status' in b.usTax && cur.status !== 'married_joint') {
+        for (const [id, s] of Object.entries(all)) if (+id !== person && s?.status === 'married_joint' && +s.spouse === person) all[id] = { ...s, spouse: null };
+      }
+      // one joint return has one set of dependents and one local rate: keep both spouses' copies the same
+      const sp = cur.status === 'married_joint' && cur.spouse != null ? cur.spouse
+        : Object.entries(all).find(([id, s]) => +id !== person && s?.status === 'married_joint' && +s.spouse === person && (cur.status == null || (cur.status === 'married_joint' && !('spouse' in cur))))?.[0];
+      if (sp != null) {
+        const shared = Object.fromEntries(['children', 'otherDeps', 'local'].filter((k) => k in b.usTax || ('spouse' in b.usTax && k in cur)).map((k) => [k, cur[k]]));
+        if (Object.keys(shared).length) all[sp] = { ...(all[sp] || {}), ...shared };
+      }
       D.setSetting(db, 'usTax', all);
     }
     if ('treatPct' in b) { const v = Number(b.treatPct); if (!(v >= 0 && v <= 1)) throw bad('Treats must be between 0 and 100%'); D.setSetting(db, 'treatPct', v); }
@@ -1094,7 +1105,10 @@ const server = http.createServer(async (req, res) => {
         // a new account: this computer's budget becomes the account's. One email and password from now on.
         let uid = signedIn?.id;
         if (uid) db.prepare('UPDATE users SET username = ?, pw_hash = ? WHERE id = ?').run(email, pwHash, uid);
-        else uid = Number(db.prepare('INSERT INTO users (id, username, display_name, pw_hash, created_at) VALUES (?, ?, ?, ?, ?)').run(D.newId(db), email, name, pwHash, D.now()).lastInsertRowid);
+        else {
+          uid = Number(db.prepare('INSERT INTO users (id, username, display_name, pw_hash, created_at) VALUES (?, ?, ?, ?, ?)').run(D.newId(db), email, name, pwHash, D.now()).lastInsertRowid);
+          D.setSetting(db, 'titheOn', false);   // a brand-new budget starts without tithing, as with setup
+        }
         await sync.create({ name: 'Our budget', userId: uid });
       }
       setupCode = null;

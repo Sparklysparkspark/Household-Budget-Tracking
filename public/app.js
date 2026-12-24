@@ -1,10 +1,11 @@
-import { gstReturn, gstReg, ITC_RULES, lifeOf, guessLife, shopName, localDay, addDay, addMonths, esc, yearFraction, formsFor, PROVINCES, businessReport, taxSummary, personalTax, TAX_ITEM_KINDS, taxKindLabel, T2125_LINES, CCA_CLASSES, lineLabel, classLabel, splitGroceryBudget, buildModel, recurring, enrich, money, moneyIn, setHomeCurrency, MONTHS, flowPart } from './finance.js?v=24';
+import { gstReturn, gstReg, ITC_RULES, lifeOf, guessLife, shopName, localDay, addDay, addMonths, esc, yearFraction, formsFor, PROVINCES, businessReport, taxSummary, personalTax, TAX_ITEM_KINDS, TAX_ITEM_KINDS_US, taxKindLabel, T2125_LINES, US_STATES, regionName, scheduleCLine, usLineLabel, CCA_CLASSES, lineLabel, classLabel, splitGroceryBudget, buildModel, recurring, enrich, money, moneyIn, setHomeCurrency, MONTHS, flowPart } from './finance.js?v=25';
 import { priceObservations, priceBook, overpaid, storeSavings, unitShow, parseSize, prefKey, STAPLES, WEIGHED } from './prices.js?v=2';
-import { taxPlan, ratesFor } from './tax.js?v=8';
-import { upcomingInstalments } from './instalments.js?v=3';
+import { taxPlan, ratesFor, taxCountry } from './tax.js?v=9';
+import { STATUSES, statusLabel, usFiler, usRatesFor, usFormsFor } from './ustax.js?v=1';
+import { upcomingInstalments } from './instalments.js?v=4';
 import { loansToday, loanPayments, payMore, bestTarget, interestPaidIn } from './loans.js?v=3';
 import { incomeByYear, yearOverYear, LADDERS, percentileOf, describePercentile } from './compare.js?v=2';
-import { wrapped } from './wrapped.js?v=9';
+import { wrapped } from './wrapped.js?v=10';
 import { showWrapped } from './wrapped-ui.js?v=7';
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -388,6 +389,13 @@ const bar = (o) => ({ type: 'bar', borderRadius: 3, borderSkipped: 'start', bord
 // tax estimates for everyone who owns a business, for a year (null entries dropped)
 // Canadian tax help (estimates, GST, forms, the accountant zip) can be switched off in Settings
 const taxOn = () => state.data?.settings?.canadaTax !== false;
+// which country's tax help: Canada (the default) or the United States
+const isUS = () => taxCountry(state.data) === 'US';
+const regions = () => (isUS() ? US_STATES : PROVINCES);
+// a purchase's tag (stored as a T2125 line) as it reads for the household's country
+const tagLabel = (l) => (isUS() ? usLineLabel(l) : lineLabel(l));
+const tagCode = (l) => (isUS() ? `Sch C ${scheduleCLine(l)}` : l);
+const plainClass = (l) => (isUS() ? l.replace(/ \(\d+%\)$/, '') : l);
 function taxPlans(year) {
   if (!taxOn()) return [];
   const d = state.data, asOf = d.transactions.reduce((m, t) => (t.date > m ? t.date : m), '');
@@ -532,7 +540,7 @@ function bindIncomeYears(el) {
 function comparePeople(year) {
   const d = state.data, last = d.transactions.reduce((m, t) => (t.date > m ? t.date : m), '');
   const f = yearFraction(last, year);   // the same scaling the tax plan uses
-  const out = taxPlans(year).map((p) => ({ name: state.users.get(p.person) || 'You', before: p.projNet, after: p.projNet - p.estimate.total, how: 'business profit' }));
+  const out = taxPlans(year).map((p) => ({ name: state.users.get(p.person) || 'You', before: p.projNet, after: p.projNet - (p.ownTax ?? p.estimate.total), how: 'business profit' }));
   for (const c of d.categories.filter((x) => x.kind === 'income' && x.role === 'earned' && !x.business && !x.archived)) {
     const got = d.transactions.filter((t) => t.kind === 'income' && t.category_id === c.id && t.date.startsWith(String(year))).reduce((a, t) => a + t.amount, 0);
     if (got >= 3000) out.push({ name: c.name, before: got / f, after: got / f, how: 'take-home pay' });
@@ -1833,16 +1841,16 @@ function equipmentCard(entity) {
         <label class="field">Bought on<input type="date" id="asDate" value="${ed?.date || ''}"></label>
         <label class="field">Cost (with tax)<input type="number" id="asCost" min="0" step="0.01" value="${ed?.cost ?? ''}"></label>
         <label class="field">Business %<input type="number" id="asPct" min="1" max="100" step="1" value="${ed?.pct ?? 100}"></label>
-        <label class="field">CCA class<select id="asCls">${CCA_CLASSES.map(([c, l]) => `<option value="${c}" ${(ed?.cls || '8') === c ? 'selected' : ''}>Class ${c}: ${esc(l)}</option>`).join('')}<option value="plan" ${ed?.cls === 'plan' ? 'selected' : ''}>Service plan or extended warranty (claimed over the months it covers)</option></select></label>
+        <label class="field">${isUS() ? 'Kind' : 'CCA class'}<select id="asCls">${CCA_CLASSES.map(([c, l]) => `<option value="${c}" ${(ed?.cls || '8') === c ? 'selected' : ''}>${isUS() ? esc(plainClass(l)) : `Class ${c}: ${esc(l)}`}</option>`).join('')}<option value="plan" ${ed?.cls === 'plan' ? 'selected' : ''}>Service plan or extended warranty (claimed over the months it covers)</option></select></label>
         <label class="field" id="asMonthsF" ${ed?.cls === 'plan' ? '' : 'hidden'}>Months covered<input type="number" id="asMonths" min="1" max="120" step="1" value="${ed?.months ?? 36}"></label>
-        <label class="field">GST paid<input type="number" id="asGst" min="0" step="0.01" value="${ed?.gst ?? ''}" placeholder="from the receipt"></label>
-        <label class="field">Value when GST registration started<input type="number" id="asRegValue" min="0" step="0.01" value="${ed?.reg_value ?? ''}" placeholder="only if owned before"></label>
+        <label class="field" ${isUS() ? 'hidden' : ''}>GST paid<input type="number" id="asGst" min="0" step="0.01" value="${ed?.gst ?? ''}" placeholder="from the receipt"></label>
+        <label class="field" ${isUS() ? 'hidden' : ''}>Value when GST registration started<input type="number" id="asRegValue" min="0" step="0.01" value="${ed?.reg_value ?? ''}" placeholder="only if owned before"></label>
         <label class="field">First year claimed<input type="number" id="asFrom" min="1990" max="2100" step="1" value="${ed ? claimed(ed) : claimDefault()}"></label>
         <label class="field">Receipt on file<select id="asDoc"><option value="">None</option>${docs.map((x) => `<option value="${x.id}" ${ed?.doc_id === x.id ? 'selected' : ''}>${esc(x.title)}${x.date ? ` (${fmtDate(x.date)})` : ''}</option>`).join('')}</select></label>
         <label class="field">Note<input id="asNote" value="${esc(ed?.note || '')}" placeholder="optional"></label>
         <p><button type="button" class="btn primary" id="asSave">${ed ? 'Save' : 'Add to the list'}</button>${ed ? ' <button type="button" class="btn ghost" id="asCancel">Cancel</button>' : ''}</p>
       </div>
-      <p class="meta">"First year claimed" is the first tax year you write it off. If you didn't claim it on earlier returns, set it to the year you start (it then counts at its full cost from that year). If it's the year you bought it, the normal first-year rule applies. A service plan isn't equipment: each year gets the share of its cost for the months it covers that year, as an ordinary expense.</p>
+      <p class="meta">${isUS() ? '"First year claimed" is the tax year you start using it for the business. In the US, equipment bought after January 19, 2025 can be written off in full that year (100% bonus depreciation, Form 4562). Cars have yearly limits; ask your tax preparer before claiming a vehicle in full.' : '"First year claimed" is the first tax year you write it off. If you didn\'t claim it on earlier returns, set it to the year you start (it then counts at its full cost from that year). If it\'s the year you bought it, the normal first-year rule applies.'} A service plan isn't equipment: each year gets the share of its cost for the months it covers that year, as an ordinary expense.</p>
     </div>`;
 }
 function bindEquipment(entity) {
@@ -1908,27 +1916,41 @@ function bindGst(filer, year) {
   $$('[data-opentx]', el).forEach((a) => (a.onclick = (e) => { e.preventDefault(); openTx(+a.dataset.opentx); }));
 }
 // personal tax items: things on your return that aren't part of the business statement
+// what each US personal item is, under the form
+const US_HINTS = {
+  sep: 'Contributions for this year to a SEP-IRA, or the employer part of a solo 401(k). They come off income for both income tax and the QBI deduction. A SEP can be up to 20% of net self-employment earnings; it can be made until the filing deadline.',
+  ira: 'Traditional IRA contributions for this year (up to $7,500, more at 50 and over). If you or your spouse has a retirement plan at work, how much is deductible depends on income: check before counting it all.',
+  hsa: 'Your own HSA contributions (not through a paycheck) with a high-deductible health plan: up to $4,400 for yourself or $8,750 for family in 2026.',
+  health_ins: 'Medical, dental and long-term care premiums you paid for yourself and your family, when nobody\'s employer plan could cover you. Deducted on Form 7206, no more than the business profit.',
+  us_wages: 'Box 1 of the W-2 from a job (yours, or your spouse\'s on a joint return). For this year, enter what you expect for the whole year. Wages use up the Social Security limit first, so they lower the self-employment tax at high incomes.',
+  us_withheld: 'Federal income tax withheld (W-2 box 2) plus state income tax withheld (box 17). For this year, what you expect for the whole year. It counts toward what you owe and the estimated payments.',
+  instalment: 'Estimated tax payments toward this year, to the IRS (Direct Pay, EFTPS) or your state. The payment due Jan 15 belongs to the year before.',
+  residence: 'Add one for the state you lived in before the move (any date on or before Jan 1) and one for the day you moved. The estimate splits business income between the states.',
+  tax_owing: 'Last year\'s "total tax" from your Form 1040. Paying at least that much this year (110% when last year\'s AGI was over $150,000) through withholding and estimated payments avoids a penalty. Leave the date blank.',
+  us_agi: 'Last year\'s adjusted gross income from your Form 1040. It decides whether paying 100% or 110% of last year\'s tax is enough to avoid a penalty.',
+};
 function personalCard(filer, year) {
   const d = state.data, items = (d.taxItems || []).filter((i) => i.person == null || i.person === filer.id);
   const list = items.filter((i) => (i.kind === 'residence' ? i.date <= `${year}-12-31` : i.year === year)).sort((a, b) => (a.date || '').localeCompare(b.date || ''));
   const ed = items.find((i) => i.id === state.taxEdit) || null;
-  const kind = state.taxKind || ed?.kind || 'fhsa';
+  const kind = state.taxKind || ed?.kind || (isUS() ? 'sep' : 'fhsa');
   const tx = new Map(d.transactions.map((t) => [t.id, t]));
   const yearTx = d.transactions.filter((t) => t.kind === 'expense' && t.date.startsWith(String(year))).sort((a, b) => b.date.localeCompare(a.date));
   const docs = (d.documents || []).slice().sort((a, b) => (b.date || '').localeCompare(a.date || ''));
-  const val = (i) => (i.kind === 'residence' ? `${PROVINCES[i.province] || i.province}` : m2(i.amount ?? tx.get(i.tx_id)?.amount ?? 0));
+  const us = isUS(), KINDS = us ? TAX_ITEM_KINDS_US : TAX_ITEM_KINDS;
+  const val = (i) => (i.kind === 'residence' ? `${regionName(i.province)}` : m2(i.amount ?? tx.get(i.tx_id)?.amount ?? 0));
   const detail = (i) => [i.kind === 'moving_vehicle' && i.km ? `${i.km} km × $${i.rate}/km` : '', i.tx_id && tx.get(i.tx_id) ? `from ${esc(tx.get(i.tx_id).description)}` : '', esc(i.note)].filter(Boolean).join(' · ');
   const doc = (id) => docs.find((x) => x.id === id);
   return `<div class="card no-print-controls" id="bzPersonal">
-      <div class="section-title"><div><h2>Personal tax items · ${esc(filer.display_name)} · ${year}</h2><p>Things that go on your return but not on the business statement: FHSA and RRSP contributions, moving costs, tax instalments you paid, and the date you moved to a new province. They feed the filing checklist below.</p></div></div>
+      <div class="section-title"><div><h2>Personal tax items · ${esc(filer.display_name)} · ${year}</h2><p>${us ? 'Things that go on your return but not on Schedule C: retirement and HSA contributions, health insurance you pay for yourself, wages and tax withheld from a job, estimated tax you paid, and the date you moved to a new state. They feed the estimate and the filing checklist below.' : 'Things that go on your return but not on the business statement: FHSA and RRSP contributions, moving costs, tax instalments you paid, and the date you moved to a new province. They feed the filing checklist below.'}</p></div></div>
       ${list.length ? `<div class="table-wrap"><table><thead><tr><th class="left">Date</th><th class="left">What</th><th>Amount</th><th class="left">Details</th><th class="left">Proof</th><th></th></tr></thead><tbody>
-        ${list.map((i) => { const x = i.doc_id ? doc(i.doc_id) : null; return `<tr><td class="left nowrap">${i.date ? fmtDate(i.date) : ''}</td><td class="left">${esc(taxKindLabel(i.kind))}</td><td>${val(i)}</td><td class="left wrap muted">${detail(i)}</td><td class="left">${x ? (x.has_file ? `<a href="/api/documents/${x.id}/file" target="_blank" rel="noopener">${esc(x.title)}</a>` : esc(x.title)) : '<span class="muted">none</span>'}</td><td class="nowrap"><button class="btn small ghost" data-txedit="${i.id}">Edit</button><button class="btn small ghost" data-txdel="${i.id}" aria-label="Remove">×</button></td></tr>`; }).join('')}
+        ${list.map((i) => { const x = i.doc_id ? doc(i.doc_id) : null; return `<tr><td class="left nowrap">${i.date ? fmtDate(i.date) : ''}</td><td class="left">${esc(taxKindLabel(i.kind, us))}</td><td>${val(i)}</td><td class="left wrap muted">${detail(i)}</td><td class="left">${x ? (x.has_file ? `<a href="/api/documents/${x.id}/file" target="_blank" rel="noopener">${esc(x.title)}</a>` : esc(x.title)) : '<span class="muted">none</span>'}</td><td class="nowrap"><button class="btn small ghost" data-txedit="${i.id}">Edit</button><button class="btn small ghost" data-txdel="${i.id}" aria-label="Remove">×</button></td></tr>`; }).join('')}
         </tbody></table></div>` : '<p class="muted">Nothing added for this year yet.</p>'}
       <h3 style="margin-top:12px">${ed ? 'Edit item' : 'Add an item'}</h3>
       <div class="form-grid asset-form">
-        <label class="field">What it is<select id="tiKind">${TAX_ITEM_KINDS.map(([k, l]) => `<option value="${k}" ${k === kind ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>
+        <label class="field">What it is<select id="tiKind">${KINDS.map(([k, l]) => `<option value="${k}" ${k === kind ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>
         <label class="field">Date<input type="date" id="tiDate" value="${ed?.date || ''}"></label>
-        ${kind === 'residence' ? `<label class="field">Province<select id="tiProv">${Object.keys(PROVINCES).map((p) => `<option value="${p}" ${(ed?.province || state.data.users.find((u) => u.id === filer.id)?.province || 'BC') === p ? 'selected' : ''}>${PROVINCES[p]}</option>`).join('')}</select></label>`
+        ${kind === 'residence' ? `<label class="field">${us ? 'State' : 'Province'}<select id="tiProv">${Object.entries(regions()).map(([p, n]) => `<option value="${p}" ${(ed?.province || state.data.users.find((u) => u.id === filer.id)?.province || (us ? '' : 'BC')) === p ? 'selected' : ''}>${n}</option>`).join('')}</select></label>`
           : kind === 'moving_vehicle' ? `<label class="field">Distance (km)<input type="number" id="tiKm" min="0" step="1" value="${ed?.km ?? ''}"></label><label class="field">CRA rate per km<input type="number" id="tiRate" min="0" step="0.005" value="${ed?.rate ?? ''}" placeholder="from canada.ca"></label>`
           : `<label class="field">Amount<input type="number" id="tiAmt" min="0" step="0.01" value="${ed?.tx_id && !ed.amount ? '' : ed?.amount ?? ''}" placeholder="or pick a transaction"></label>
              <label class="field">Or from a transaction<select id="tiTx"><option value="">None</option>${yearTx.map((t) => `<option value="${t.id}" ${ed?.tx_id === t.id ? 'selected' : ''}>${fmtDate(t.date, { month: 'short', day: 'numeric' })} · ${esc(t.description.slice(0, 40))} · ${m2(t.amount)}</option>`).join('')}</select></label>`}
@@ -1936,7 +1958,7 @@ function personalCard(filer, year) {
         <label class="field">Note<input id="tiNote" value="${esc(ed?.note || '')}" placeholder="optional"></label>
         <p><button type="button" class="btn primary" id="tiSave">${ed ? 'Save' : 'Add'}</button>${ed ? ' <button type="button" class="btn ghost" id="tiCancel">Cancel</button>' : ''}</p>
       </div>
-      <p class="meta">${kind === 'moving_vehicle' ? 'Driving your own vehicle: the CRA publishes a cents-per-km rate for each province every year (search "moving expenses kilometre rates"); use the rate for the province the drive started in. That rate covers your own car\'s gas, so don\'t also add that gas.'
+      <p class="meta">${us ? US_HINTS[kind] || '' : kind === 'moving_vehicle' ? 'Driving your own vehicle: the CRA publishes a cents-per-km rate for each province every year (search "moving expenses kilometre rates"); use the rate for the province the drive started in. That rate covers your own car\'s gas, so don\'t also add that gas.'
         : kind === 'residence' ? 'Add one for the province you lived in before the move (any date on or before Jan 1) and one for the day you moved. The checklist uses them to split business income between provinces.'
         : kind.startsWith('moving_') ? 'Moving costs count when you moved at least 40 km closer to where you work (for you, the home office). They can only be deducted from income earned at the new home.'
         : kind === 'instalment' ? 'Payments you sent the CRA toward this year\'s tax. They come off what you owe, and the instalment reminders count them.'
@@ -1977,6 +1999,7 @@ function instalmentNote(filer, year) {
 function taxCard(filer, year) {
   const p = taxPlans(year).find((x) => x.person === filer.id);
   if (!p) return '';
+  if (p.country === 'US') return usTaxCard(filer, year, p);
   const E = p.estimate, row = (l, v, hint = '', cls = '') => `<tr class="${cls}"><td class="left" style="white-space:normal">${l}${hint ? `<div class="muted">${hint}</div>` : ''}</td><td class="nowrap">${v}</td></tr>`;
   const D = E.deductions;
   return `<div class="card no-print-controls" id="bzTax">
@@ -2069,6 +2092,157 @@ function checklistCard(filer, year) {
       ${parts.join('')}
     </div>`;
 }
+// ---------- US tax help ----------
+const usRow = (l, v, hint = '', cls = '') => `<tr class="${cls}"><td class="left" style="white-space:normal">${l}${hint ? `<div class="muted">${hint}</div>` : ''}</td><td class="nowrap">${v}</td></tr>`;
+// the numbers for Schedule C, for whoever or whatever is picked at the top of the page
+function usNumbersCard(S, filer, scopeName) {
+  const d = state.data, F = filer ? usFiler(d, filer.id) : { status: 'single', children: 0, otherDeps: 0 };
+  const P = filer ? personalTax({ items: d.taxItems || [], transactions: d.transactions, year: S.year, person: filer.id }) : { by: {} };
+  const forms = usFormsFor({ state: filer?.province, status: F.status, year: S.year, hasBusiness: S.income > 0 || S.rows.length > 0, hasCapital: S.cca.length > 0, hasHome: S.home > 0, hasHealthIns: !!P.by.health_ins, hasChildren: F.children + F.otherDeps > 0, hasDonations: S.donations > 0 || S.donationReceipts.length > 0 });
+  const eq = S.cca[0];
+  return `<div class="card no-print-controls ca-tax">
+      <div class="section-title"><div><h2>Tax year ${S.year}: numbers to fill in${scopeName ? ` · ${esc(scopeName)}` : ''}</h2><p>For Schedule C (profit or loss from business) and your Form 1040. This organises your numbers; it isn't tax advice, so check the lines against the current form or with your tax preparer.</p></div></div>
+      <div class="grid-2">
+        <div>
+          <h3>Business income</h3>
+          ${S.incomeCategories.length ? `<table><tbody><tr><td class="left">Line 1 · Gross receipts (${esc(S.incomeCategories.join(', '))})</td><td><b>${m2(S.income)}</b></td></tr></tbody></table>`
+            : '<p class="meta">In Settings, add your business and pick which income categories are its business income.</p>'}
+          <h3 style="margin-top:14px">Expenses (Schedule C Part II)</h3>
+          ${S.expenseLines.length || eq ? `<table><tbody>${S.expenseLines.map((l) => `<tr><td class="left">Line ${l.line} · ${esc(l.label)}</td><td>${m2(l.amount)}</td></tr>`).join('')}
+            ${eq ? `<tr><td class="left">Line 13 · Depreciation and section 179 (equipment)</td><td>${m2(eq.cca)}</td></tr>` : ''}
+            <tr class="total"><td class="left">Line 28 · Total expenses</td><td>${m2(S.expenses + S.ccaTotal)}</td></tr></tbody></table>` : '<p class="meta">No business expenses marked for this year.</p>'}
+          ${S.home ? `<h3 style="margin-top:14px">Business use of your home (Form 8829)</h3><table><tbody>${S.homeLines.map((h) => `<tr><td class="left">${esc(h.what)}</td><td>${m2(h.amount)}</td></tr>`).join('')}
+            <tr class="total"><td class="left">Line 30 · claim this year</td><td>${m2(S.homeAllowed)}</td></tr>
+            ${S.homeCarry ? `<tr><td class="left">Carried over to next year</td><td>${m2(S.homeCarry)}</td></tr>` : ''}</tbody></table>
+            <p class="meta">Home office costs can't create a loss; the rest carries over. The simplified method ($5 a square foot, up to 300) may give more for a small office with low rent.</p>` : ''}
+          ${S.incomeCategories.length || S.rows.length ? `<h3 style="margin-top:14px">Bottom line</h3><table><tbody>
+            <tr><td class="left">Gross income</td><td>${m2(S.income)}</td></tr>
+            <tr><td class="left">Expenses</td><td>−${m2(S.expenses + S.ccaTotal)}</td></tr>
+            ${S.homeAllowed ? `<tr><td class="left">Business use of home (line 30)</td><td>−${m2(S.homeAllowed)}</td></tr>` : ''}
+            <tr class="total"><td class="left">Line 31 · Net profit</td><td><b>${m2(S.netIncome)}</b></td></tr></tbody></table>` : ''}
+        </div>
+        <div>
+          <h3>Forms to fill in${filer ? ` · ${esc(filer.display_name)}${filer.province ? `, ${esc(regionName(filer.province))}` : ''}` : ''}</h3>
+          <ul class="doc-list">${forms.forms.map(([n, what]) => `<li><b>${esc(n)}</b>: ${esc(what)}</li>`).join('')}</ul>
+          ${forms.notes.map((n) => `<p class="meta">${esc(n)}</p>`).join('')}
+          <h3 style="margin-top:14px">Equipment (Form 4562)</h3>
+          ${eq ? `<p class="meta">Equipment bought after January 19, 2025 can be written off in full the year it's first used (100% bonus depreciation). Cars have yearly limits ($20,300 the first year for one first used in 2026); a vehicle here is counted in full, so check with your tax preparer.</p>
+            <div class="table-wrap"><table><tbody>${eq.items.map((i) => `<tr><td class="left">${esc(i.what)} <span class="muted">${fmtDate(i.date)}</span></td><td>${m2(i.amount)}</td></tr>`).join('')}
+            <tr class="total"><td class="left">Line 13 · total</td><td>${m2(eq.cca)}</td></tr></tbody></table></div>` : (S.ccaWaiting.length ? '' : '<p class="meta">No equipment first used for this business this year.</p>')}
+          ${S.ccaWaiting.length ? `<p class="meta">Starting in a later year (from the equipment list): ${S.ccaWaiting.map((w) => `${esc(w.what)} ${m2(w.amount)} from ${w.from}`).join(' · ')}.</p>` : ''}
+          <h3 style="margin-top:14px">Sales tax paid on business purchases</h3>
+          <p>${S.tax ? `<b>${m2(S.tax)}</b>, already part of the costs above.` : '<span class="meta">None entered.</span>'}</p>
+          <h3 style="margin-top:14px">Gifts to charity</h3>
+          <p>${S.donations ? `<b>${m2(S.donations)}</b> given in ${S.year} (your "Giving" categories).` : '<span class="meta">No giving recorded for this year.</span>'}</p>
+          ${S.year >= 2026 ? `<p class="meta">From 2026, cash gifts to charities come off taxable income even without itemizing: up to $1,000, or $2,000 on a joint return. Keep a receipt; one from the charity is required for any gift of $250 or more. The estimate counts the donation receipts uploaded on the <a href="#documents">Documents</a> page.</p>` : '<p class="meta">Gifts to charity only count if you itemize deductions instead of taking the standard deduction.</p>'}
+        </div>
+      </div>
+    </div>`;
+}
+// the next estimated tax payment, shown with this year's estimate
+function usInstalmentNote(filer) {
+  const today = localDay();
+  const x = upcomingInstalments(state.data, { person: filer.id, today, count: 1 })[0];
+  if (!x) return '';
+  const up = (n) => m0(Math.ceil(n)), more = x.share - x.minimum >= 1;
+  const what = x.minimum >= 1
+    ? `pay at least <b>${up(x.minimum)}</b> to avoid a penalty${more ? `. About <b>${up(x.share)}</b> keeps next April's bill small` : ''}`
+    : `you've paid enough to avoid a penalty. About <b>${up(x.share)}</b> more keeps next April's bill small`;
+  return `<h3>Next estimated tax payment</h3>
+        <p><b>${fmtDate(x.due)}</b>, toward ${x.year}: ${what}.</p>
+        <p class="meta">The phone and desktop apps remind you a week before. Add each payment above as "Estimated tax paid" so the amounts stay right. To avoid a penalty the app uses the smaller of 90% of this year's tax or 100% of last year's (110% above $150,000 of income), from "Total tax on last year's Form 1040" items or the app's own estimate. Most states with an income tax want estimated payments on the same dates.</p>`;
+}
+// estimated tax for the year (the whole return's, for a joint return)
+function usTaxCard(filer, year, p) {
+  const E = p.estimate, D = E.deductions, row = usRow, joint = p.spouse != null;
+  const spouseName = joint ? state.users.get(p.spouse) || 'your spouse' : '';
+  const names = joint ? p.people.map((x) => state.users.get(x.id) || '') : [];
+  return `<div class="card no-print-controls" id="bzTax">
+      <div class="section-title"><div><h2>Estimated tax · ${esc(filer.display_name)}${joint ? ` and ${esc(spouseName)}` : ''} · ${year}</h2><p>No tax comes off business income when it's paid, so this is what to set aside for estimated payments and the April bill. ${esc(statusLabel(E.status))}. An estimate to plan with, using ${E.rates.year} rates${E.rates.exact ? '' : ` (${year} rates aren't all in the app yet)`}.</p></div></div>
+      <div class="grid-2"><div>
+      <div class="table-wrap"><table><tbody>
+        ${row(`Net business profit${joint ? ', both of you' : ''}${p.projected ? ' (projected for the full year)' : ''}`, m2(E.net), p.projected ? `${m2(joint ? p.joint.net : p.net)} so far, with data up to ${fmtDate(p.asOf)}` : '')}
+        ${E.wages ? row('Wages from a job (W-2)', m2(E.wages)) : ''}
+        ${row('Less: half of the self-employment tax', `−${m2(E.seHalf)}`)}
+        ${D.sep ? row('Less: SEP-IRA or solo 401(k)', `−${m2(D.sep)}`) : ''}${D.healthIns ? row('Less: self-employed health insurance', `−${m2(D.healthIns)}`) : ''}
+        ${D.ira ? row('Less: traditional IRA', `−${m2(D.ira)}`) : ''}${D.hsa ? row('Less: HSA', `−${m2(D.hsa)}`) : ''}
+        ${D.student ? row('Less: student loan interest', `−${m2(D.student)}`, p.projected ? 'Expected for the year, from the Loans page' : 'From the Loans page') : ''}
+        ${row('Adjusted gross income', `<b>${m2(E.agi)}</b>`, '', 'total')}
+        ${row(`Less: standard deduction (${esc(statusLabel(E.status).toLowerCase())})`, `−${m2(E.standard)}`)}
+        ${E.charity ? row('Less: cash gifts to charity', `−${m2(E.charity)}`) : ''}
+        ${row('Less: qualified business income deduction', `−${m2(E.qbi)}`, '20% of business profit, phased out at high incomes')}
+        ${row('Taxable income', `<b>${m2(E.taxable)}</b>`, '', 'total')}
+        ${row('Federal income tax', m2(E.federal), E.childCredit ? `After ${m2(E.childCredit)} of child tax credit` : '')}
+        ${row('Self-employment tax', m2(E.seTotal), `Social Security and Medicare, both halves: 15.3% on 92.35% of profit${joint && E.se.filter((x) => x.total).length > 1 ? ` (${E.se.map((x, i) => `${esc(names[i])} ${m2(x.total)}`).join(', ')})` : ''}`)}
+        ${E.addlMedicare ? row('Additional Medicare tax', m2(E.addlMedicare), '0.9% on earnings over the threshold') : ''}
+        ${E.states.map((x) => row(`${esc(regionName(x.state))} tax`, m2(x.tax), E.states.length > 1 ? `${pct(x.share)} of business income earned while living there` : '')).join('')}
+        ${!E.states.length ? row('State tax', '<span class="muted">set your state</span>') : ''}
+        ${E.local ? row('Local income tax', m2(E.local)) : ''}
+        ${row('Total for the year', `<b>${m2(E.total)}</b>`, '', 'total')}
+        ${E.withheld ? row('Already withheld from wages', `−${m2(E.withheld)}`) : ''}
+        ${E.instalments ? row('Already paid (estimated payments)', `−${m2(E.instalments)}`) : ''}
+        ${row(`Left to pay by Apr 15, ${year + 1}`, `<b>${m2(E.owing)}</b>`, '', 'total')}
+      </tbody></table></div>
+      </div><div>
+        <h3>Set aside</h3>
+        <p><b>${pct(p.rate, 1)}</b> of every business payment. So far this year that's <b>${m2(p.setAsideSoFar)}</b> of ${m2(p.gross)} received${joint ? ` by ${esc(filer.display_name)}` : ''}.</p>
+        ${p.rateFrom ? `<p class="meta">That's ${p.rateFrom}'s rate: this early in the year, a few payments can't say much about the whole year. It switches to this year's own estimate in April.</p>` : ''}
+        ${E.withheld ? '<p class="meta">Tax withheld from wages is taken off first, so the rate only covers what the paychecks don\'t.</p>' : ''}
+        <p class="meta">Each extra dollar of business income costs about ${pct(E.marginal)} in tax; each extra dollar into a SEP-IRA saves about ${pct(E.sepSaves)}.</p>
+        ${usInstalmentNote(filer)}
+        ${(E.notes || []).map((n) => `<p class="meta">${esc(n)}</p>`).join('')}
+        <p class="meta">Counts federal income tax with the standard deduction, self-employment tax, the QBI deduction, the child tax credit, state income tax and the local rate in Settings, and the personal items above. Leaves out itemized deductions, other income (interest, investments), the earned income credit and other credits, so the real figure can differ.</p>
+      </div></div>
+    </div>`;
+}
+// the return, form by form, with the number for each box
+function usChecklistCard(filer, year) {
+  const d = state.data, p = taxPlans(year).find((x) => x.person === filer.id || x.spouse === filer.id);
+  const F = usFiler(d, filer.id), who = F.spouse != null ? [filer.id, F.spouse] : [filer.id];
+  const base = { transactions: d.transactions, receipts: d.receipts, categories: d.categories, documents: d.documents || [], year, entities: d.entities || [], shares: d.shares || [], assets: d.assets || [], country: 'US' };
+  const biz = (d.entities || []).filter((e) => who.includes(e.owner)).map((e) => ({ e, S: taxSummary({ ...base, entity: e.id }) })).filter(({ S }) => S.income || S.rows.length || S.cca.length);
+  const orphans = (d.entities || []).filter((e) => e.owner == null).map((e) => e.name);
+  const P = personalTax({ items: d.taxItems || [], transactions: d.transactions, year, person: filer.id, incomeRows: biz.filter(({ e }) => e.owner === filer.id).flatMap(({ S }) => S.incomeRows) });
+  const sumBy = (k) => who.reduce((a, id) => a + (personalTax({ items: d.taxItems || [], transactions: d.transactions, year, person: id }).by[k] || 0), 0);
+  const row = (label, value, hint = '') => `<tr><td class="left">${label}${hint ? `<div class="muted">${hint}</div>` : ''}</td><td class="nowrap">${value}</td></tr>`;
+  const sec = (n, title, body) => `<h3 style="margin-top:16px">${n}. ${title}</h3>${body}`;
+  const tbl = (rows) => `<div class="table-wrap"><table><tbody>${rows.filter(Boolean).join('')}</tbody></table></div>`;
+  const E = p?.estimate;
+  let n = 0;
+  const parts = [];
+  parts.push(sec(++n, 'Profile', tbl([
+    row('Filing status', `<b>${esc(statusLabel(F.status))}</b>${F.spouse != null ? ` with ${esc(state.users.get(F.spouse) || '')}` : ''}`),
+    row('State of residence on December 31', P.provinceDec31 && US_STATES[P.provinceDec31] ? `<b>${esc(US_STATES[P.provinceDec31])}</b>` : filer.province && US_STATES[filer.province] ? `<b>${esc(US_STATES[filer.province])}</b>` : '<span class="muted">set your state in Settings</span>'),
+    P.moved ? row('Moved during the year?', `<b>Yes</b>, ${fmtDate(P.moved.date)}${P.moved.from ? ` from ${esc(regionName(P.moved.from))}` : ''}`, 'File a part-year return in each state.') : '',
+    F.children || F.otherDeps ? row('Dependents', `${F.children} under 17${F.otherDeps ? `, ${F.otherDeps} other` : ''}`) : '',
+  ])));
+  if (sumBy('us_wages')) parts.push(sec(++n, 'Wages (W-2)', tbl([row('Wages, box 1', `<b>${m2(sumBy('us_wages'))}</b>`, 'Should match the W-2s; tax software imports them.'), sumBy('us_withheld') ? row('Income tax withheld', m2(sumBy('us_withheld'))) : ''])));
+  for (const { e, S } of biz) {
+    const lines = [row('Line 1 · Gross receipts', `<b>${m2(S.income)}</b>`)];
+    for (const l of S.expenseLines) lines.push(row(`Line ${l.line} · ${esc(l.label)}`, m2(l.amount)));
+    if (S.ccaTotal) lines.push(row('Line 13 · Depreciation and section 179', m2(S.ccaTotal), 'From Form 4562: equipment first used this year, written off in full.'));
+    if (S.homeAllowed) lines.push(row('Line 30 · Business use of home', m2(S.homeAllowed), 'From Form 8829, or use the simplified method.'));
+    lines.push(row('Line 31 · Net profit', `<b>${m2(S.netIncome)}</b>`, 'The software works this out; it should match.'));
+    parts.push(sec(++n, `Schedule C: ${esc(e.name)}${who.length > 1 ? ` (${esc(state.users.get(e.owner) || '')})` : ''}`, tbl(lines)));
+  }
+  if (E) {
+    parts.push(sec(++n, 'Schedule SE (self-employment tax)', tbl(E.se.map((x, i) => !x.total ? '' : row(`${who.length > 1 ? `${esc(state.users.get(who[i]) || '')}: ` : ''}net earnings (92.35% of profit)`, m2(x.earnings), `Self-employment tax ${m2(x.total)}; half of it (${m2(x.half)}) is deducted on Schedule 1.`)))));
+    const D = E.deductions;
+    const adj = [row('Deductible part of self-employment tax', m2(E.seHalf)), D.sep ? row('SEP, SIMPLE and qualified plans', m2(D.sep)) : '', D.healthIns ? row('Self-employed health insurance (Form 7206)', m2(D.healthIns)) : '',
+      D.hsa ? row('HSA deduction (Form 8889)', m2(D.hsa)) : '', D.ira ? row('IRA deduction', m2(D.ira)) : '', D.student ? row('Student loan interest', m2(D.student), 'Enter the exact figure from each lender\'s Form 1098-E.') : ''];
+    parts.push(sec(++n, 'Schedule 1: adjustments to income', tbl(adj)));
+    parts.push(sec(++n, 'Form 8995: qualified business income deduction', tbl([row('Deduction', `<b>${m2(E.qbi)}</b>`, 'The software works it out from your Schedule C; it should be close.')])));
+    if (E.charity) parts.push(sec(++n, 'Schedule 1-A: cash gifts to charity', tbl([row('Deduction without itemizing', `<b>${m2(E.charity)}</b>`, 'Cash gifts to qualifying charities, not donor-advised funds.')])));
+    if (E.childCredit) parts.push(sec(++n, 'Schedule 8812: child tax credit', tbl([row('Credit', `<b>${m2(E.childCredit)}</b>`)])));
+    if (E.instalments) parts.push(sec(++n, 'Estimated tax payments', tbl([row('Paid toward this year (federal and state)', `<b>${m2(E.instalments)}</b>`, 'Enter federal and state payments separately; IRS online account shows the federal ones.')])));
+    if (E.states.length) parts.push(sec(++n, `State return${E.states.length > 1 ? 's' : ''}`, tbl(E.states.map((x) => row(`${esc(regionName(x.state))}${E.states.length > 1 ? ` (${pct(x.share)} of the year's business income)` : ''}`, m2(x.tax), 'Most state returns start from your federal adjusted gross income.')))));
+  }
+  return `<div class="card no-print-controls" id="bzChecklist">
+      <div class="section-title"><div><h2>Filing checklist · ${esc(filer.display_name)} · ${year}</h2><p>Your return in the order tax software (TurboTax, FreeTaxUSA, H&amp;R Block and others) asks for it, with the number for each box. It organises your numbers; it isn't tax advice.</p></div></div>
+      ${orphans.length ? `<p class="notice">${esc(orphans.join(', '))} ${orphans.length === 1 ? 'has' : 'have'} no owner, so ${orphans.length === 1 ? "it's" : "they're"} in nobody's tax estimate. Set ${orphans.length === 1 ? 'its' : 'their'} owner in Settings.</p>` : ''}
+      ${parts.join('')}
+    </div>`;
+}
 const entName = (id) => (state.data.entities || []).find((e) => e.id === id)?.name || '';
 const userOpts = (cur, none = 'Nobody in particular') => `<option value="">${none}</option>${state.data.users.map((u) => `<option value="${u.id}" ${u.id === cur ? 'selected' : ''}>${esc(u.display_name)}</option>`).join('')}`;
 const ITEM_BIZ = [['', '—'], ['expense:8811', 'Business: supplies'], ['expense:8810', 'Business: office'], ['expense:9270', 'Business: other'],
@@ -2078,11 +2252,11 @@ const ITEM_BIZ = [['', '—'], ['expense:8811', 'Business: supplies'], ['expense
 const bizChoices = (cur) => {
   if (!cur || ITEM_BIZ.some(([v]) => v === cur)) return ITEM_BIZ;
   const [type, code] = cur.split(':');
-  const label = type === 'expense' ? (code ? `Business: ${lineLabel(code)}` : 'Business expense')
+  const label = type === 'expense' ? (code ? `Business: ${tagLabel(code)}` : 'Business expense')
     : type === 'capital' ? `Capital: ${classLabel(code)}` : cur;
   return [...ITEM_BIZ, [cur, label]];
 };
-const bizClassOptions = (type, cur) => (type === 'capital' ? CCA_CLASSES.map(([c, l]) => [c, `Class ${c}: ${l}`]) : T2125_LINES.map(([l, label]) => [l, `${l}: ${label}`]))
+const bizClassOptions = (type, cur) => (type === 'capital' ? CCA_CLASSES.map(([c, l]) => [c, isUS() ? plainClass(l) : `Class ${c}: ${l}`]) : T2125_LINES.map(([l, label]) => [l, isUS() ? `${scheduleCLine(l)}: ${usLineLabel(l)}` : `${l}: ${label}`]))
   .map(([v, l]) => `<option value="${v}" ${v === cur ? 'selected' : ''}>${esc(l)}</option>`).join('');
 function renderBusiness() {
   const d = state.data, el = $('#tab-business');
@@ -2095,7 +2269,7 @@ function renderBusiness() {
   const ents = d.entities || [];
   const scope = { entity: B.entity, person: B.person, entities: ents, shares: d.shares || [], categories: d.categories, assets: d.assets || [], gst: d.settings?.gst || {} };
   const rows = businessReport({ transactions: d.transactions, receipts: d.receipts, from, to, project: B.project, ...scope });
-  const S = taxSummary({ transactions: d.transactions, receipts: d.receipts, categories: d.categories, year: B.year, documents: d.documents || [], ...scope });
+  const S = taxSummary({ transactions: d.transactions, receipts: d.receipts, categories: d.categories, year: B.year, documents: d.documents || [], ...scope, country: taxCountry(d) });
   const unassigned = ents.length > 1 ? businessReport({ transactions: d.transactions, receipts: d.receipts, from, to, entities: ents }).filter((r) => r.entity == null).length : 0;
   const scopeName = B.entity ? entName(B.entity) : B.person ? state.users.get(B.person) : '';
   const filer = d.users.find((u) => u.id === (B.person ?? (B.entity ? ents.find((e) => e.id === B.entity)?.owner : null) ?? state.me.id));
@@ -2106,7 +2280,7 @@ function renderBusiness() {
   const shown = B.eachShare ? rows : [...rows.filter((r) => !r.share), ...Object.values(rows.filter((r) => r.share).reduce((g, r) => {
     const k = r.what; const x = g[k] || (g[k] = { ...r, date: r.date, vendor: '', amount: 0, deductible: 0, n: 0, receiptId: null });
     x.amount += r.amount; x.deductible = Math.round((x.deductible + r.deductible) * 100) / 100; x.n++; x.vendor = `${x.n} payment${x.n === 1 ? '' : 's'}`; return g; }, {}))].sort((a, b) => (a.share ? 1 : 0) - (b.share ? 1 : 0) || a.date.localeCompare(b.date));
-  const typeLabel = (r) => (r.type === 'capital' ? `Capital · ${esc(classLabel(r.cls))}` : r.type === 'home' ? `${taxOn() ? '9945 · ' : ''}Business-use-of-home` : `${taxOn() ? `${r.line} · ` : ''}${esc(lineLabel(r.line))}`);
+  const typeLabel = (r) => (r.type === 'capital' ? (isUS() ? `${taxOn() ? 'Sch C 13 · ' : ''}Equipment` : `Capital · ${esc(classLabel(r.cls))}`) : r.type === 'home' ? `${taxOn() ? (isUS() ? 'Sch C 30 · ' : '9945 · ') : ''}Business-use-of-home` : `${taxOn() ? `${tagCode(r.line)} · ` : ''}${esc(tagLabel(r.line))}`);
   el.innerHTML = `
     <div class="card no-print-controls">
       <div class="section-title"><div><h2>Business purchases</h2><p>Everything you've marked as a business expense or capital purchase: on a transaction (Edit → For your business?) or on a single receipt item.</p></div></div>
@@ -2123,7 +2297,7 @@ function renderBusiness() {
       </div>
     </div>
     ${filer && taxOn() ? `<div class="card no-print-controls" id="bzAccountant">
-      <div class="section-title"><div><h2>For your accountant · ${esc(filer.display_name)} · ${B.year}</h2><p>One zip file with everything for the ${B.year} return: a summary PDF (the business statement, equipment write-offs, GST and personal items like FHSA, moving and donations), the business purchases and income as spreadsheets, and every document and receipt photo that backs them up. Pick the person and tax year above.</p></div></div>
+      <div class="section-title"><div><h2>For your accountant · ${esc(filer.display_name)} · ${B.year}</h2><p>One zip file with everything for the ${B.year} return: a summary PDF (${isUS() ? 'the Schedule C numbers, equipment, the tax estimate and personal items like retirement contributions, wages and estimated payments' : 'the business statement, equipment write-offs, GST and personal items like FHSA, moving and donations'}), the business purchases and income as spreadsheets, and every document and receipt photo that backs them up. Pick the person and tax year above.</p></div></div>
       <p class="btn-row"><a class="btn primary" href="/api/accountant.zip?person=${filer.id}&amp;year=${B.year}" download>Download for my accountant</a></p>
       <p class="meta">It's made on ${d.desktop ? 'this computer' : 'your NAS'} when you click, and nothing is sent anywhere else. Look it over before you pass it on: it includes the files linked to these purchases.</p>
     </div>` : ''}
@@ -2140,7 +2314,7 @@ function renderBusiness() {
       ${rows.some((r) => r.txId && docsFor(r.txId).length) ? `<p class="meta">Documents on file: ${rows.filter((r) => r.txId).flatMap((r) => docsFor(r.txId).map((d) => `<a href="/api/documents/${d.id}/file" target="_blank" rel="noopener">${esc(d.title)}</a> (${esc(r.vendor)})`)).join(' · ')}</p>` : ''}
       ${B.photos ? `<div class="print-only receipt-photos">${[...new Set(rows.map((r) => r.receiptId).filter(Boolean))].map((id) => `<figure><img src="/api/receipts/${id}/image" alt=""><figcaption>Receipt #${id}</figcaption></figure>`).join('')}${rows.flatMap((r) => (r.txId ? docsFor(r.txId) : [])).filter((d) => d.mime && d.mime.startsWith('image/')).map((d) => `<figure><img src="/api/documents/${d.id}/file" alt=""><figcaption>${esc(d.title)}</figcaption></figure>`).join('')}</div>` : ''}
     </div>
-    <div class="card no-print-controls ca-tax">
+    ${isUS() ? usNumbersCard(S, filer, scopeName) : `<div class="card no-print-controls ca-tax">
       <div class="section-title"><div><h2>Tax year ${S.year}: numbers to fill in${scopeName ? ` · ${esc(scopeName)}` : ''}</h2><p>For the T2125 (self-employed income) and your return. This organises your numbers; it isn't tax advice, so check the line numbers against the current form or with your accountant.</p></div></div>
       <div class="grid-2">
         <div>
@@ -2184,7 +2358,8 @@ function renderBusiness() {
         </div>
       </div>
     </div>
-    ${filer && taxOn() ? gstCard(filer, B.year) + personalCard(filer, B.year) + taxCard(filer, B.year) + checklistCard(filer, B.year) : ''}`;
+    `}
+    ${filer && taxOn() ? (isUS() ? '' : gstCard(filer, B.year)) + personalCard(filer, B.year) + taxCard(filer, B.year) + (isUS() ? usChecklistCard(filer, B.year) : checklistCard(filer, B.year)) : ''}`;
   const set = (k, v) => { B[k] = v; renderBusiness(); };
   if ($('#bzEntity')) $('#bzEntity').onchange = (e) => { B.person = null; set('entity', e.target.value ? +e.target.value : null); };
   if ($('#bzPerson')) $('#bzPerson').onchange = (e) => { B.entity = null; set('person', e.target.value ? +e.target.value : null); };
@@ -2196,14 +2371,15 @@ function renderBusiness() {
   $('#bzAddContract').onclick = () => openDoc(null, { kind: 'contract', entity: B.entity });
   $$('#bzContracts [data-doc]', el).forEach((b) => (b.onclick = () => openDoc(+b.dataset.doc)));
   bindEquipment(B.entity);
-  if (filer && taxOn()) { bindPersonal(filer, B.year); bindGst(filer, B.year); }
+  if (filer && taxOn()) { bindPersonal(filer, B.year); if (!isUS()) bindGst(filer, B.year); }
   $('#bzPhotos').onchange = (e) => set('photos', e.target.checked);
   $$('[data-rc]', el).forEach((b) => (b.onclick = () => openReceipt(+b.dataset.rc)));
   $('#bzPrint').onclick = () => window.print();
   $('#bzCsv').onclick = () => {
     const q = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
-    const lines = ['date,vendor,what,type,t2125_line_or_cca_class,category,client_project,amount,business_pct,deductible,gst_hst,receipt'];
-    for (const r of rows) lines.push([r.date, q(r.vendor), q(r.what), r.type, r.type === 'capital' ? `CCA ${r.cls}` : r.line, q(r.type === 'capital' ? classLabel(r.cls) : lineLabel(r.line)), q(r.project), r.amount, r.pct, r.deductible, r.tax ?? '', r.receiptId ? `#${r.receiptId}` : ''].join(','));
+    const us = isUS();
+    const lines = [`date,vendor,what,type,${us ? 'schedule_c_line' : 't2125_line_or_cca_class'},category,client_project,amount,business_pct,deductible,${us ? 'sales_tax' : 'gst_hst'},receipt`];
+    for (const r of rows) lines.push([r.date, q(r.vendor), q(r.what), r.type, us ? (r.type === 'capital' ? '13' : r.type === 'home' ? '30' : scheduleCLine(r.line)) : r.type === 'capital' ? `CCA ${r.cls}` : r.line, q(r.type === 'capital' ? (us ? 'Equipment' : classLabel(r.cls)) : tagLabel(r.line)), q(r.project), r.amount, r.pct, r.deductible, r.tax ?? '', r.receiptId ? `#${r.receiptId}` : ''].join(','));
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([lines.join('\n')], { type: 'text/csv' }));
     a.download = `business-expenses-${from}-to-${to}${B.project ? '-' + B.project.replace(/\W+/g, '-') : ''}.csv`;
@@ -2230,6 +2406,21 @@ function setTheme(t) {
   if (t === 'system') document.documentElement.removeAttribute('data-theme'); else document.documentElement.setAttribute('data-theme', t);
 }
 
+// US filing settings for the signed-in person: filing status, who a joint return is with, dependents, a local tax rate
+function usFilingSettings() {
+  const d = state.data, me = state.me.id, F = usFiler(d, me), mine = d.settings?.usTax?.[me] || {};
+  const others = d.users.filter((u) => u.id !== me);
+  const byOther = F.spouse != null && mine.spouse == null ? d.users.find((u) => u.id === F.spouse) : null;
+  return `<h3 style="margin-top:14px">How you file</h3>
+      <div class="form-grid">
+        <label class="field">Filing status<select id="usStatus">${STATUSES.map(([k, l]) => `<option value="${k}" ${F.status === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+        ${F.status === 'married_joint' && others.length ? `<label class="field">Jointly with<select id="usSpouse"><option value="">Someone not in this budget</option>${others.map((u) => `<option value="${u.id}" ${F.spouse === u.id ? 'selected' : ''}>${esc(u.display_name)}</option>`).join('')}</select></label>` : ''}
+        <label class="field">Children under 17<input type="number" id="usKids" min="0" max="20" step="1" value="${F.children}"></label>
+        <label class="field">Other dependents<input type="number" id="usDeps" min="0" max="20" step="1" value="${F.otherDeps}"></label>
+        <label class="field">Local income tax %<input type="number" id="usLocal" min="0" max="20" step="0.001" value="${F.local ? Math.round(F.local * 100000) / 1000 : ''}" placeholder="0"><small>City or county income tax, if yours has one (for example New York City, Philadelphia, Ohio cities, Maryland counties).</small></label>
+      </div>
+      <p class="meta">${byOther ? `${esc(byOther.display_name)} set up a joint return with you, so one return covers you both. ` : ''}${F.status === 'married_joint' ? 'A joint return adds up both of your business profit, wages and deductions, so put both people\'s numbers in the app. If your spouse isn\'t in this budget, add their wages and tax withheld as your own personal tax items.' : 'Head of household is for unmarried people paying more than half the cost of a home for a qualifying person.'}</p>`;
+}
 function renderSettings() {
   const d = state.data, S = d.settings;
   const roleOpts = (c) => (c.kind === 'expense' ? [['spending', 'Spending'], ['giving', 'Giving (counts as tithe given)'], ['tax', 'Income tax payments (not spending)']] : [['earned', 'Earned (tithe applies)'], ['allowance', 'Allowance (tithe only on what\'s left over)'], ['reimbursement', 'Paid back to you (not income)'], ['other', 'Other money in (no tithe)']]).map(([v, l]) => `<option value="${v}" ${c.role === v ? 'selected' : ''}>${l}</option>`).join('');
@@ -2244,12 +2435,14 @@ function renderSettings() {
         <label class="field">Budget currency<select id="homeCur">${currencyOptions(S.currency || 'CAD')}</select><small>Every total and budget is in this.</small></label>
         <label class="field">I usually pay in<select id="myCur"><option value="">The budget currency</option>${currencyOptions(d.users.find((u) => u.id === state.me.id)?.currency || '')}</select><small>New purchases and scanned receipts start in this. Change it when you travel; the app converts to the budget currency.</small></label>
       </div>
-      <label class="check" style="margin-top:12px"><input type="checkbox" id="caTax" ${taxOn() ? 'checked' : ''}> Canadian tax help</label>
-      <p class="meta">Tax estimates and what to set aside, GST/HST, the forms to fill in and the zip for your accountant. Turn it off if Canadian taxes don't apply to you; business purchase reports stay.</p>
-      ${taxOn() ? `      <h3 style="margin-top:14px">Your province or territory</h3>
-      <p class="meta">Picks the provincial tax form and sales tax notes. Only the province is stored, not your address.</p>
-      <p><select id="myProvince" aria-label="Province or territory"><option value="">Not set</option>${Object.entries(PROVINCES).map(([k, n]) => `<option value="${k}" ${d.users.find((u) => u.id === state.me.id)?.province === k ? 'selected' : ''}>${n}</option>`).join('')}</select>
-        ${d.users.filter((u) => u.id !== state.me.id).map((u) => `<span class="meta" style="display:block;margin-top:4px">${esc(u.display_name)}: ${u.province ? PROVINCES[u.province] : 'not set'} (they set their own)</span>`).join('')}</p>` : ''}
+      <label class="field" style="margin-top:12px">Tax help<select id="taxHelp">
+        <option value="" ${!taxOn() ? 'selected' : ''}>Off</option><option value="CA" ${taxOn() && !isUS() ? 'selected' : ''}>Canada</option><option value="US" ${taxOn() && isUS() ? 'selected' : ''}>United States</option></select></label>
+      <p class="meta">${isUS() ? 'Estimated federal and state tax and what to set aside, self-employment tax, quarterly estimated payments, the Schedule C numbers and the zip for your tax preparer.' : 'Tax estimates and what to set aside, GST/HST, the forms to fill in and the zip for your accountant.'} Turn it off if neither applies to you; business purchase reports stay.</p>
+      ${taxOn() ? `      <h3 style="margin-top:14px">${isUS() ? 'Your state' : 'Your province or territory'}</h3>
+      <p class="meta">${isUS() ? 'Picks the state income tax and the state return. Only the state is stored, not your address.' : 'Picks the provincial tax form and sales tax notes. Only the province is stored, not your address.'}</p>
+      <p><select id="myProvince" aria-label="${isUS() ? 'State' : 'Province or territory'}"><option value="">Not set</option>${Object.entries(regions()).map(([k, n]) => `<option value="${k}" ${d.users.find((u) => u.id === state.me.id)?.province === k ? 'selected' : ''}>${n}</option>`).join('')}</select>
+        ${d.users.filter((u) => u.id !== state.me.id).map((u) => `<span class="meta" style="display:block;margin-top:4px">${esc(u.display_name)}: ${regions()[u.province] || 'not set'} (they set their own)</span>`).join('')}</p>
+      ${isUS() ? usFilingSettings() : ''}` : ''}
     </div>
       <div class="card"><h2>Tithe</h2><p>Worked out on income in categories marked "Earned". Giving = expenses in categories marked "Giving".</p>
         <div class="form-grid" style="margin-top:10px"><label class="field">Tithe %<input type="number" step="0.5" min="0" max="100" id="tithePct" value="${(S.tithePct * 100).toFixed(1).replace(/\.0$/, '')}"></label></div></div>
@@ -2382,7 +2575,13 @@ function renderSettings() {
   };
   $('#myCur').onchange = (e) => act(async () => { await patch('/api/me', { currency: e.target.value || null }); await reload(); }, 'Saved');
   if ($('#themePick')) $('#themePick').onchange = (e) => { setTheme(e.target.value); render(); };
-  $('#caTax').onchange = (e) => act(async () => { await post('/api/settings', { canadaTax: e.target.checked }); state.biz = null; await reload(); }, 'Saved');
+  $('#taxHelp').onchange = (e) => act(async () => { await post('/api/settings', { taxCountry: e.target.value }); state.biz = null; await reload(); }, 'Saved');
+  const usSave = (body) => act(async () => { await post('/api/settings', { usTax: { person: state.me.id, ...body } }); await reload(); }, 'Saved');
+  if ($('#usStatus')) $('#usStatus').onchange = (e) => usSave({ status: e.target.value, ...(e.target.value === 'married_joint' ? {} : { spouse: null }) });
+  if ($('#usSpouse')) $('#usSpouse').onchange = (e) => usSave({ spouse: e.target.value ? +e.target.value : null });
+  if ($('#usKids')) $('#usKids').onchange = (e) => usSave({ children: +e.target.value || 0 });
+  if ($('#usDeps')) $('#usDeps').onchange = (e) => usSave({ otherDeps: +e.target.value || 0 });
+  if ($('#usLocal')) $('#usLocal').onchange = (e) => usSave({ local: (+e.target.value || 0) / 100 });
   $('#shAdd').onclick = () => act(async () => { await post('/api/shares', { entity: $('#shEnt') ? +$('#shEnt').value : (d.entities || [])[0]?.id ?? null, category_id: +$('#shCat').value, pct: +$('#shPct').value, line: $('#shLine').value, from_date: $('#shFrom').value || null, to_date: $('#shTo').value || null }); await reload(); }, 'Saved');
   $$('[data-sharedel]').forEach((b) => (b.onclick = () => act(async () => { await api(`/api/shares/${b.dataset.sharedel}`, { method: 'DELETE' }); await reload(); }, 'Removed')));
   $('#addEnt').onclick = () => { const name = $('#newEnt').value.trim(); if (name) act(async () => { await post('/api/entities', { name, owner: $('#newEntOwner').value ? +$('#newEntOwner').value : null }); await reload(); }, 'Added'); };
@@ -2501,6 +2700,7 @@ function renderLoans() {
           if (!l.student || !l.rate) return '';
           const y = +today.slice(0, 4), I = interestPaidIn(l, d.transactions, y, today);
           if (!I.payments) return '';
+          if (isUS()) return `<p class="loan-tax">Interest paid in ${y}: about <b>${m2(I.paid)}</b>${I.expected > I.paid + 0.5 ? ` so far, <b>${m2(I.expected)}</b> by Dec 31` : ''}. Up to $2,500 of it comes off your income (Schedule 1, student loan interest deduction), less at higher incomes and none when married filing separately. Use the figure on the lender's Form 1098-E.</p>`;
           // the credit rates from tax.js: federal plus the owner's province (BC when it isn't set, as in tax.js)
           const R = ratesFor(y), P = R.provinces[(d.users || []).find((u) => u.id === l.owner)?.province] || R.provinces.BC;
           return `<p class="loan-tax">Interest paid in ${y}: about <b>${m2(I.paid)}</b>${I.expected > I.paid + 0.5 ? ` so far, <b>${m2(I.expected)}</b> by Dec 31` : ''}. Claim it on your tax return (line 31900, interest paid on student loans); it's worth about <b>${m0(I.expected * (R.federal.credit + P.credit))}</b> off your tax. Use the exact figure from the lender's yearly interest statement.</p>`;

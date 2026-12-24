@@ -18,6 +18,9 @@ const EXPORT = require('./lib/export');
 const SYNC = require('./lib/sync');
 const FILES = require('./lib/files');
 const PROVINCE_CODES = ['AB', 'BC', 'MB', 'NB', 'NL', 'NS', 'NT', 'NU', 'ON', 'PE', 'QC', 'SK', 'YT'];
+// US states and DC, for US tax help (no codes in common with the provinces)
+const STATE_CODES = ['AL', 'AK', 'AZ', 'AR', 'CA', 'CO', 'CT', 'DE', 'DC', 'FL', 'GA', 'HI', 'ID', 'IL', 'IN', 'IA', 'KS', 'KY', 'LA', 'ME', 'MD', 'MA', 'MI', 'MN', 'MS', 'MO', 'MT', 'NE', 'NV', 'NH', 'NJ', 'NM', 'NY', 'NC', 'ND', 'OH', 'OK', 'OR', 'PA', 'RI', 'SC', 'SD', 'TN', 'TX', 'UT', 'VT', 'VA', 'WA', 'WV', 'WI', 'WY'];
+const REGION_CODES = [...PROVINCE_CODES, ...STATE_CODES];
 const { bad } = D;
 
 const PORT = +process.env.PORT || 8080;
@@ -190,7 +193,8 @@ function cleanLoan(b) {
 
 const validPassword = (pw) => typeof pw === 'string' && pw.length >= 10 && pw.length <= 200;
 
-const TAX_KINDS = ['fhsa', 'rrsp', 'moving_transport', 'moving_vehicle', 'moving_meals', 'moving_lodging', 'moving_other', 'instalment', 'residence', 'tuition_carry', 'tax_owing'];
+const TAX_KINDS = ['fhsa', 'rrsp', 'moving_transport', 'moving_vehicle', 'moving_meals', 'moving_lodging', 'moving_other', 'instalment', 'residence', 'tuition_carry', 'tax_owing',
+  'sep', 'ira', 'hsa', 'health_ins', 'us_wages', 'us_withheld', 'us_agi'];
 function cleanTaxItem(b) {
   const kind = String(b.kind || '');
   if (!TAX_KINDS.includes(kind)) throw bad('Pick what kind of item it is');
@@ -200,7 +204,7 @@ function cleanTaxItem(b) {
   const year = b.year == null || b.year === '' ? (date ? +date.slice(0, 4) : NaN) : Number(b.year);
   if (!(Number.isInteger(year) && year >= 2000 && year <= 2100)) throw bad('Pick the tax year');
   const province = kind === 'residence' ? String(b.province || '') : null;
-  if (kind === 'residence' && !PROVINCE_CODES.includes(province)) throw bad('Pick a province or territory');
+  if (kind === 'residence' && !REGION_CODES.includes(province)) throw bad('Pick a province, territory or state');
   const num = (v, what, dp = 2) => { if (v == null || v === '') return null; const n = Math.round(Number(v) * 10 ** dp) / 10 ** dp; if (!(n >= 0) || !Number.isFinite(n)) throw bad(`${what} must be a positive number`); return n; };
   const km = kind === 'moving_vehicle' ? num(b.km, 'Distance') : null, rate = kind === 'moving_vehicle' ? num(b.rate, 'Rate per km', 4) : null;
   let amount = kind === 'residence' ? null : num(b.amount, 'Amount');
@@ -590,6 +594,28 @@ async function api(req, res, p, user) {
     if ('groceryBudget' in b) { const v = b.groceryBudget === null || b.groceryBudget === '' ? null : Number(b.groceryBudget); if (v !== null && !(v >= 0 && v < 1e6)) throw bad('Grocery budget must be a positive number'); D.setSetting(db, 'groceryBudget', v); }
     if ('currency' in b) { if (!FX.isCode(b.currency)) throw bad('Currencies are three-letter codes, like CAD or EGP'); D.setSetting(db, 'currency', b.currency); }
     if ('canadaTax' in b) D.setSetting(db, 'canadaTax', !!b.canadaTax);
+    // which country's tax help: Canada or the United States (canadaTax false turns either off)
+    if ('taxCountry' in b) {
+      if (!['CA', 'US', ''].includes(b.taxCountry)) throw bad('Pick Canada or the United States');
+      if (b.taxCountry) { D.setSetting(db, 'taxCountry', b.taxCountry); D.setSetting(db, 'canadaTax', true); } else D.setSetting(db, 'canadaTax', false);
+    }
+    // US filing settings, per person: filing status, who a joint return is with, dependents and a local tax rate
+    if (b.usTax && typeof b.usTax === 'object') {
+      const person = Number(b.usTax.person);
+      if (!db.prepare('SELECT 1 FROM users WHERE id = ?').get(person)) throw bad('Whose filing settings?');
+      const all = { ...(D.getSettings(db).usTax || {}) }, cur = { ...(all[person] || {}) };
+      if ('status' in b.usTax) { if (!['single', 'married_joint', 'married_separate', 'head_of_household'].includes(b.usTax.status)) throw bad('Pick a filing status'); cur.status = b.usTax.status; }
+      if ('spouse' in b.usTax) {
+        const sp = b.usTax.spouse == null || b.usTax.spouse === '' ? null : Number(b.usTax.spouse);
+        if (sp != null && (sp === person || !db.prepare('SELECT 1 FROM users WHERE id = ?').get(sp))) throw bad('Pick who you file with');
+        cur.spouse = sp;
+      }
+      const count = (k, what) => { if (k in b.usTax) { const n = Number(b.usTax[k]); if (!(Number.isInteger(n) && n >= 0 && n <= 20)) throw bad(`${what} must be a whole number`); cur[k] = n; } };
+      count('children', 'Children'); count('otherDeps', 'Other dependents');
+      if ('local' in b.usTax) { const n = b.usTax.local === '' || b.usTax.local == null ? 0 : Number(b.usTax.local); if (!(n >= 0 && n <= 0.2)) throw bad('Local tax must be between 0 and 20%'); cur.local = Math.round(n * 1e6) / 1e6; }
+      all[person] = cur;
+      D.setSetting(db, 'usTax', all);
+    }
     if ('treatPct' in b) { const v = Number(b.treatPct); if (!(v >= 0 && v <= 1)) throw bad('Treats must be between 0 and 100%'); D.setSetting(db, 'treatPct', v); }
     // settle up with someone: everything with them on or before this date counts as squared (null clears it)
     if (b.settle && typeof b.settle === 'object') {
@@ -694,7 +720,7 @@ async function api(req, res, p, user) {
   // which province a person files in (sets the provincial form and sales tax notes)
   if (p === '/api/me' && m === 'PATCH') {
     const b = await json(req);
-    if ('province' in b) { if (b.province && !PROVINCE_CODES.includes(b.province)) throw bad('Pick a province or territory'); db.prepare('UPDATE users SET province = ? WHERE id = ?').run(b.province || null, user.id); }
+    if ('province' in b) { if (b.province && !REGION_CODES.includes(b.province)) throw bad('Pick a province, territory or state'); db.prepare('UPDATE users SET province = ? WHERE id = ?').run(b.province || null, user.id); }
     if ('currency' in b) { if (b.currency && !FX.isCode(b.currency)) throw bad('Currencies are three-letter codes, like CAD or EGP'); db.prepare('UPDATE users SET currency = ? WHERE id = ?').run(b.currency || null, user.id); }
     return send(res, 200, { ok: true });
   }

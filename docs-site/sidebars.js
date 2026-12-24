@@ -12,7 +12,7 @@ const sidebars = {
     },
     {
       type: 'category', label: 'Using the app', collapsed: false,
-      items: ['using/import', 'using/budget-groups', 'using/receipts', 'using/sharing', 'using/currencies', 'using/tax'],
+      items: ['using/import', 'using/budget-groups', 'using/receipts', 'using/sharing', 'using/currencies', 'using/tax', 'using/us-tax'],
     },
     {
       type: 'category', label: 'Your data', collapsed: false,

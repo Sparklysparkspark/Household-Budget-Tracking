@@ -354,6 +354,31 @@ test('settle-up dates are saved per person and can be cleared', async () => {
   assert.deepEqual((await req('/api/data')).body.settings.settledThrough, { Dad: '2026-11-03' });
 });
 
+test('US tax help: the country, a state, filing settings and US personal items', async () => {
+  const me = (await req('/api/data')).body.users[0].id;
+  assert.equal((await req('/api/settings', { method: 'POST', body: { taxCountry: 'MX' } })).status, 400);
+  assert.equal((await req('/api/settings', { method: 'POST', body: { taxCountry: 'US' } })).status, 200);
+  assert.equal((await req('/api/me', { method: 'PATCH', body: { province: 'TX' } })).status, 200);
+  assert.equal((await req('/api/me', { method: 'PATCH', body: { province: 'ZZ' } })).status, 400);
+  assert.equal((await req('/api/settings', { method: 'POST', body: { usTax: { person: me, status: 'married_joint', children: 2, local: 0.0125 } } })).status, 200);
+  assert.equal((await req('/api/settings', { method: 'POST', body: { usTax: { person: me, status: 'widowed' } } })).status, 400);
+  assert.equal((await req('/api/settings', { method: 'POST', body: { usTax: { person: me, spouse: me } } })).status, 400);
+  assert.equal((await req('/api/settings', { method: 'POST', body: { usTax: { person: me, local: 0.5 } } })).status, 400);
+  const d = (await req('/api/data')).body;
+  assert.equal(d.settings.taxCountry, 'US');
+  assert.deepEqual(d.settings.usTax[me], { status: 'married_joint', children: 2, local: 0.0125 });
+  assert.equal(d.users[0].province, 'TX');
+  assert.equal((await req('/api/tax-items', { method: 'POST', body: { person: me, year: 2026, kind: 'sep', amount: 5000 } })).status, 200);
+  assert.equal((await req('/api/tax-items', { method: 'POST', body: { person: me, kind: 'residence', date: '2026-06-01', province: 'CA' } })).status, 200);
+  // off, then back to Canada
+  await req('/api/settings', { method: 'POST', body: { taxCountry: '' } });
+  assert.equal((await req('/api/data')).body.settings.canadaTax, false);
+  await req('/api/settings', { method: 'POST', body: { taxCountry: 'CA' } });
+  await req('/api/me', { method: 'PATCH', body: { province: 'BC' } });
+  const after = (await req('/api/data')).body.settings;
+  assert.deepEqual([after.canadaTax, after.taxCountry], [true, 'CA']);
+});
+
 test('part-business shares can have dates, and overlapping ones are refused', async () => {
   const cat = await req('/api/categories', { method: 'POST', body: { kind: 'expense', name: 'Home rent' } });
   const add = (b) => req('/api/shares', { method: 'POST', body: { category_id: cat.body.id, line: '9945', ...b } });

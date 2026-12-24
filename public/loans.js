@@ -2,7 +2,7 @@
 // Interest is simple daily interest on the balance, the way Canadian student loans (and most lenders)
 // charge it: the "daily interest charge" on the loan site is balance x rate / 365.
 
-import { r2, addMonths } from './finance.js?v=24';
+import { r2, addMonths } from './finance.js?v=25';
 
 const DAY = 864e5;
 const utc = (s) => Date.UTC(+s.slice(0, 4), +s.slice(5, 7) - 1, +s.slice(8, 10));

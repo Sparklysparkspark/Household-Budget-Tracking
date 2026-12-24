@@ -1,5 +1,9 @@
-import { taxSummary, personalTax, r2, yearFraction } from './finance.js?v=24';
+import { taxSummary, personalTax, r2, yearFraction } from './finance.js?v=25';
 import { interestPaidIn } from './loans.js?v=3';
+import { usTaxPlan } from './ustax.js?v=1';
+
+/** Which country's tax help the household uses: 'CA' (the default) or 'US'. */
+export const taxCountry = (data) => (data?.settings?.taxCountry === 'US' ? 'US' : 'CA');
 
 // Estimated income tax for a self-employed person in Canada: federal + provincial tax and CPP (QPP in Quebec) on
 // business income. An estimate to plan with, not a return. Rates change every January: add the new year to RATES
@@ -215,6 +219,7 @@ export const EARLY = 0.25;
  * Returns null when they have no business income that year.
  */
 export function taxPlan(data, { person, year, asOf }) {
+  if (taxCountry(data) === 'US') return usTaxPlan(data, { person, year, asOf });
   const ents = (data.entities || []).filter((e) => e.owner === person);
   const base = { transactions: data.transactions, receipts: data.receipts || [], categories: data.categories, documents: data.documents || [], year, entities: data.entities || [], shares: data.shares || [], assets: data.assets || [], gst: data.settings?.gst || {} };
   const biz = ents.map((e) => taxSummary({ ...base, entity: e.id })).filter((S) => S.income);

@@ -1,0 +1,178 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { estimateUS, seTax, usRatesFor, usFiler, usTaxPlan, usFormsFor } from '../public/ustax.js';
+import { usYearPlan, upcomingInstalments } from '../public/instalments.js';
+import { taxPlan } from '../public/tax.js';
+import { taxSummary, scheduleCLine } from '../public/finance.js';
+import { STATE_TAX } from '../public/us-states.js';
+
+// Worked by hand from the 2026 IRS figures (Rev. Proc. 2025-32, 2026 Form 1040-ES).
+test('single, $100,000 of business profit, no state tax: SE tax, QBI capped at 20% of taxable income', () => {
+  const e = estimateUS({ year: 2026, people: [{ net: 100000 }], status: 'single', state: 'FL' });
+  assert.equal(e.seTotal, 14129.55);         // 92,350 × 15.3%
+  assert.equal(e.agi, 92935.22);             // less half the SE tax
+  assert.equal(e.qbi, 15367.04);             // 20% of (92,935.22 − 16,100), less than 20% of QBI
+  assert.equal(e.taxable, 61468.18);
+  assert.equal(e.federal, 8235);             // 1,240 + 4,560 + 22% of 11,068.18
+  assert.equal(e.stateTotal, 0);
+  assert.equal(e.total, 22364.55);
+  assert.ok(e.rates.exact);
+});
+
+test('California: brackets on AGI less the standard deduction, then the personal exemption credit', () => {
+  const e = estimateUS({ year: 2026, people: [{ net: 100000 }], status: 'single', state: 'CA' });
+  assert.equal(e.states[0].tax, 4253.83);    // 4,411.83 on 87,035.22, less the $158 credit
+});
+
+test('joint return: wages and business profit add up, child tax credit, flat state with dependent exemptions', () => {
+  const e = estimateUS({ year: 2026, people: [{ net: 80000 }, { net: 0, wages: 60000 }], status: 'married_joint', children: 2, state: 'GA', withheld: 6000 });
+  assert.equal(e.seTotal, 11303.64);
+  assert.equal(e.agi, 134348.18);
+  assert.equal(e.qbi, 14869.64);
+  assert.equal(e.childCredit, 4400);
+  assert.ok(Math.abs(e.federal - 5577.42) < 0.02);
+  assert.equal(e.stateTotal, 5107.17);       // 4.99% of (134,348.18 − 24,000 − 2 × 4,000)
+  assert.equal(e.owing, r(e.total - 6000));
+});
+const r = (n) => Math.round(n * 100) / 100;
+
+test('SE tax: wages use up the Social Security base first; nothing under $400 of earnings', () => {
+  const R = usRatesFor(2026);
+  assert.equal(seTax(300, 0, R).total, 0);
+  const s = seTax(100000, 184500, R);
+  assert.equal(s.ss, 0);
+  assert.equal(s.medicare, r(92350 * 0.029));
+  assert.equal(seTax(250000, 0, R).ss, r(184500 * 0.124));
+});
+
+test('QBI phases out above the threshold and has a $400 floor', () => {
+  const hi = estimateUS({ year: 2026, people: [{ net: 400000 }], status: 'single', state: 'TX' });
+  assert.equal(hi.qbi, 400);                  // past the phase-in range: only the $400 minimum (2026 on)
+  const lo = estimateUS({ year: 2026, people: [{ net: 2000 }], status: 'single', state: 'TX' });
+  assert.equal(lo.taxable, 0);
+  assert.equal(lo.qbi, 0);                    // capped by taxable income, which is 0
+});
+
+test('a SEP-IRA lowers income tax, not SE tax; health insurance is capped by profit', () => {
+  const a = estimateUS({ year: 2026, people: [{ net: 90000 }], status: 'single', state: 'TX' });
+  const b = estimateUS({ year: 2026, people: [{ net: 90000 }], status: 'single', state: 'TX', deductions: { sep: 10000, healthIns: 500000 } });
+  assert.equal(a.seTotal, b.seTotal);
+  assert.ok(b.federal < a.federal);
+  assert.ok(b.deductions.healthIns < 90000 && b.deductions.healthIns > 70000);
+  assert.ok(a.sepSaves > 0.15 && a.sepSaves < 0.3);
+});
+
+test('every state and DC has figures, and no-tax states charge nothing', () => {
+  const S = STATE_TAX[2026];
+  assert.equal(Object.keys(S).length, 51);
+  for (const code of ['AK', 'FL', 'NV', 'SD', 'TN', 'TX', 'WY', 'WA', 'NH']) assert.equal(S[code].type, 'none', code);
+  for (const [code, s] of Object.entries(S)) {
+    if (s.type === 'none' || code === 'OH') continue;   // Ohio: the first $250,000 of business income is exempt
+    const e = estimateUS({ year: 2026, people: [{ net: 120000 }], status: 'single', state: code });
+    assert.ok(e.stateTotal > 0 && e.stateTotal < 0.15 * 120000, `${code}: ${e.stateTotal}`);
+    const j = estimateUS({ year: 2026, people: [{ net: 120000 }], status: 'married_joint', state: code });
+    assert.ok(j.stateTotal <= e.stateTotal + 1, `${code}: joint ${j.stateTotal} vs single ${e.stateTotal}`);
+  }
+});
+
+test('Ohio taxes business income only above $250,000, at 3%', () => {
+  assert.equal(estimateUS({ year: 2026, people: [{ net: 120000 }], status: 'single', state: 'OH' }).stateTotal, 0);
+  assert.ok(estimateUS({ year: 2026, people: [{ net: 350000 }], status: 'single', state: 'OH' }).stateTotal >= 0.03 * 100000);
+});
+
+test('millionaire surtaxes: California 1% and Massachusetts 4% over the line', () => {
+  const ca = estimateUS({ year: 2026, people: [{ net: 2000000 }], status: 'single', state: 'CA' });
+  const ma = estimateUS({ year: 2026, people: [{ net: 2000000 }], status: 'single', state: 'MA' });
+  assert.ok(ca.states[0].tax > 0.12 * 1800000);
+  assert.ok(ma.states[0].tax > 0.05 * 1800000);
+});
+
+test('moving states splits the state tax by income earned in each', () => {
+  const e = estimateUS({ year: 2026, people: [{ net: 100000 }], status: 'single', state: 'CA', split: [{ state: 'TX', share: 50000 }, { state: 'CA', share: 50000 }] });
+  assert.equal(e.states.length, 2);
+  assert.equal(e.states.find((x) => x.state === 'TX').tax, 0);
+  assert.ok(Math.abs(e.states.find((x) => x.state === 'CA').tax - 4253.83 / 2) < 0.02);
+});
+
+test('estimated payments: four dates, the Jan 15 one in the next year; the smaller of 90% now or 100%/110% of last year', () => {
+  const p = usYearPlan({ year: 2027, estimate: 20000, prior: 16000, priorAgi: 120000, today: '2027-01-02' });
+  assert.deepEqual(p.dates.map((d) => d.due), ['2027-04-15', '2027-06-15', '2027-09-15', '2028-01-15']);
+  assert.equal(p.method, 'prior-year');
+  assert.deepEqual(p.dates.map((d) => d.minimum), [4000, 4000, 4000, 4000]);
+  assert.deepEqual(p.dates.map((d) => d.share), [5000, 5000, 5000, 5000]);
+  const hi = usYearPlan({ year: 2027, estimate: 20000, prior: 16000, priorAgi: 200000, today: '2027-01-02' });
+  assert.equal(hi.total, 17600);              // 110% of last year
+  const low = usYearPlan({ year: 2027, estimate: 10000, prior: 16000, today: '2027-01-02' });
+  assert.equal(low.method, 'current-year');
+  assert.equal(low.total, 9000);
+  // withholding counts evenly through the year, and under $1,000 owing needs nothing
+  assert.equal(usYearPlan({ year: 2027, estimate: 5000, withheld: 4500, today: '2027-01-02' }).required, false);
+  const w = usYearPlan({ year: 2027, estimate: 20000, withheld: 8000, today: '2027-01-02' });
+  assert.equal(w.dates[0].minimum, 2500);     // (18,000 − 8,000) / 4
+});
+
+const household = ({ settings = {}, ...extra } = {}) => ({
+  settings: { taxCountry: 'US', usTax: {}, ...settings },
+  users: [{ id: 1, display_name: 'A', province: 'TX' }, { id: 2, display_name: 'B', province: 'TX' }],
+  entities: [{ id: 10, name: 'Studio', owner: 1 }],
+  categories: [{ id: 100, kind: 'income', name: 'Clients', business: 1, entity: 10 }, { id: 101, kind: 'expense', name: 'Office' }],
+  transactions: [
+    ...[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map((m) => ({ id: m, date: `2026-${String(m).padStart(2, '0')}-10`, kind: 'income', amount: 8000, category_id: 100, description: 'Client' })),
+    { id: 50, date: '2026-03-02', kind: 'expense', amount: 1200, category_id: 101, description: 'Laptop', biz: 'capital', biz_class: '50', biz_entity: 10, biz_pct: 100 },
+  ],
+  receipts: [], documents: [], shares: [], assets: [], taxItems: [], loans: [], ...extra,
+});
+
+test('the household plan: US households get the US estimate; joint returns share a rate without counting twice', () => {
+  const single = taxPlan(household(), { person: 1, year: 2026, asOf: '2026-12-31' });
+  assert.equal(single.country, 'US');
+  assert.equal(single.estimate.status, 'single');
+  assert.equal(single.gross, 96000);
+  const joint = household({ settings: { usTax: { 1: { status: 'married_joint', spouse: 2 } } }, taxItems: [{ id: 1, person: 2, year: 2026, kind: 'us_wages', amount: 70000 }, { id: 2, person: 2, year: 2026, kind: 'us_withheld', amount: 9000 }] });
+  const p = taxPlan(joint, { person: 1, year: 2026, asOf: '2026-12-31' });
+  assert.equal(p.estimate.status, 'married_joint');
+  assert.equal(p.spouse, 2);
+  assert.equal(p.estimate.wages, 70000);
+  assert.equal(p.estimate.withheld, 9000);
+  assert.equal(p.gross, 96000);               // A's own deposits
+  assert.equal(p.rate, Math.round(((p.estimate.total - 9000) / 96000) * 1000) / 1000);
+  // B (no business) sees the same joint return
+  assert.equal(usFiler(joint, 2).status, 'married_joint');
+  assert.equal(usFiler(joint, 2).spouse, 1);
+});
+
+test('Canadian households keep the Canadian estimate', () => {
+  const d = household({ settings: { taxCountry: 'CA' } });
+  d.users[0].province = 'BC';
+  assert.notEqual(taxPlan(d, { person: 1, year: 2026, asOf: '2026-12-31' }).country, 'US');
+});
+
+test('US reminders: estimated tax dates and the IRS wording', () => {
+  const list = upcomingInstalments(household(), { person: 1, today: '2026-12-20' });
+  assert.ok(list.length > 0);
+  assert.equal(list[0].due, '2027-01-15');
+  assert.match(list[0].title, /Estimated tax due Jan 15/);
+  assert.match(list[0].body, /IRS Direct Pay/);
+});
+
+test('Schedule C lines from purchase tags; equipment written off the year it is first used', () => {
+  assert.equal(scheduleCLine('8810'), '18');
+  assert.equal(scheduleCLine('9281'), '9');
+  assert.equal(scheduleCLine('8523'), '24b');
+  assert.equal(scheduleCLine('9999'), '27b');
+  const d = household();
+  d.assets = [{ id: 1, entity: 10, name: 'Camera', date: '2025-06-01', cost: 3000, pct: 100, cls: '8', claim_from: 2026 }];
+  const S = taxSummary({ ...d, year: 2026, entity: 10, country: 'US' });
+  assert.equal(S.ccaTotal, 4200);             // the camera first claimed in 2026, and the laptop bought in 2026
+  assert.equal(taxSummary({ ...d, year: 2027, entity: 10, country: 'US' }).ccaTotal, 0);
+});
+
+test('forms: Schedule C, SE and the state return; none for no-tax states', () => {
+  const tx = usFormsFor({ state: 'TX', status: 'single', hasBusiness: true, year: 2026 });
+  assert.ok(tx.forms.some(([n]) => n === 'Schedule SE'));
+  assert.ok(!tx.forms.some(([n]) => /Texas/.test(n)));
+  assert.match(tx.notes.join(' '), /no state income tax/);
+  const ca = usFormsFor({ state: 'CA', status: 'married_joint', hasBusiness: true, hasHome: true, year: 2026 });
+  assert.ok(ca.forms.some(([n]) => n === 'California Form 540'));
+  assert.ok(ca.forms.some(([n]) => n === 'Form 8829'));
+});

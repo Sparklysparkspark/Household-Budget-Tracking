@@ -503,6 +503,35 @@ export function formsFor({ province, hasBusiness, hasCapital, hasHome, hasDonati
   if (!province) notes.push('Set your province in Settings to see the provincial form.');
   return { forms: f, notes };
 }
+// ---------- United States (self-employed: Schedule C) ----------
+export const US_STATES = {
+  AL: 'Alabama', AK: 'Alaska', AZ: 'Arizona', AR: 'Arkansas', CA: 'California', CO: 'Colorado', CT: 'Connecticut', DE: 'Delaware',
+  DC: 'District of Columbia', FL: 'Florida', GA: 'Georgia', HI: 'Hawaii', ID: 'Idaho', IL: 'Illinois', IN: 'Indiana', IA: 'Iowa',
+  KS: 'Kansas', KY: 'Kentucky', LA: 'Louisiana', ME: 'Maine', MD: 'Maryland', MA: 'Massachusetts', MI: 'Michigan', MN: 'Minnesota',
+  MS: 'Mississippi', MO: 'Missouri', MT: 'Montana', NE: 'Nebraska', NV: 'Nevada', NH: 'New Hampshire', NJ: 'New Jersey',
+  NM: 'New Mexico', NY: 'New York', NC: 'North Carolina', ND: 'North Dakota', OH: 'Ohio', OK: 'Oklahoma', OR: 'Oregon',
+  PA: 'Pennsylvania', RI: 'Rhode Island', SC: 'South Carolina', SD: 'South Dakota', TN: 'Tennessee', TX: 'Texas', UT: 'Utah',
+  VT: 'Vermont', VA: 'Virginia', WA: 'Washington', WV: 'West Virginia', WI: 'Wisconsin', WY: 'Wyoming',
+};
+/** A province or state code's name, whichever it is. */
+export const regionName = (c) => PROVINCES[c] || US_STATES[c] || c || '';
+// Schedule C (Form 1040) expense lines, from the 2026 form. Purchases are tagged with T2125 line numbers; each maps
+// to the Schedule C line it belongs on.
+export const SCHEDULE_C_LINES = [
+  ['8', 'Advertising'], ['9', 'Car and truck expenses'], ['11', 'Contract labor'], ['13', 'Depreciation and section 179 expense'],
+  ['15', 'Insurance (other than health)'], ['16c', 'Interest: other'], ['17', 'Legal and professional services'], ['18', 'Office expense'],
+  ['20b', 'Rent or lease: other business property'], ['21', 'Repairs and maintenance'], ['22', 'Supplies'], ['23', 'Taxes and licenses'],
+  ['24a', 'Travel'], ['24b', 'Deductible meals (50%)'], ['25', 'Utilities'], ['27b', 'Other expenses'],
+];
+export const T2125_TO_SCHEDULE_C = {
+  8360: '11', 8521: '8', 8523: '24b', 8690: '15', 8710: '16c', 8760: '23', 8810: '18', 8811: '22', 8860: '17', 8910: '20b',
+  8960: '21', 9200: '24a', 9220: '25', 9224: '27b', 9275: '27b', 9281: '9', 9270: '27b',
+};
+export const scheduleCLine = (l) => T2125_TO_SCHEDULE_C[l] || '27b';
+export const scheduleCLabel = (c) => (SCHEDULE_C_LINES.find((x) => x[0] === c) || [c, 'Other expenses'])[1];
+// What a purchase tag reads as in the US: the Schedule C line, with the same wording people picked from.
+const US_TAG_LABELS = { 8360: 'Contract labor (paying someone to do your work)', 8710: 'Interest and bank charges', 8760: 'Taxes, licenses and memberships', 8811: 'Supplies', 9220: 'Phone, internet and utilities', 9281: 'Car and truck expenses' };
+export const usLineLabel = (l) => US_TAG_LABELS[l] || (T2125_LINES.find((x) => x[0] === l) || [l, 'Other expenses'])[1];
 export const lineLabel = (l) => (T2125_LINES.find((x) => x[0] === l) || [l, 'Other expenses'])[1];
 export const classLabel = (c) => (CCA_CLASSES.find((x) => x[0] === c) || [c, c ? `Class ${c}` : 'Class not set'])[1];
 
@@ -635,7 +664,8 @@ export function businessReport({ transactions, receipts = [], from, to, project 
 }
 
 /** The numbers to fill in for a tax year. */
-export function taxSummary({ transactions, receipts = [], categories, year, entity = null, person = null, entities = [], documents = [], shares = [], assets = [], gst = {} }) {
+export function taxSummary({ transactions, receipts = [], categories, year, entity = null, person = null, entities = [], documents = [], shares = [], assets = [], gst = {}, country = 'CA' }) {
+  const us = country === 'US';
   const from = `${year}-01-01`, to = `${year}-12-31`;
   const rows = businessReport({ transactions, receipts, from, to, entity, person, entities, shares, categories, assets, gst });
   const everCapital = businessReport({ transactions, receipts, from: '1900-01-01', to, entity, person, entities, assets, gst }).filter((r) => r.type === 'capital');
@@ -653,7 +683,12 @@ export function taxSummary({ transactions, receipts = [], categories, year, enti
   const classes = new Map();
   for (const r of rows.filter((r) => r.type === 'capital')) classes.set(r.cls, (classes.get(r.cls) || 0) + r.deductible);
   const expenses = [...lines.values()].reduce((a, v) => a + v, 0);
-  const cca = ccaSchedule(everCapital.map((r) => ({ cls: r.cls, year: +r.date.slice(0, 4), amount: r.deductible, claimFrom: r.claimFrom ?? null })), year);
+  // Canada: capital cost allowance, class by class over the years. US: 100% bonus depreciation (property acquired after
+  // Jan 19, 2025), so equipment is written off in the year it's first claimed; shown as one "class" for line 13.
+  const firstClaim = (r) => Math.max(+r.date.slice(0, 4), r.claimFrom || 0);
+  const usNow = us ? everCapital.filter((r) => firstClaim(r) === year) : [];
+  const cca = us ? (usNow.length ? [{ cls: 'US', rate: 1, opening: 0, brought: r2(usNow.filter((r) => +r.date.slice(0, 4) < year).reduce((a, r) => a + r.deductible, 0)), additions: r2(usNow.reduce((a, r) => a + r.deductible, 0)), factor: 1, cca: r2(usNow.reduce((a, r) => a + r.deductible, 0)), closing: 0, items: usNow.map((r) => ({ what: r.what || r.vendor || 'Equipment', date: r.date, amount: r.deductible })) }] : [])
+    : ccaSchedule(everCapital.map((r) => ({ cls: r.cls, year: +r.date.slice(0, 4), amount: r.deductible, claimFrom: r.claimFrom ?? null })), year);
   // equipment bought by now whose first claim is a later year
   const waiting = everCapital.filter((r) => r.claimFrom && r.claimFrom > year).map((r) => ({ what: r.what, from: r.claimFrom, amount: r.deductible }));
   const ccaTotal = cca.reduce((a, c) => a + c.cca, 0);
@@ -664,7 +699,8 @@ export function taxSummary({ transactions, receipts = [], categories, year, enti
   const donations = transactions.filter((t) => t.kind === 'expense' && inYear(t) && cat.get(t.category_id)?.role === 'giving').reduce((a, t) => a + t.amount, 0);
   return {
     year, income: r2(income), incomeRows, incomeCategories: bizIncomeCats.map((c) => c.name),
-    expenseLines: T2125_LINES.filter(([l]) => lines.has(l)).map(([l, label]) => ({ line: l, label, amount: r2(lines.get(l)) })),
+    expenseLines: us ? SCHEDULE_C_LINES.map(([c, label]) => ({ line: c, label, amount: r2([...lines].filter(([l]) => scheduleCLine(l) === c).reduce((a, [, v]) => a + v, 0)) })).filter((x) => x.amount)
+      : T2125_LINES.filter(([l]) => lines.has(l)).map(([l, label]) => ({ line: l, label, amount: r2(lines.get(l)) })),
     expenses: r2(expenses), netBeforeCCA: r2(income - expenses),
     capital: [...classes.entries()].map(([cls, amount]) => ({ cls, label: classLabel(cls), amount: r2(amount) })).sort((a, b) => b.amount - a.amount),
     tax: r2(rows.filter((r) => !r.assetId).reduce((a, r) => a + (r.tax || 0), 0)), itc: r2(rows.filter((r) => !r.assetId).reduce((a, r) => a + (r.itc || 0), 0)), donations: r2(donations), rows,
@@ -721,7 +757,15 @@ export const TAX_ITEM_KINDS = [
   ['instalment', 'Tax instalment paid to the CRA'], ['tuition_carry', 'Unused tuition carried in (federal, from your last notice of assessment)'], ['residence', 'Moved to a province (lived and worked there from this date)'],
   ['tax_owing', 'Net tax owing on a notice of assessment (for instalments)'],
 ];
-export const taxKindLabel = (k) => (TAX_ITEM_KINDS.find((x) => x[0] === k) || [k, k])[1];
+export const TAX_ITEM_KINDS_US = [
+  ['sep', 'SEP-IRA or solo 401(k) contribution'], ['ira', 'Traditional IRA contribution'], ['hsa', 'HSA contribution'],
+  ['health_ins', 'Health insurance premiums (self-employed)'], ['us_wages', 'Wages from a job (W-2 box 1)'],
+  ['us_withheld', 'Income tax withheld from wages (W-2 federal and state)'], ['instalment', 'Estimated tax paid (IRS or state)'],
+  ['residence', 'Moved to a state (lived and worked there from this date)'],
+  ['tax_owing', 'Total tax on last year\'s Form 1040 (for estimated payments)'],
+  ['us_agi', 'Adjusted gross income on last year\'s Form 1040'],
+];
+export const taxKindLabel = (k, us = false) => ((us ? TAX_ITEM_KINDS_US : TAX_ITEM_KINDS).find((x) => x[0] === k) || TAX_ITEM_KINDS.find((x) => x[0] === k) || [k, k])[1];
 /** Where someone lived on a date, from their "moved to" items: null when it's before the first one. */
 export function provinceOn(residences, date) {
   let p = null;
@@ -749,6 +793,7 @@ export function personalTax({ items = [], transactions = [], year, person = null
   return {
     items: inYear, tuition: tuitionItem ? { amount: amt(tuitionItem), year: tuitionItem.year } : null,
     fhsa: sum((i) => i.kind === 'fhsa'), rrsp: sum((i) => i.kind === 'rrsp'), instalments: sum((i) => i.kind === 'instalment'),
+    by: Object.fromEntries([...new Set(inYear.map((i) => i.kind))].map((k) => [k, sum((i) => i.kind === k)])),
     moving: {
       total: sum((i) => i.kind.startsWith('moving_')),
       transport: sum((i) => i.kind === 'moving_transport'), vehicle: sum((i) => i.kind === 'moving_vehicle'), meals: sum((i) => i.kind === 'moving_meals'),

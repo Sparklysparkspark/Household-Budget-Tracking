@@ -1,5 +1,7 @@
-import { taxPlan } from './tax.js?v=8';
-import { r2, addDay } from './finance.js?v=24';
+import { taxPlan, taxCountry } from './tax.js?v=9';
+import { usRatesFor, usFiler } from './ustax.js?v=1';
+import { US_STATES } from './finance.js?v=25';
+import { r2, addDay } from './finance.js?v=25';
 
 // Tax instalments for a self-employed person outside Quebec: when the CRA expects them, and how much keeps interest away.
 // They're due Mar 15, Jun 15, Sep 15 and Dec 15 when "net tax owing" (income tax plus CPP on self-employment, less tax
@@ -70,6 +72,7 @@ export function reminderText(year, x) {
  * of assessment) or, for a year the app has the numbers for, its own estimate.
  */
 export function upcomingInstalments(data, { person, today, count = 4 }) {
+  if (taxCountry(data) === 'US') return usUpcoming(data, { person, today, count });
   if (!(data.entities || []).some((e) => e.owner === person)) return [];
   const asOf = (data.transactions || []).reduce((m, t) => (t.date > m ? t.date : m), '');
   const items = (data.taxItems || []).filter((i) => i.person == null || i.person === person);
@@ -96,4 +99,84 @@ export function upcomingInstalments(data, { person, today, count = 4 }) {
     }
   }
   return out.slice(0, count);
+}
+
+// ---------- United States: quarterly estimated tax ----------
+// Due Apr 15, Jun 15, Sep 15 and Jan 15 of the next year when the year's tax, less what's withheld from wages, is $1,000
+// or more. No penalty when withholding plus each payment on time reach the smaller of 90% of this year's tax or 100% of
+// last year's (110% when last year's adjusted gross income was over $150,000, $75,000 married filing separately),
+// a quarter by each date. Withholding counts as paid evenly through the year.
+
+/**
+ * One year's estimated payments.
+ * estimate: this year's total tax; withheld: tax withheld from wages this year
+ * prior: last year's total tax (null when unknown); priorAgi: last year's AGI (null when unknown)
+ * paid: [{ date, amount }] estimated payments toward this year (no date: counted as paid early)
+ */
+export function usYearPlan({ year, estimate, withheld = 0, prior = null, priorAgi = null, separate = false, paid = [], today, rates }) {
+  const R = rates || usRatesFor(year).estimated;
+  if (estimate - withheld < R.threshold) return { year, required: false, dates: [] };
+  const high = priorAgi != null && priorAgi > (separate ? R.highAgiSeparate : R.highAgi);
+  const options = [{ method: 'current-year', total: 0.9 * estimate }];
+  if (prior != null) options.push({ method: 'prior-year', total: (high ? 1.1 : 1) * prior });
+  const best = options.reduce((a, o) => (o.total < a.total ? o : a));
+  const due = R.due.map((md, i) => `${i === 3 ? year + 1 : year}-${md}`);
+  const paidBy = (d) => paid.reduce((a, p) => a + (!p.date || p.date <= d ? p.amount : 0), 0);
+  const future = due.filter((d) => d >= today);
+  const paidNow = paidBy(today);
+  const share = future.length ? Math.max(0, estimate - withheld - paidNow) / future.length : 0;
+  let planned = 0;
+  const dates = [];
+  due.forEach((d, i) => {
+    if (d < today) return;
+    const minimum = Math.max(0, best.total * (i + 1) / 4 - withheld * (i + 1) / 4 - paidBy(d) - planned);
+    planned += minimum;
+    dates.push({ due: d, remindOn: addDay(d, -7), minimum: r2(minimum), share: r2(share) });
+  });
+  return { year, required: true, method: best.method, total: r2(best.total), estimate: r2(estimate), paid: r2(paidNow), dates };
+}
+
+/** The words on a US reminder, or null when nothing more needs paying. stateShare: the part that goes to the state. */
+export function usReminderText(year, x, stateName = '', stateShare = 0) {
+  const due = dayName(x.due), more = x.share - x.minimum >= 1;
+  if (x.minimum < 1 && !more) return null;
+  const split = stateName && stateShare > 0.005 ? ` Roughly ${Math.round((1 - stateShare) * 100)}% to the IRS and ${Math.round(stateShare * 100)}% to ${stateName}.` : '';
+  const how = `Pay as a ${year} estimated tax payment (IRS Direct Pay or EFTPS).${split}`;
+  const body = x.minimum < 1
+    ? `You've paid enough to avoid a penalty. About ${money(x.share)} more keeps next April's tax bill small. ${how}`
+    : more ? `Pay at least ${money(x.minimum)} by ${due} to avoid a penalty. About ${money(x.share)} keeps next April's tax bill small. ${how}`
+    : `Pay ${money(x.minimum)} by ${due} to avoid a penalty. ${how}`;
+  return { title: `Estimated tax due ${due}`, body };
+}
+
+function usUpcoming(data, { person, today, count }) {
+  if (!(data.entities || []).some((e) => e.owner === person)) return [];
+  const asOf = (data.transactions || []).reduce((m, t) => (t.date > m ? t.date : m), '');
+  const F = usFiler(data, person);
+  const who = F.spouse != null ? [person, F.spouse] : [person];
+  const items = (data.taxItems || []).filter((i) => i.person == null || who.includes(i.person));
+  const txAmount = new Map((data.transactions || []).map((t) => [t.id, t.amount]));
+  const amt = (i) => i.amount ?? txAmount.get(i.tx_id) ?? 0;
+  const sumKind = (kind, y) => items.filter((i) => i.kind === kind && i.year === y).reduce((a, i) => a + amt(i), 0);
+  const has = (kind, y) => items.some((i) => i.kind === kind && i.year === y);
+  const plans = new Map();
+  const plan = (y) => { if (!plans.has(y)) plans.set(y, taxPlan(data, { person, year: y, asOf })); return plans.get(y); };
+  const thisYear = +today.slice(0, 4), out = [];
+  for (const year of [thisYear - 1, thisYear, thisYear + 1]) {
+    const p = year <= thisYear ? plan(year) : null;
+    const last = year - 1 <= thisYear ? plan(year - 1) : null;
+    const prior = has('tax_owing', year - 1) ? sumKind('tax_owing', year - 1) : last ? last.estimate.total : null;
+    const priorAgi = has('us_agi', year - 1) ? sumKind('us_agi', year - 1) : last ? last.estimate.agi : null;
+    const estimate = p ? p.estimate.total : prior;
+    if (estimate == null) continue;
+    const withheld = p ? p.estimate.withheld : 0;
+    const paid = items.filter((i) => i.kind === 'instalment' && i.year === year).map((i) => ({ date: i.date, amount: amt(i) }));
+    const P = usYearPlan({ year, estimate, withheld, prior, priorAgi, separate: F.status === 'married_separate', paid, today });
+    const st = p?.estimate.states?.[0]?.state, stateShare = p && p.estimate.total > 0 ? (p.estimate.stateTotal + p.estimate.local) / p.estimate.total : 0;
+    for (const x of P.dates) {
+      const text = usReminderText(year, x, st ? US_STATES[st] : '', stateShare);
+      if (text) out.push({ id: `instalment-${x.due}`, year, ...x, ...text });
+    }
+  }
+  return out.sort((a, b) => a.due.localeCompare(b.due)).slice(0, count);
 }

@@ -310,6 +310,7 @@ function rebuild() {
 
 function render() {
   const M = state.model;
+  $('#tooltip').hidden = true; // a pop-up from the last screen's chart
   state.charts.forEach((c) => c.destroy()); state.charts = [];
   $('#yearSelect').innerHTML = (M.years.length ? M.years : [M.year]).map((y) => `<option ${y === M.year ? 'selected' : ''}>${y}</option>`).join('');
   const last = state.data.transactions[0];
@@ -383,6 +384,19 @@ function makeChart(canvas, config, meta = {}) {
   canvas.addEventListener('mouseleave', () => ($('#tooltip').hidden = true));
   state.charts.push(c); return c;
 }
+// The chart pop-up is one box for the whole page. A touch screen has no "mouse left the chart", so it
+// also closes on a click or tap anywhere else, a scroll, Escape or leaving the window (and the chart forgets the point, so tapping
+// it again opens it again).
+function hideTip() {
+  const tip = $('#tooltip');
+  if (tip.hidden) return;
+  tip.hidden = true;
+  for (const c of state.charts) { c.setActiveElements([]); c.tooltip?.setActiveElements([], { x: 0, y: 0 }); c.update('none'); }
+}
+document.addEventListener('pointerdown', (e) => { if (!state.charts.some((c) => c.canvas === e.target)) hideTip(); }, true);
+addEventListener('scroll', hideTip, { capture: true, passive: true });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') hideTip(); });
+addEventListener('blur', hideTip); // switched to another window or app
 const bar = (o) => ({ type: 'bar', borderRadius: 3, borderSkipped: 'start', borderWidth: 0, categoryPercentage: 0.72, barPercentage: 0.92, ...o });
 
 // ---------- overview ----------

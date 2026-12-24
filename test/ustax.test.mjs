@@ -128,7 +128,7 @@ test('the household plan: US households get the US estimate; joint returns share
   assert.equal(single.country, 'US');
   assert.equal(single.estimate.status, 'single');
   assert.equal(single.gross, 96000);
-  const joint = household({ settings: { usTax: { 1: { status: 'married_joint', spouse: 2 } } }, taxItems: [{ id: 1, person: 2, year: 2026, kind: 'us_wages', amount: 70000 }, { id: 2, person: 2, year: 2026, kind: 'us_withheld', amount: 9000 }] });
+  const joint = household({ settings: { usTax: { 1: { status: 'married_joint', spouse: 2 }, 2: { status: 'married_joint', spouse: 1 } } }, taxItems: [{ id: 1, person: 2, year: 2026, kind: 'us_wages', amount: 70000 }, { id: 2, person: 2, year: 2026, kind: 'us_withheld', amount: 9000 }] });
   const p = taxPlan(joint, { person: 1, year: 2026, asOf: '2026-12-31' });
   assert.equal(p.estimate.status, 'married_joint');
   assert.equal(p.spouse, 2);
@@ -277,16 +277,17 @@ test('American Opportunity credit and the senior deduction', () => {
 });
 
 
-test('a spouse linked into a joint return can leave it by picking another status', () => {
+test('a joint return with someone in the budget counts once both have picked each other', () => {
   const users = [{ id: 1 }, { id: 2 }];
-  const linked = { users, settings: { usTax: { 2: { status: 'married_joint', spouse: 1 } } } };
-  assert.equal(usFiler(linked, 1).spouse, 2);
-  const left = { users, settings: { usTax: { 1: { status: 'married_separate' }, 2: { status: 'married_joint', spouse: 1 } } } };
-  assert.equal(usFiler(left, 1).status, 'married_separate');
-  assert.equal(usFiler(left, 1).spouse, null);
+  const oneSided = { users, settings: { usTax: { 2: { status: 'married_joint', spouse: 1 } } } };
+  assert.equal(usFiler(oneSided, 1).spouse, null);
+  assert.equal(usFiler(oneSided, 2).spouse, null);
+  const both = { users, settings: { usTax: { 1: { status: 'married_joint', spouse: 2 }, 2: { status: 'married_joint', spouse: 1 } } } };
+  assert.equal(usFiler(both, 1).spouse, 2);
+  assert.equal(usFiler(both, 2).spouse, 1);
 });
 
 test('on a joint return, an item with nobody attached counts once', () => {
-  const d = household({ settings: { usTax: { 1: { status: 'married_joint', spouse: 2 } } }, taxItems: [{ id: 1, person: null, year: 2026, kind: 'instalment', amount: 3000, date: '2026-04-15' }] });
+  const d = household({ settings: { usTax: { 1: { status: 'married_joint', spouse: 2 }, 2: { status: 'married_joint', spouse: 1 } } }, taxItems: [{ id: 1, person: null, year: 2026, kind: 'instalment', amount: 3000, date: '2026-04-15' }] });
   assert.equal(taxPlan(d, { person: 1, year: 2026, asOf: '2026-12-31' }).estimate.instalments, 3000);
 });

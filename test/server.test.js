@@ -943,18 +943,27 @@ test('you can only change your own US filing settings', async () => {
   if (other) assert.equal((await req('/api/settings', { method: 'POST', body: { usTax: { person: other.id, status: 'single' } } })).status, 403);
 });
 
-test('joint returns are linked on both people, and leaving one unlinks both', async () => {
-  const me = (await req('/api/session')).body.user.id;
-  let other = (await req('/api/data')).body.users.find((u) => u.id !== me);
-  if (!other) { await req('/api/users', { method: 'POST', body: { username: 'spouse-test', displayName: 'Spouse', password: 'long-enough-password' } }); other = (await req('/api/data')).body.users.find((u) => u.id !== me); }
+test('joint returns: an invitation until the other person accepts, and leaving unlinks both', async () => {
+  const me = (await req('/api/session')).body.user.id, mine = cookie;
+  await req('/api/users', { method: 'POST', body: { username: 'joint-b', displayName: 'Joint B', password: 'long-enough-pw' } });
+  const b = (await req('/api/data')).body.users.find((u) => u.username === 'joint-b').id;
+  cookie = ''; await req('/api/login', { method: 'POST', body: { username: 'joint-b', password: 'long-enough-pw' } });
+  const theirs = cookie;
+  const as = async (c, body) => { cookie = c; const r = await req('/api/settings', { method: 'POST', body: { usTax: body } }); cookie = mine; return r.status; };
   const us = async () => (await req('/api/data')).body.settings.usTax;
-  await req('/api/settings', { method: 'POST', body: { usTax: { person: me, status: 'single' } } });
-  assert.equal((await req('/api/settings', { method: 'POST', body: { usTax: { person: me, spouse: other.id, children: 3 } } })).status, 200);
+  // picking someone doesn't change their settings
+  assert.equal(await as(mine, { person: me, spouse: b, children: 3 }), 200);
+  assert.equal((await us())[b], undefined);
+  // they accept by picking back, and the return takes the inviter's dependents
+  assert.equal(await as(theirs, { person: b, spouse: me }), 200);
   let t = await us();
-  assert.equal(t[other.id].spouse, me); assert.equal(t[other.id].status, 'married_joint'); assert.equal(t[other.id].children, 3);
-  assert.equal((await req('/api/settings', { method: 'POST', body: { usTax: { person: me, status: 'married_separate' } } })).status, 200);
+  assert.equal(t[b].spouse, me); assert.equal(t[b].children, 3);
+  // a shared number changed by one is changed for both
+  assert.equal(await as(theirs, { person: b, children: 4 }), 200);
+  assert.equal((await us())[me].children, 4);
+  // picking Single (the dropdown also sends spouse: null) leaves the return, and unlinks the other person too
+  assert.equal(await as(mine, { person: me, status: 'single', spouse: null }), 200);
   t = await us();
-  assert.equal(t[other.id].status, 'married_separate'); assert.equal(t[other.id].spouse, undefined); assert.equal(t[me].spouse, undefined);
-  // now they file separately, so they can't be pulled onto a joint return from this side
-  assert.equal((await req('/api/settings', { method: 'POST', body: { usTax: { person: me, spouse: other.id } } })).status, 400);
+  assert.equal(t[me].status, 'single'); assert.equal(t[me].spouse, undefined);
+  assert.equal(t[b].spouse, undefined); assert.equal(t[b].status, undefined);
 });

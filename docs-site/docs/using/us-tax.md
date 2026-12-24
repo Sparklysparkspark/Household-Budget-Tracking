@@ -11,7 +11,7 @@ For people who are self-employed in the United States (a sole proprietor or sing
 1. **Open Settings > Money and tax.**
 2. **Set Tax help to United States.**
 3. **Pick your state** just below. Each person picks their own; only the state is stored, not your address.
-4. **Set how you file**: filing status, children under 17, other dependents, and whether you (or your spouse) are 65 or older. On a joint return, pick who it's with; one return then covers you both.
+4. **Set how you file**: filing status, children under 17, other dependents, and whether you (or your spouse) are 65 or older. On a joint return with someone in this budget, pick who it's with, and they pick you back in their own Settings; one return then covers you both.
 5. **Add a local income tax rate** if your city or county has one (for example New York City, Philadelphia, Ohio cities or Maryland counties).
 6. **Add your business** in **Settings** > **Businesses**, so business income and purchases are linked to it.
 

@@ -608,38 +608,31 @@ async function api(req, res, p, user) {
       const person = Number(b.usTax.person);
       if (person !== user.id) throw bad('You can only change your own filing settings', 403);
       const all = { ...(D.getSettings(db).usTax || {}) }, old = all[person] || {}, cur = { ...old };
-      // a joint return is linked on both people's settings, so the two always agree. Who this person files with now:
-      const isOpen = (s) => s.status == null || (s.status === 'married_joint' && s.spouse == null);
-      const partnerOf = (id, s) => (s.status === 'married_joint' && s.spouse != null ? +s.spouse
-        : isOpen(s) ? Number(Object.entries(all).find(([o, t]) => +o !== id && t?.status === 'married_joint' && +t.spouse === id)?.[0] ?? NaN) || null : null);
-      const before = partnerOf(person, old);
+      // a joint return counts once both people have picked each other: picking someone is an invitation they accept
+      // in their own Settings. Nobody's settings change because someone else picked them; leaving unlinks both.
+      const mutual = (id, s) => (s.status === 'married_joint' && s.spouse != null && all[s.spouse]?.status === 'married_joint' && +all[s.spouse].spouse === id ? +s.spouse : null);
+      const before = mutual(person, old);
       if ('status' in b.usTax) { if (!['single', 'married_joint', 'married_separate', 'head_of_household'].includes(b.usTax.status)) throw bad('Pick a filing status'); cur.status = b.usTax.status; }
       if ('spouse' in b.usTax) {
         const sp = b.usTax.spouse == null || b.usTax.spouse === '' ? null : Number(b.usTax.spouse);
         if (sp != null && (sp === person || !db.prepare('SELECT 1 FROM users WHERE id = ?').get(sp))) throw bad('Pick who you file with');
         cur.spouse = sp;
-        cur.status = 'married_joint';   // picking who a joint return is with means filing jointly
+        if (sp != null) cur.status = 'married_joint';   // picking who a joint return is with means filing jointly
       }
       if (cur.status !== 'married_joint') delete cur.spouse;
       const count = (k, what) => { if (k in b.usTax) { const n = Number(b.usTax[k]); if (!(Number.isInteger(n) && n >= 0 && n <= 20)) throw bad(`${what} must be a whole number`); cur[k] = n; } };
       count('children', 'Children'); count('otherDeps', 'Other dependents');
       for (const k of ['senior', 'spouseSenior']) if (k in b.usTax) cur[k] = !!b.usTax[k];   // 65 or older by Dec 31
       if ('local' in b.usTax) { const n = b.usTax.local === '' || b.usTax.local == null ? 0 : Number(b.usTax.local); if (!(n >= 0 && n <= 0.2)) throw bad('Local tax must be between 0 and 20%'); cur.local = Math.round(n * 1e6) / 1e6; }
-      // still on the same joint return unless this change moved them off it
-      const after = cur.status === 'married_joint' ? (cur.spouse != null ? +cur.spouse : 'spouse' in cur ? null : before) : cur.status == null ? before : null;
+      all[person] = cur;
+      const after = mutual(person, cur);
       const SHARED = ['children', 'otherDeps', 'local'];   // one joint return has one set of these
       if (after != null && after !== before) {
-        const t = all[after] || {};
-        if (!isOpen(t) && !(t.status === 'married_joint' && +t.spouse === person)) {
-          const nm = db.prepare('SELECT display_name FROM users WHERE id = ?').get(after)?.display_name || 'They';
-          throw bad(`${nm} has picked a different filing status. They can pick "Married filing jointly" in their own Settings first.`);
-        }
-        const link = { ...t, status: 'married_joint', spouse: person };
-        for (const k of SHARED) { const v = k in cur ? cur[k] : t[k]; if (v !== undefined) { cur[k] = v; link[k] = v; } }
-        all[after] = link;
-        cur.spouse = after;
+        // accepting an invitation: the return takes the inviter's numbers for anything not set just now
+        for (const k of SHARED) if (!(k in b.usTax) && all[after][k] !== undefined) cur[k] = all[after][k];
+        all[after] = { ...all[after], ...Object.fromEntries(SHARED.filter((k) => k in b.usTax).map((k) => [k, cur[k]])) };
       } else if (after != null) {
-        all[after] = { ...(all[after] || {}), ...Object.fromEntries(SHARED.filter((k) => k in b.usTax).map((k) => [k, cur[k]])) };
+        all[after] = { ...all[after], ...Object.fromEntries(SHARED.filter((k) => k in b.usTax).map((k) => [k, cur[k]])) };
       }
       if (before != null && before !== after) {
         // the other person leaves the return too: separately if this person is still married, otherwise unset
@@ -648,7 +641,6 @@ async function api(req, res, p, user) {
         if (cur.status === 'married_separate' || cur.status === 'married_joint') t.status = 'married_separate'; else delete t.status;
         all[before] = t;
       }
-      all[person] = cur;
       D.setSetting(db, 'usTax', all);
     }
     if ('treatPct' in b) { const v = Number(b.treatPct); if (!(v >= 0 && v <= 1)) throw bad('Treats must be between 0 and 100%'); D.setSetting(db, 'treatPct', v); }

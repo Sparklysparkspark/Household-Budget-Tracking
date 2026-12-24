@@ -312,13 +312,9 @@ function computeUS(R, people, status, ded, children, otherDeps, studentInterest,
 export function usFiler(data, person) {
   const all = data.settings?.usTax || {};
   const mine = all[person] || {};
-  // a spouse who picked "jointly with" this person makes it a joint return, unless this person has picked another
-  // status or said their spouse isn't in this budget
-  // (the server keeps both people's settings pointing at each other; a one-sided link doesn't count)
-  const open = mine.status == null || (mine.status === 'married_joint' && mine.spouse == null);
-  const t = mine.spouse != null ? all[mine.spouse] || {} : null;
-  const partner = mine.status === 'married_joint' && mine.spouse != null && (t.status == null || (t.status === 'married_joint' && (t.spouse == null || +t.spouse === person))) ? +mine.spouse
-    : open ? Object.entries(all).find(([id, s]) => s?.status === 'married_joint' && +s.spouse === person)?.[0] : null;
+  // a joint return with someone in this budget counts once both people have picked each other
+  const t = mine.status === 'married_joint' && mine.spouse != null ? all[mine.spouse] : null;
+  const partner = t && t.status === 'married_joint' && +t.spouse === person ? +mine.spouse : null;
   const spouse = partner != null && (data.users || []).some((u) => u.id === +partner) && +partner !== person ? +partner : null;
   const status = spouse != null ? 'married_joint' : mine.status === 'married_joint' ? 'married_joint' : (mine.status || 'single');
   const theirs = spouse != null ? all[spouse] || {} : {};
@@ -359,8 +355,9 @@ export function usTaxPlan(data, { person, year, asOf }) {
   const me = each[0];
   if (!each.some((x) => x.biz.length)) return null;
   const by = (k) => each.reduce((a, x) => a + (x.P.by[k] || 0), 0);
-  const home = me.P.provinceDec31 && US_STATES[me.P.provinceDec31] ? me.P.provinceDec31 : (data.users || []).find((u) => u.id === person)?.province;
-  const state = US_STATES[home] ? home : null;
+  // the state on the return: this person's, or on a joint return the spouse's when this person hasn't set one
+  const stateOf = (x) => [x.P.provinceDec31, (data.users || []).find((u) => u.id === x.id)?.province].find((c) => c && US_STATES[c]) || null;
+  const state = stateOf(me) || (each[1] ? stateOf(each[1]) : null);
   const split = me.P.split.map((s) => ({ state: s.province === '?' || !US_STATES[s.province] ? state : s.province, share: s.income })).filter((s) => s.state);
   const studentLoans = each.flatMap((x) => x.loans);
   const studentInterest = studentLoans.reduce((a, l) => a + l.expected, 0);

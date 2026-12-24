@@ -308,6 +308,13 @@ function computeUS(R, people, status, ded, children, otherDeps, studentInterest,
 }
 
 // ---------- the household's settings ----------
+/** The state on someone's return on Dec 31: theirs (from a move, then Settings), or on a joint return their spouse's. */
+export function usStateFor(data, person, year) {
+  const F = usFiler(data, person);
+  const one = (id) => [personalTax({ items: data.taxItems || [], transactions: data.transactions || [], year, person: id }).provinceDec31, (data.users || []).find((u) => u.id === id)?.province].find((c) => c && US_STATES[c]) || null;
+  return one(person) || (F.spouse != null ? one(F.spouse) : null);
+}
+
 /** One person's US filing settings: { status, spouse, children, otherDeps, local } (local as a rate, 0.01 = 1%). */
 export function usFiler(data, person) {
   const all = data.settings?.usTax || {};
@@ -316,10 +323,13 @@ export function usFiler(data, person) {
   const t = mine.status === 'married_joint' && mine.spouse != null ? all[mine.spouse] : null;
   const partner = t && t.status === 'married_joint' && +t.spouse === person ? +mine.spouse : null;
   const spouse = partner != null && (data.users || []).some((u) => u.id === +partner) && +partner !== person ? +partner : null;
-  const status = spouse != null ? 'married_joint' : mine.status === 'married_joint' ? 'married_joint' : (mine.status || 'single');
+  // picked someone in the budget who hasn't picked back yet: estimate as married filing separately until they do
+  // (joint rates on one person's income would set too little aside)
+  const pending = spouse == null && mine.status === 'married_joint' && mine.spouse != null && (data.users || []).some((u) => u.id === +mine.spouse) ? +mine.spouse : null;
+  const status = spouse != null ? 'married_joint' : pending != null ? 'married_separate' : mine.status === 'married_joint' ? 'married_joint' : (mine.status || 'single');
   const theirs = spouse != null ? all[spouse] || {} : {};
   return {
-    status, spouse,
+    status, spouse, pending,
     children: Math.max(0, +(mine.children ?? theirs.children ?? 0) || 0), otherDeps: Math.max(0, +(mine.otherDeps ?? theirs.otherDeps ?? 0) || 0),
     local: Math.max(0, Math.min(0.2, (+(mine.local ?? theirs.local ?? 0) || 0))),
     // people on the return who are 65 or older: each person's own box, or "spouse is 65 or older" for a spouse who
@@ -355,9 +365,7 @@ export function usTaxPlan(data, { person, year, asOf }) {
   const me = each[0];
   if (!each.some((x) => x.biz.length)) return null;
   const by = (k) => each.reduce((a, x) => a + (x.P.by[k] || 0), 0);
-  // the state on the return: this person's, or on a joint return the spouse's when this person hasn't set one
-  const stateOf = (x) => [x.P.provinceDec31, (data.users || []).find((u) => u.id === x.id)?.province].find((c) => c && US_STATES[c]) || null;
-  const state = stateOf(me) || (each[1] ? stateOf(each[1]) : null);
+  const state = usStateFor(data, person, year);
   const split = me.P.split.map((s) => ({ state: s.province === '?' || !US_STATES[s.province] ? state : s.province, share: s.income })).filter((s) => s.state);
   const studentLoans = each.flatMap((x) => x.loans);
   const studentInterest = studentLoans.reduce((a, l) => a + l.expected, 0);

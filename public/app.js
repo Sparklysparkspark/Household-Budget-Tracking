@@ -1,7 +1,7 @@
 import { gstReturn, gstReg, ITC_RULES, lifeOf, guessLife, shopName, localDay, addDay, addMonths, esc, yearFraction, formsFor, PROVINCES, businessReport, taxSummary, personalTax, TAX_ITEM_KINDS, TAX_ITEM_KINDS_US, US_SIGNED_KINDS, taxKindLabel, T2125_LINES, US_STATES, regionName, scheduleCLine, usLineLabel, CCA_CLASSES, lineLabel, classLabel, splitGroceryBudget, buildModel, recurring, enrich, money, moneyIn, setHomeCurrency, MONTHS, flowPart } from './finance.js?v=25';
 import { priceObservations, priceBook, overpaid, storeSavings, unitShow, parseSize, prefKey, STAPLES, WEIGHED } from './prices.js?v=2';
 import { taxPlan, ratesFor, taxCountry } from './tax.js?v=9';
-import { STATUSES, statusLabel, usFiler, usRatesFor, usFormsFor } from './ustax.js?v=1';
+import { STATUSES, statusLabel, usFiler, usRatesFor, usFormsFor, usStateFor } from './ustax.js?v=1';
 import { upcomingInstalments } from './instalments.js?v=4';
 import { loansToday, loanPayments, payMore, bestTarget, interestPaidIn } from './loans.js?v=3';
 import { incomeByYear, yearOverYear, LADDERS, percentileOf, describePercentile } from './compare.js?v=2';
@@ -2113,7 +2113,7 @@ const usRow = (l, v, hint = '', cls = '') => `<tr class="${cls}"><td class="left
 function usNumbersCard(S, filer, scopeName) {
   const d = state.data, F = filer ? usFiler(d, filer.id) : { status: 'single', children: 0, otherDeps: 0 };
   const P = filer ? personalTax({ items: d.taxItems || [], transactions: d.transactions, year: S.year, person: filer.id }) : { by: {} };
-  const forms = usFormsFor({ state: filer?.province, status: F.status, year: S.year, hasBusiness: S.income > 0 || S.rows.length > 0, hasCapital: S.cca.length > 0, hasHome: S.home > 0, hasHealthIns: !!P.by.health_ins, hasChildren: F.children + F.otherDeps > 0, hasDonations: S.donations > 0 || S.donationReceipts.length > 0 || !!P.by.us_charity, by: P.by, estimate: filer ? taxPlan(d, { person: filer.id, year: S.year, asOf: localDay() })?.estimate : null });
+  const forms = usFormsFor({ state: filer ? usStateFor(d, filer.id, S.year) : null, status: F.status, year: S.year, hasBusiness: S.income > 0 || S.rows.length > 0, hasCapital: S.cca.length > 0, hasHome: S.home > 0, hasHealthIns: !!P.by.health_ins, hasChildren: F.children + F.otherDeps > 0, hasDonations: S.donations > 0 || S.donationReceipts.length > 0 || !!P.by.us_charity, by: P.by, estimate: filer ? taxPlan(d, { person: filer.id, year: S.year, asOf: localDay() })?.estimate : null });
   const eq = S.cca[0];
   return `<div class="card no-print-controls ca-tax">
       <div class="section-title"><div><h2>Tax year ${S.year}: numbers to fill in${scopeName ? ` · ${esc(scopeName)}` : ''}</h2><p>For Schedule C (profit or loss from business) and your Form 1040. This organises your numbers; it isn't tax advice, so check the lines against the current form or with your tax preparer.</p></div></div>
@@ -2235,7 +2235,7 @@ function usChecklistCard(filer, year) {
   const parts = [];
   parts.push(sec(++n, 'Profile', tbl([
     row('Filing status', `<b>${esc(statusLabel(F.status))}</b>${F.spouse != null ? ` with ${esc(state.users.get(F.spouse) || '')}` : ''}`),
-    row('State of residence on December 31', P.provinceDec31 && US_STATES[P.provinceDec31] ? `<b>${esc(US_STATES[P.provinceDec31])}</b>` : filer.province && US_STATES[filer.province] ? `<b>${esc(US_STATES[filer.province])}</b>` : '<span class="muted">set your state in Settings</span>'),
+    row('State of residence on December 31', usStateFor(d, filer.id, year) ? `<b>${esc(US_STATES[usStateFor(d, filer.id, year)])}</b>` : '<span class="muted">set your state in Settings</span>'),
     P.moved ? row('Moved during the year?', `<b>Yes</b>, ${fmtDate(P.moved.date)}${P.moved.from ? ` from ${esc(regionName(P.moved.from))}` : ''}`, 'File a part-year return in each state.') : '',
     F.children || F.otherDeps ? row('Dependents', `${F.children} under 17${F.otherDeps ? `, ${F.otherDeps} other` : ''}`) : '',
   ])));
@@ -2446,7 +2446,7 @@ function usFilingSettings() {
         ${F.status === 'married_joint' && F.spouse == null ? `<label class="check"><input type="checkbox" id="usSpouseSenior" ${mine.spouseSenior ? 'checked' : ''}> My spouse is 65 or older</label>` : ''}
         <label class="field">Local income tax %<input type="number" id="usLocal" min="0" max="20" step="0.001" value="${F.local ? Math.round(F.local * 100000) / 1000 : ''}" placeholder="0"><small>City or county income tax, if yours has one (for example New York City, Philadelphia, Ohio cities, Maryland counties).</small></label>
       </div>
-      <p class="meta">${inviter ? `<b>${esc(inviter.display_name)} would like to file jointly with you.</b> To accept, pick Married filing jointly and ${esc(inviter.display_name)} under "Jointly with". ` : ''}${waitingOn ? `Waiting for ${esc(waitingOn.display_name)} to pick you in their own Settings; until then your estimate covers only you. ` : ''}${F.spouse != null ? `One return covers you and ${esc(state.users.get(F.spouse) || '')}. ` : ''}${F.status === 'married_joint' ? 'A joint return adds up both of your business profit, wages and deductions, so put both people\'s numbers in the app. If your spouse isn\'t in this budget, add their wages and tax withheld as your own personal tax items.' : 'Head of household is for unmarried people paying more than half the cost of a home for a qualifying person.'}</p>`;
+      <p class="meta">${inviter ? `<b>${esc(inviter.display_name)} would like to file jointly with you.</b> To accept, pick Married filing jointly and ${esc(inviter.display_name)} under "Jointly with". ` : ''}${waitingOn ? `Waiting for ${esc(waitingOn.display_name)} to pick you in their own Settings. Until then your estimate covers only you, worked out as married filing separately so it doesn't set too little aside. ` : ''}${F.spouse != null ? `One return covers you and ${esc(state.users.get(F.spouse) || '')}. ` : ''}${F.status === 'married_joint' ? 'A joint return adds up both of your business profit, wages and deductions, so put both people\'s numbers in the app. If your spouse isn\'t in this budget, add their wages and tax withheld as your own personal tax items.' : 'Head of household is for unmarried people paying more than half the cost of a home for a qualifying person.'}</p>`;
 }
 function renderSettings() {
   const d = state.data, S = d.settings;

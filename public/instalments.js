@@ -137,11 +137,11 @@ export function usYearPlan({ year, estimate, withheld = 0, prior = null, priorAg
 }
 
 /** The words on a US reminder, or null when nothing more needs paying. stateShare: the part that goes to the state. */
-export function usReminderText(year, x, stateName = '', stateShare = 0) {
+export function usReminderText(year, x, stateName = '', stateShare = 0, jointWith = '') {
   const due = dayName(x.due), more = x.share - x.minimum >= 1;
   if (x.minimum < 1 && !more) return null;
   const split = stateName && stateShare > 0.005 ? ` Roughly ${Math.round((1 - stateShare) * 100)}% to the IRS and ${Math.round(stateShare * 100)}% to ${stateName}.` : '';
-  const how = `Pay as a ${year} estimated tax payment (IRS Direct Pay or EFTPS).${split}`;
+  const how = `Pay as a ${year} estimated tax payment (IRS Direct Pay or EFTPS).${split}${jointWith ? ` One payment covers your joint return with ${jointWith}.` : ''}`;
   const body = x.minimum < 1
     ? `You've paid enough to avoid a penalty. About ${money(x.share)} more keeps next April's tax bill small. ${how}`
     : more ? `Pay at least ${money(x.minimum)} by ${due} to avoid a penalty. About ${money(x.share)} keeps next April's tax bill small. ${how}`
@@ -153,11 +153,15 @@ function usUpcoming(data, { person, today, count }) {
   if (!(data.entities || []).some((e) => e.owner === person)) return [];
   const asOf = (data.transactions || []).reduce((m, t) => (t.date > m ? t.date : m), '');
   const F = usFiler(data, person);
+  // a joint return is one set of payments: when both spouses have a business, only one of them gets the reminders
+  if (F.spouse != null && F.spouse < person && (data.entities || []).some((e) => e.owner === F.spouse)) return [];
   const who = F.spouse != null ? [person, F.spouse] : [person];
   const items = (data.taxItems || []).filter((i) => i.person == null || who.includes(i.person));
   const txAmount = new Map((data.transactions || []).map((t) => [t.id, t.amount]));
   const amt = (i) => i.amount ?? txAmount.get(i.tx_id) ?? 0;
   const sumKind = (kind, y) => items.filter((i) => i.kind === kind && i.year === y).reduce((a, i) => a + amt(i), 0);
+  // last year's return is one return: if both spouses entered its total, take it once (the larger), not the sum
+  const once = (kind, y) => Math.max(...[...new Set(items.filter((i) => i.kind === kind && i.year === y).map((i) => i.person))].map((pp) => items.filter((i) => i.kind === kind && i.year === y && i.person === pp).reduce((a, i) => a + amt(i), 0)));
   const has = (kind, y) => items.some((i) => i.kind === kind && i.year === y);
   const plans = new Map();
   const plan = (y) => { if (!plans.has(y)) plans.set(y, taxPlan(data, { person, year: y, asOf })); return plans.get(y); };
@@ -171,16 +175,17 @@ function usUpcoming(data, { person, today, count }) {
     // part tiny, so it's never taken below half)
     const shareFrom = last && last.estimate.total > 0 ? last.estimate : p && p.estimate.total > 0 ? p.estimate : null;
     const fedShare = shareFrom ? Math.min(1, Math.max(0.5, 1 - (shareFrom.stateTotal + shareFrom.local) / shareFrom.total)) : 1;
-    const prior = has('tax_owing', year - 1) ? sumKind('tax_owing', year - 1) / fedShare : last ? last.estimate.total : null;
-    const priorAgi = has('us_agi', year - 1) ? sumKind('us_agi', year - 1) : last ? last.estimate.agi : null;
+    const prior = has('tax_owing', year - 1) ? once('tax_owing', year - 1) / fedShare : last ? last.estimate.total : null;
+    const priorAgi = has('us_agi', year - 1) ? once('us_agi', year - 1) : last ? last.estimate.agi : null;
     const estimate = p ? p.estimate.total : prior;
     if (estimate == null) continue;
-    const withheld = p ? p.estimate.withheld : 0;
+    // no plan for the year yet: this year's withholding items, or last year's, so wages' tax isn't asked for twice
+    const withheld = p ? p.estimate.withheld : has('us_withheld', year) ? sumKind('us_withheld', year) : last ? last.estimate.withheld : 0;
     const paid = items.filter((i) => i.kind === 'instalment' && i.year === year).map((i) => ({ date: i.date, amount: amt(i) }));
     const P = usYearPlan({ year, estimate, withheld, prior, priorAgi, separate: F.status === 'married_separate', paid, today });
     const st = p?.estimate.states?.[0]?.state, stateShare = p && p.estimate.total > 0 ? (p.estimate.stateTotal + p.estimate.local) / p.estimate.total : 0;
     for (const x of P.dates) {
-      const text = usReminderText(year, x, st ? US_STATES[st] : '', stateShare);
+      const text = usReminderText(year, x, st ? US_STATES[st] : '', stateShare, F.spouse != null ? data.users?.find((u) => u.id === F.spouse)?.display_name || 'your spouse' : '');
       if (text) out.push({ id: `instalment-${x.due}`, year, ...x, ...text });
     }
   }

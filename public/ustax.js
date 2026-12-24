@@ -313,18 +313,19 @@ function computeUS(R, people, status, ded, children, otherDeps, studentInterest,
  * spouses entered the same total it's the same joint return, counted once; different totals (separate returns last
  * year) add up.
  */
-export function returnTotal(items, amt) {
-  const parts = returnParts(items, amt);
+export function returnTotal(items, amt, priorJoint = false) {
+  const parts = returnParts(items, amt, priorJoint);
   return parts.same ? parts.joint : parts.people.reduce((a, x) => a + x.total, 0) + parts.nobody;
 }
 /** The pieces behind returnTotal: each person's total, the nobody-attached total, and whether it's one joint figure. */
-export function returnParts(items, amt) {
+export function returnParts(items, amt, priorJoint = false) {
   const ids = [...new Set(items.filter((i) => i.person != null).map((i) => i.person))];
   const people = ids.map((id) => ({ person: id, total: items.filter((i) => i.person === id).reduce((a, i) => a + amt(i), 0) }));
   const nobody = items.filter((i) => i.person == null).reduce((a, i) => a + amt(i), 0);
-  // the same joint total entered more than once, by either spouse or with nobody attached
+  // last year was one joint return ("Last year was a joint return too" in Settings): whoever entered it, it's one
+  // figure, so the largest entry counts. Otherwise separate returns add up.
   const figures = [...people.map((x) => x.total), ...(nobody ? [nobody] : [])];
-  const same = figures.length > 1 && figures.every((t) => Math.abs(t - figures[0]) < 0.005);   // exactly the same figure
+  const same = priorJoint && figures.length > 1;
   return { people, nobody, same, joint: same ? Math.max(...figures) : null };
 }
 
@@ -347,11 +348,14 @@ export function usResidence(data, person, year, incomeRows = []) {
   if (!state) for (const id of who) { const c = (data.users || []).find((u) => u.id === id)?.province; if (c && US_STATES[c]) { state = c; break; } }
   // a move: from one state to another, or to a state on a day after Jan 1 when nothing earlier was recorded
   const m = R.moved;
-  const moved = m && (m.from ? m.from !== m.to : m.date > `${year}-01-01`) ? m : null;
+  const moved = m && m.date > `${year}-01-01` && (!m.from || m.from !== m.to) ? m : null;
+  // moved, with no record of where they lived before: that income is still counted for the Dec 31 state below, and
+  // unknownBefore says how much, so the screens can ask for the earlier state
+  const unknownBefore = moved ? R.split.filter((s) => s.province === '?').reduce((a, s) => a + s.income, 0) : 0;
   // income by state, with income before any record counted for the Dec 31 state, one entry a state
   const byState = new Map();
   for (const s of R.split) { const k = s.province === '?' || !US_STATES[s.province] ? state : s.province; if (k) byState.set(k, (byState.get(k) || 0) + s.income); }
-  return { state, moved, split: [...byState].map(([province, income]) => ({ province, income })) };
+  return { state, moved, unknownBefore, split: [...byState].map(([province, income]) => ({ province, income })) };
 }
 
 /** One person's US filing settings: { status, spouse, children, otherDeps, local } (local as a rate, 0.01 = 1%). */
@@ -369,6 +373,7 @@ export function usFiler(data, person) {
   const theirs = spouse != null ? all[spouse] || {} : {};
   return {
     status, spouse, pending,
+    priorJoint: spouse != null && !!(mine.priorJoint ?? theirs.priorJoint),   // last year's return was joint too
     children: Math.max(0, +(mine.children ?? theirs.children ?? 0) || 0), otherDeps: Math.max(0, +(mine.otherDeps ?? theirs.otherDeps ?? 0) || 0),
     local: Math.max(0, Math.min(0.2, (+(mine.local ?? theirs.local ?? 0) || 0))),
     // people on the return who are 65 or older: each person's own box, or "spouse is 65 or older" for a spouse who
@@ -446,7 +451,7 @@ export function usTaxPlan(data, { person, year, asOf }) {
 }
 
 /** The federal and state forms for the year, with a line on each (the US version of finance.js formsFor). */
-export function usFormsFor({ state, status, hasBusiness, hasCapital, hasHome, hasHealthIns, hasChildren, hasDonations, year, by = {}, estimate = null }) {
+export function usFormsFor({ state, status, hasBusiness, hasCapital, hasHome, hasHealthIns, hasChildren, hasDonations, year, by = {}, estimate = null, states = null }) {
   const f = [['Form 1040', `U.S. Individual Income Tax Return${status === 'married_joint' ? ', one return for both of you' : ''}`]];
   if (hasBusiness) {
     f.push(['Schedule C', 'Profit or Loss From Business: one for each business' + (hasHome ? ', home office on line 30' : '') + (hasCapital ? ', equipment on line 13' : '')]);
@@ -469,7 +474,10 @@ export function usFormsFor({ state, status, hasBusiness, hasCapital, hasHome, ha
   if (estimate?.niit) f.push(['Form 8960', 'Net investment income tax (3.8%)']);
   if (year >= 2026 && ((hasDonations && !estimate?.itemizing) || estimate?.senior)) f.push(['Schedule 1-A', [hasDonations && !estimate?.itemizing ? 'cash gifts to charity: up to $1,000 ($2,000 joint) without itemizing' : '', estimate?.senior ? 'the $6,000 deduction for 65 or older' : ''].filter(Boolean).join('; ').replace(/^./, (c) => c.toUpperCase())]);
   const S = state ? usRatesFor(year).states?.[state] : null;
-  if (S && S.type !== 'none') f.push([S.form || `${US_STATES[state]} return`, `${US_STATES[state]} resident income tax return${S.type === 'flat' ? ' (one flat rate)' : ''}`]);
+  // moved between states: a part-year return for each state that has an income tax
+  if (states && states.length > 1) {
+    for (const c of states) { const T = usRatesFor(year).states?.[c]; if (T && T.type !== 'none') f.push([T.form || `${US_STATES[c]} return`, `${US_STATES[c]} part-year resident return (income earned while living there)`]); }
+  } else if (S && S.type !== 'none') f.push([S.form || `${US_STATES[state]} return`, `${US_STATES[state]} resident income tax return${S.type === 'flat' ? ' (one flat rate)' : ''}`]);
   const notes = [];
   if (!state) notes.push('Set your state in Settings to see the state return.');
   else if (S?.type === 'none') notes.push(`${US_STATES[state]} has no state income tax on wages or business profit, so there's no state income tax return.`);

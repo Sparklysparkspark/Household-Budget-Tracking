@@ -161,7 +161,7 @@ function usUpcoming(data, { person, today, count, push }) {
   const amt = (i) => i.amount ?? txAmount.get(i.tx_id) ?? 0;
   const sumKind = (kind, y) => items.filter((i) => i.kind === kind && i.year === y).reduce((a, i) => a + amt(i), 0);
   // last year's return is one return: if both spouses entered its total, take it once (the larger), not the sum
-  const once = (kind, y) => returnTotal(items.filter((i) => i.kind === kind && i.year === y), amt);
+  const once = (kind, y) => returnTotal(items.filter((i) => i.kind === kind && i.year === y), amt, F.priorJoint);
   const has = (kind, y) => items.some((i) => i.kind === kind && i.year === y);
   const plans = new Map();
   const plan = (y) => { if (!plans.has(y)) plans.set(y, taxPlan(data, { person, year: y, asOf })); return plans.get(y); };

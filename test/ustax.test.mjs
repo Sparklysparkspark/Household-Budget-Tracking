@@ -298,7 +298,7 @@ test('an invitation not yet accepted is estimated as married filing separately',
 });
 
 test('on a joint return, last year\'s total entered by both spouses counts once, and only one spouse gets reminders', () => {
-  const joint = { usTax: { 1: { status: 'married_joint', spouse: 2 }, 2: { status: 'married_joint', spouse: 1 } } };
+  const joint = { usTax: { 1: { status: 'married_joint', spouse: 2, priorJoint: true }, 2: { status: 'married_joint', spouse: 1, priorJoint: true } } };
   const items = [{ id: 1, person: 1, year: 2025, kind: 'tax_owing', amount: 8000 }, { id: 2, person: 2, year: 2025, kind: 'tax_owing', amount: 8000 }];
   const one = upcomingInstalments(household({ settings: joint, taxItems: [items[0]] }), { person: 1, today: '2026-05-01', count: 4 });
   const both = upcomingInstalments(household({ settings: joint, taxItems: items }), { person: 1, today: '2026-05-01', count: 4 });
@@ -312,7 +312,8 @@ import { returnTotal, usStateFor } from '../public/ustax.js';
 
 test('last year\'s total: the same joint total counts once, separate returns add up', () => {
   const amt = (i) => i.amount;
-  assert.equal(returnTotal([{ person: 1, amount: 8000 }, { person: 2, amount: 8000 }], amt), 8000);
+  assert.equal(returnTotal([{ person: 1, amount: 8000 }, { person: 2, amount: 8000 }], amt, true), 8000);   // last year was joint
+  assert.equal(returnTotal([{ person: 1, amount: 6000 }, { person: 2, amount: 6000 }], amt), 12000);        // separate, same figure
   assert.equal(returnTotal([{ person: 1, amount: 8000 }, { person: 2, amount: 6000 }], amt), 14000);
   assert.equal(returnTotal([{ person: 1, amount: 5000 }, { person: 1, amount: 3000 }], amt), 8000);
 });
@@ -330,7 +331,7 @@ import { usResidence } from '../public/ustax.js';
 test('last year\'s total: the exact same figure again (or with nobody attached) is one figure; any difference means separate returns', () => {
   const amt = (i) => i.amount;
   assert.equal(returnTotal([{ person: 1, amount: 6200 }, { person: 2, amount: 6200.8 }], amt), 12400.8);
-  assert.equal(returnTotal([{ person: 1, amount: 8000 }, { person: null, amount: 8000 }], amt), 8000);
+  assert.equal(returnTotal([{ person: 1, amount: 8000 }, { person: null, amount: 8000 }], amt, true), 8000);
 });
 
 test('a joint return\'s moves come from either spouse or nobody in particular, with the income split the same for both', () => {
@@ -353,4 +354,18 @@ test('records that don\'t change the state aren\'t a move, and the split has one
   assert.deepEqual(r.split, [{ province: 'TX', income: 1200 }]);
   const none = usResidence({ ...d, taxItems: [] }, 1, 2026, [{ date: '2026-05-01', amount: 700 }]);
   assert.equal(none.moved, null); assert.deepEqual(none.split, [{ province: 'TX', income: 700 }]);
+});
+
+test('a Jan 1 starting record isn\'t a move; a move with nothing earlier flags the income before it', () => {
+  const base = { users: [{ id: 1, province: 'TX' }], transactions: [], settings: {} };
+  const jan1 = usResidence({ ...base, taxItems: [{ id: 1, person: 1, kind: 'residence', date: '2025-06-01', province: 'NY' }, { id: 2, person: 1, kind: 'residence', date: '2026-01-01', province: 'TX' }] }, 1, 2026);
+  assert.equal(jan1.moved, null);
+  const late = usResidence({ ...base, taxItems: [{ id: 1, person: 1, kind: 'residence', date: '2026-03-01', province: 'TX' }] }, 1, 2026, [{ date: '2026-02-01', amount: 5000 }, { date: '2026-05-01', amount: 7000 }]);
+  assert.equal(late.moved.to, 'TX'); assert.equal(late.unknownBefore, 5000);
+});
+
+test('moving between states lists a part-year return for each state with an income tax', () => {
+  const f = usFormsFor({ state: 'CA', states: ['NY', 'CA'], status: 'single', year: 2026 }).forms.map((x) => x[1]).join(' | ');
+  assert.match(f, /New York part-year/); assert.match(f, /California part-year/);
+  assert.doesNotMatch(f, /resident income tax return/);
 });

@@ -198,7 +198,7 @@ ul { margin: 0; padding: 0; }
   mask-image: linear-gradient(180deg, #000 55%, transparent);
 }
 .hero .wrap { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.12fr); gap: clamp(28px, 5vw, 64px); align-items: center; }
-.hero h1 em { font-style: italic; color: var(--orange); font-weight: 500; }
+.hero h1 em { font-style: normal; color: var(--orange); }
 .hero .lede { margin-top: 22px; }
 .hero .btn-row { margin-top: 32px; }
 .hero-meta { margin-top: 22px; display: flex; flex-wrap: wrap; gap: 8px 18px; font-size: 0.92rem; color: var(--ink-3); }

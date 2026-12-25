@@ -206,6 +206,7 @@ ul { margin: 0; padding: 0; }
 .hero-meta span::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--aqua-fill); }
 
 .hero-art { position: relative; aspect-ratio: 1.18; min-width: 0; }
+.hero-art .ring { position: absolute; width: 78%; right: -14%; top: -18%; opacity: 0.95; rotate: 25deg; } /* turned so a little of the orange shows past the screenshot */
 .window {
   position: absolute; left: 0; top: 9%; width: 92%;
   border-radius: 12px; overflow: hidden; background: var(--card);
